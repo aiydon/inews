@@ -1,0 +1,19 @@
+{
+  "name": "factlayer-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build web/src/main.tsx --outdir web/dist/assets --minify --target browser && cp web/index.html web/dist/index.html && cp web/src/styles.css web/dist/assets/styles.css",
+    "dev": "bun --watch web/src/main.tsx --outdir web/dist/assets --target browser",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}

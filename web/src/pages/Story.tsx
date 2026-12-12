@@ -1,0 +1,402 @@
+import React, { useState } from "react";
+import {
+  Claim,
+  StoryDetail,
+  fmtDate,
+  money,
+  num,
+  sendJSON,
+  timeAgo,
+  useApi,
+} from "../api";
+import {
+  ConfidenceBar,
+  Empty,
+  Link,
+  Loading,
+  STATUS_LABEL,
+  StatusBadge,
+  WashFlag,
+} from "../components";
+
+const CLAIM_LABEL: Record<string, string> = {
+  supported: "多源有据",
+  partly: "仅单源",
+  unsupported: "未见支持",
+  contradicted: "来源冲突",
+};
+
+const VERDICT_TEXT: Record<string, string> = {
+  verified: "多个独立来源逐字支持核心声明，证据覆盖达到已核实阈值。",
+  mostly: "核心事实有据，但独立来源或一手证据不足二项之一。",
+  disputed: "来源之间存在可定位的冲突，或仓库核查否定了关键声明。",
+  unverified: "目前只有转述或单一来源，尚不足以确认。",
+};
+
+function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className={`claim claim-${c.status}`}>
+      <div className="claim-head" onClick={() => setOpen((o) => !o)}>
+        <span className="claim-idx">{String(idx + 1).padStart(2, "0")}</span>
+        <div className="claim-main">
+          <p>{c.text}</p>
+          <div className="claim-meta">
+            <span className={`claim-status cs-${c.status}`}>{CLAIM_LABEL[c.status]}</span>
+            <span>{c.source_count} 个来源</span>
+            <span>{c.evidence.filter((e) => e.quote_ok).length} 条落地引文</span>
+            <span className="imp">重要性 {c.importance}/3</span>
+          </div>
+        </div>
+        <span className="chev">{open ? "−" : "+"}</span>
+      </div>
+      {open && (
+        <div className="evidence-list">
+          {c.evidence.length === 0 && (
+            <div className="evidence empty-ev">模型没有找到可落地的原文引文，该声明按「未见支持」计。</div>
+          )}
+          {c.evidence.map((e) => (
+            <div key={e.id} className={`evidence ${e.quote_ok ? "" : "unverified-quote"}`}>
+              <div className="quote">“{e.quote}”</div>
+              <div className="ev-meta">
+                <a href={e.source_url} target="_blank" rel="noreferrer">
+                  {e.source_name} ↗
+                </a>
+                {e.quote_ok ? (
+                  <span className="grounded">✓ 原文命中</span>
+                ) : e.source_name.startsWith("GitHub") ? (
+                  <span className="grounded">✓ 仓库实证</span>
+                ) : (
+                  <span className="not-grounded">未逐字命中 · 已降权</span>
+                )}
+                <span className={e.supports ? "supports" : "contradicts"}>
+                  {e.supports ? "支持" : "冲突"}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Story({ id }: { id: number }) {
+  const { data: s, error, reload } = useApi<StoryDetail>(`/api/stories/${id}`, 30000);
+  const [msg, setMsg] = useState("");
+
+  if (error) return <div className="banner error">{error}</div>;
+  if (!s) return <Loading label="读取核查档案" />;
+
+  const supported = s.claims.filter((c) => c.status === "supported").length;
+  const repoOnly = s.claims.length === 0 && s.repos.length > 0;
+  const verdictText = repoOnly
+    ? "仓库已由 pi agent 只读核验；该项目只有单一来源，未做跨源新闻比对。"
+    : VERDICT_TEXT[s.status];
+  const contradicted = s.claims.filter((c) => c.status === "contradicted").length;
+  const grounded = s.claims.flatMap((c) => c.evidence).filter((e) => e.quote_ok).length;
+  const domains = Array.from(new Set(s.items.map((i) => i.source_name))).length;
+
+  async function recheck() {
+    setMsg("已请求重查…");
+    try {
+      await sendJSON(`/api/stories/${id}/recheck`, "POST");
+      setTimeout(reload, 8000);
+    } catch {
+      setMsg("请求失败");
+    }
+  }
+
+  const timeline = [
+    { t: s.first_seen, label: "首次进入聚合" },
+    ...s.items.slice(0, 4).map((i) => ({ t: i.published_at, label: `${i.source_name} 发布` })),
+    ...(s.verified_at ? [{ t: s.verified_at, label: "完成本轮核查" }] : []),
+  ].sort((a, b) => new Date(a.t).getTime() - new Date(b.t).getTime());
+
+  return (
+    <div className="story-page">
+      <div className="crumbs">
+        <Link to="/">信息流</Link>
+        <span>/</span>
+        <span className="mono">EVENT {String(s.id).padStart(4, "0")}</span>
+      </div>
+
+      <header className="story-head">
+        <div className="story-head-main">
+          <div className="story-labels">
+            <StatusBadge status={s.status} />
+            <span className="cat">{s.category}</span>
+            <WashFlag risk={s.wash_risk} detail={s.wash_detail} />
+            <span className="time">{timeAgo(s.updated_at)}更新</span>
+          </div>
+          <h1>{s.title}</h1>
+          {s.summary && <p className="story-dek">{s.summary}</p>}
+          <div className="story-sources-line">
+            <span className="mono k">SOURCES</span>
+            {s.items.map((i) => (
+              <a key={i.id} href={i.url} target="_blank" rel="noreferrer">
+                {i.source_name}
+              </a>
+            ))}
+            <span className="dim">/</span>
+            <span>{s.items.length} 篇报道聚合</span>
+          </div>
+        </div>
+        <div className="verdict-card">
+          <div className="verdict-top">
+            <span className="mono k">VERDICT</span>
+            <span className="verdict-status">{STATUS_LABEL[s.status]}</span>
+          </div>
+          <div className="verdict-score">
+            <b>{s.confidence}</b>
+            <span>/ 100 可信度</span>
+          </div>
+          <ConfidenceBar value={s.confidence} />
+          <p>{verdictText}</p>
+          <div className="verdict-facts">
+            <div>
+              <b>{repoOnly ? s.repos.length : supported}</b>
+              <span>{repoOnly ? "仓库已核" : "核心声明有据"}</span>
+            </div>
+            <div>
+              <b>{domains}</b>
+              <span>独立来源</span>
+            </div>
+            <div>
+              <b>{grounded}</b>
+              <span>逐字引文</span>
+            </div>
+            <div>
+              <b>{contradicted}</b>
+              <span>冲突项</span>
+            </div>
+          </div>
+          <button className="btn-ghost full" onClick={recheck}>
+            重新核查此事件
+          </button>
+          {msg && <div className="run-msg">{msg}</div>}
+        </div>
+      </header>
+
+      <div className="story-layout">
+        <article className="story-body">
+          <section className="block">
+            <div className="block-head">
+              <span className="mono k">01 / CLAIMS</span>
+              <h2>可核查声明与证据</h2>
+              <span className="block-note">
+                引文由代码逐字比对原文；未命中的引文不计入支持。
+              </span>
+            </div>
+            <div className="claims">
+              {s.claims.length === 0 && (repoOnly ? (
+                <div className="repo-only-note">
+                  这是 GitHub 仓库条目，事实核查以下方仓库实证为准；未进行跨源新闻声明比对。
+                </div>
+              ) : (
+                <Empty title="尚未抽取声明" sub="等待下一轮核查。" />
+              ))}
+              {s.claims.map((c, i) => (
+                <ClaimRow key={c.id} c={c} idx={i} />
+              ))}
+            </div>
+          </section>
+
+          {s.repos.length > 0 && (
+            <section className="block">
+              <div className="block-head">
+                <span className="mono k">02 / REPOSITORY</span>
+                <h2>代码仓库实证</h2>
+                <span className="block-note">
+                  深克隆到本地缓存，由 pi agent 只读检查 README、源码与提交记录。
+                </span>
+              </div>
+              {s.repos.map((r) => (
+                <div key={r.id} className={`repo-card rv-${r.verdict}`}>
+                  <div className="repo-head">
+                    <div>
+                      <a href={r.url} target="_blank" rel="noreferrer" className="repo-name">
+                        {r.repo} ↗
+                      </a>
+                      <div className="repo-sub">
+                        {r.result?.what_it_is || "仓库已下载并核查"}
+                      </div>
+                    </div>
+                    <span className={`repo-verdict rv-${r.verdict}`}>
+                      {r.verdict === "supported"
+                        ? "仓库支持声明"
+                        : r.verdict === "refuted"
+                          ? "仓库否定声明"
+                          : r.verdict === "mixed"
+                            ? "部分相符"
+                            : "待进一步确认"}
+                    </span>
+                  </div>
+                  <div className="repo-facts">
+                    <div>
+                      <span>Stars</span>
+                      <b>{num(r.stars)}</b>
+                    </div>
+                    <div>
+                      <span>Forks</span>
+                      <b>{num(r.forks)}</b>
+                    </div>
+                    <div>
+                      <span>License</span>
+                      <b>{r.license || "—"}</b>
+                    </div>
+                    <div>
+                      <span>语言</span>
+                      <b>{r.language || "—"}</b>
+                    </div>
+                    <div>
+                      <span>最近推送</span>
+                      <b>{fmtDate(r.pushed_at)}</b>
+                    </div>
+                    <div>
+                      <span>本地缓存</span>
+                      <b>{r.cache_path ? "已下载 ✓" : "仅 API"}</b>
+                    </div>
+                  </div>
+                  {r.summary && <p className="repo-summary">{r.summary}</p>}
+                  {!!r.result?.claims?.length && (
+                    <div className="repo-claims">
+                      {r.result.claims.map((c, i) => (
+                        <div key={i} className={`repo-claim rc-${c.verdict}`}>
+                          <span className="rc-dot" />
+                          <div>
+                            <p>{c.claim}</p>
+                            <span>
+                              {c.verdict === "confirmed"
+                                ? "确认"
+                                : c.verdict === "refuted"
+                                  ? "否定"
+                                  : "不明确"}{" "}
+                              · {c.evidence}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {!!r.result?.red_flags?.length && (
+                    <div className="redflags">
+                      <span className="mono k">RED FLAGS</span>
+                      {r.result.red_flags.map((f, i) => (
+                        <p key={i}>! {f}</p>
+                      ))}
+                    </div>
+                  )}
+                  <div className="repo-cost">
+                    核查成本 {money(r.cost_cny)} · {fmtDate(r.checked_at)} · {r.readme_chars} 字符 README
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+
+          <section className="block">
+            <div className="block-head">
+              <span className="mono k">{s.repos.length ? "03" : "02"} / SOURCES</span>
+              <h2>聚合来源</h2>
+              <span className="block-note">按信源权重排序；一手信源单独标记。</span>
+            </div>
+            <div className="source-list">
+              {s.items.map((i) => (
+                <div key={i.id} className={`source-item ${i.src_primary ? "primary" : ""}`}>
+                  <div className="source-item-head">
+                    <span className="src-name">{i.source_name}</span>
+                    {!!i.src_primary && <span className="primary-tag">一手信源</span>}
+                    <span className="src-time">{fmtDate(i.published_at)}</span>
+                  </div>
+                  <a href={i.url} target="_blank" rel="noreferrer" className="source-title">
+                    {i.title} ↗
+                  </a>
+                  {i.excerpt && <p>{i.excerpt.slice(0, 360)}</p>}
+                </div>
+              ))}
+            </div>
+          </section>
+        </article>
+
+        <aside className="story-side">
+          <div className="side-block sticky">
+            <div className="side-head">
+              <span className="mono k">WHY</span>
+              <span className="more">判定规则</span>
+            </div>
+            <div className="why">
+              <p>
+                <b>支持</b>：至少两个独立域名，且有逐字命中的引文；一手来源（官方 /
+                GitHub / 论文）会额外提高可信度。
+              </p>
+              <p>
+                <b>冲突</b>：两个来源对同一事实给出不相容表述，且双方引文都命中原文。
+              </p>
+              <p>
+                <b>降权</b>：正文跨源重合度 ≥55% 判为高风险洗稿，可信度封顶 55。
+              </p>
+              <p className="why-note">
+                这是机器辅助判定，不是终审。所有结论都能沿引文回看原文。
+              </p>
+            </div>
+            {s.wash_detail && (
+              <div className={`wash-note wr-${s.wash_risk}`}>
+                <span className="mono k">WASH CHECK</span>
+                <p>{s.wash_detail}</p>
+              </div>
+            )}
+          </div>
+
+          <div className="side-block">
+            <div className="side-head">
+              <span className="mono k">TIMELINE</span>
+            </div>
+            <ul className="timeline">
+              {timeline.map((t, i) => (
+                <li key={i}>
+                  <span className="tl-dot" />
+                  <span className="tl-label">{t.label}</span>
+                  <span className="tl-time">{fmtDate(t.t)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {s.related.length > 0 && (
+            <div className="side-block">
+              <div className="side-head">
+                <span className="mono k">RELATED</span>
+              </div>
+              <ul className="related">
+                {s.related.map((r) => (
+                  <li key={r.id}>
+                    <Link to={`/story/${r.id}`}>{r.title}</Link>
+                    <span>{STATUS_LABEL[r.status]} · {timeAgo(r.updated_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="side-block cost-note">
+            <div className="side-head">
+              <span className="mono k">COST</span>
+            </div>
+            <div className="cost-line">
+              <span>本事件核查累计</span>
+              <b>{money(s.cost_cny)}</b>
+            </div>
+            <div className="cost-line">
+              <span>其中仓库深查</span>
+              <b>{money(s.repos.reduce((a, r) => a + r.cost_cny, 0))}</b>
+            </div>
+            <Link to="/cost" className="more">
+              查看调用账本 →
+            </Link>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

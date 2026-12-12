@@ -1,0 +1,250 @@
+import { useEffect, useRef, useState } from "react";
+
+export type Story = {
+  id: number;
+  title: string;
+  summary: string;
+  category: string;
+  status: "verified" | "mostly" | "disputed" | "unverified";
+  confidence: number;
+  heat: number;
+  source_count: number;
+  item_count: number;
+  claim_count: number;
+  supported_count: number;
+  repo_count: number;
+  wash_risk: "low" | "medium" | "high" | "unknown";
+  wash_detail: string;
+  keywords: string[];
+  source_names: string[];
+  first_seen: string;
+  updated_at: string;
+  verified_at: string | null;
+  primary_url: string;
+  cost_cny: number;
+};
+
+export type Evidence = {
+  id: number;
+  claim_id: number;
+  source_url: string;
+  source_name: string;
+  quote: string;
+  quote_ok: number;
+  supports: number;
+  note?: string;
+};
+
+export type Claim = {
+  id: number;
+  story_id: number;
+  text: string;
+  importance: number;
+  status: "supported" | "partly" | "unsupported" | "contradicted";
+  confidence: number;
+  support_count: number;
+  source_count: number;
+  evidence: Evidence[];
+};
+
+export type Item = {
+  id: number;
+  source_key: string;
+  source_name: string;
+  url: string;
+  title: string;
+  excerpt: string;
+  content: string;
+  author: string;
+  published_at: string;
+  lang: string;
+  src_primary: number;
+  source_home: string;
+};
+
+export type RepoCheck = {
+  id: number;
+  repo: string;
+  url: string;
+  cache_path: string;
+  stars: number | null;
+  forks: number | null;
+  license: string | null;
+  language: string | null;
+  pushed_at: string | null;
+  last_commit: string | null;
+  readme_chars: number;
+  verdict: string;
+  summary: string;
+  cost_cny: number;
+  checked_at: string;
+  result: {
+    what_it_is?: string;
+    verdict?: string;
+    red_flags?: string[];
+    summary_zh?: string;
+    claims?: { claim: string; verdict: string; evidence: string; confidence: number }[];
+  };
+};
+
+export type StoryDetail = Story & {
+  claims: Claim[];
+  items: Item[];
+  repos: RepoCheck[];
+  related: Story[];
+};
+
+export type Keyword = {
+  id: number;
+  term: string;
+  enabled: number;
+  note: string;
+  created_at: string;
+  hits?: number;
+};
+
+export type Source = {
+  key: string;
+  name: string;
+  kind: string;
+  url: string;
+  home: string;
+  lang: string;
+  is_primary: number;
+  weight: number;
+  enabled: number;
+  last_run_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  item_count: number;
+  items?: number;
+};
+
+export type Budget = {
+  spent: number;
+  budget: number;
+  stop_at: number;
+  remaining: number;
+  today: number;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read: number;
+  pct: number;
+  prices: { input: number; output: number; cache_read: number };
+  model: string;
+};
+
+export type Run = {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  fetched: number;
+  new_items: number;
+  new_stories: number;
+  verified: number;
+  repos: number;
+  cost_cny: number;
+  error: string;
+  sources?: Record<string, { items?: number; new?: number; error?: string }>;
+};
+
+export type Bootstrap = {
+  stories: Story[];
+  stats: Record<string, number>;
+  keywords: Keyword[];
+  sources: Source[];
+  budget: Budget;
+  last_run: Run | null;
+  categories: string[];
+  worker_live: boolean;
+};
+
+export async function getJSON<T>(url: string): Promise<T> {
+  const r = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+export async function sendJSON<T>(url: string, method: string, body?: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+export function useApi<T>(path: string | null, pollMs = 0): {
+  data: T | null;
+  error: string | null;
+  reload: () => void;
+} {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const pathRef = useRef(path);
+  pathRef.current = path;
+
+  useEffect(() => {
+    if (!path) return;
+    let alive = true;
+    const load = () => {
+      getJSON<T>(path)
+        .then((d) => alive && (setData(d), setError(null)))
+        .catch((e) => alive && setError(String(e.message || e)));
+    };
+    load();
+    const t = pollMs ? setInterval(load, pollMs) : undefined;
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [path, pollMs, tick]);
+
+  return { data, error, reload: () => setTick((x) => x + 1) };
+}
+
+export function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "—";
+  const diff = Date.now() - t;
+  const m = Math.round(diff / 60000);
+  if (m < 1) return "刚刚";
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} 小时前`;
+  const d = Math.round(h / 24);
+  if (d < 30) return `${d} 天前`;
+  return new Date(iso).toLocaleDateString("zh-CN");
+}
+
+export function fmtDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function money(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  if (n === 0) return "¥0";
+  if (n < 0.01) return `¥${n.toFixed(4)}`;
+  if (n < 1) return `¥${n.toFixed(3)}`;
+  return `¥${n.toFixed(2)}`;
+}
+
+export function num(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  if (n >= 1e8) return `${(n / 1e8).toFixed(1)}亿`;
+  if (n >= 1e4) return `${(n / 1e4).toFixed(1)}万`;
+  return n.toLocaleString("zh-CN");
+}
