@@ -1,0 +1,133 @@
+# 事实层 · FactLayer
+
+聚合 AI 新闻，但不止于聚合：把同一事件的多篇报道归并成「事件」，逐条抽取可核查声明，用**原文逐字命中**的引文作证据，按固定规则给出「已核实 / 基本可信 / 存在冲突 / 未充分核实」。含 GitHub 链接的事件会被浅克隆到本地缓存，由 pi-coding-agent 只读检查代码与提交记录。
+
+> 目标：不用每天刷应用；先看证据，再看新闻。
+
+## 快速开始
+
+```bash
+make setup      # uv sync + bun install
+make start      # 构建前端，后台启动 API + 采集 worker
+make status     # 进程、健康、预算
+make stop       # 停止全部后台进程（含 pi 子进程）
+```
+
+打开 <http://127.0.0.1:8871>。
+
+- `make run-once`：前台跑一轮采集 + 核查，便于调试。
+- `make logs`：跟踪 API / worker 日志。
+- `make check`：TypeScript 类型检查 + Python 编译检查。
+- 依赖管理：Python 用 **uv**（`pyproject.toml` / `uv.lock`），前端用 **bun**（`package.json` / `bun.lock`）。
+
+## 它解决什么
+
+| 常见问题 | 这里的处理 |
+| --- | --- |
+| 同一件事被多家媒体反复改写 | 事件聚类；跨源正文 5-gram 重合度检测，≥55% 判高风险洗稿并封顶可信度 |
+| AI 生成内容带幻觉、转述失真 | 模型只提「声明 + 候选引文」；代码逐字校验引文是否在原文中，未命中不计支持 |
+| 只有一家媒体在说 | 单源声明标「仅单源」；两个独立来源才是 `supported` |
+| 官方自说自话 | 一手来源单独标记；只有官方 + 独立媒体同时支持才容易到「已核实」 |
+| GitHub 项目只有 README 吹牛 | 浅克隆到 `data/repos/`，pi agent 用 `read` 工具只读检查 README、源码、提交；API 数据另存 |
+| 成本不可控 | 每次模型调用（API 与 pi）记录 token 与人民币成本；达停机线自动停止 LLM 调用 |
+
+## 工作流
+
+```mermaid
+flowchart LR
+  A[13+ 信源并发采集] --> B[URL/标题去重]
+  B --> C[加权 Jaccard + 实体聚类]
+  C --> D[取每事件最强 4 个来源]
+  D --> E[抓正文 trafilatura]
+  E --> F[LLM 抽声明 + 候选引文]
+  F --> G{代码逐字校验引文}
+  G -->|命中| H[计入来源支持]
+  G -->|未命中| I[降权/丢弃]
+  H --> J[规则判定状态与可信度]
+  J --> K[GitHub 链接?]
+  K -->|是| L[浅克隆缓存 + pi 只读深查]
+  K -->|否| M[SQLite 入库]
+  L --> M
+  M --> N[网站 API / 前端]
+```
+
+### 判定规则（确定性，非模型自评）
+
+- **声明支持**：≥2 个独立信源，或 1 个一手来源 + 1 个独立来源，且有逐字命中的引文。
+- **声明冲突**：双方引文都命中原文，但表述不相容。
+- **事件已核实**：核心声明有据，且有独立来源 + 一手来源；或 ≥2 条声明有据、≥3 个独立来源。
+- **事件基本可信**：至少 1 条声明有据，加权支持比例 ≥20%；或 ≥2 个来源各有落地引文。
+- **事件存在冲突**：任一重要声明被可定位的冲突证据否定；或仓库核查否定关键声明。
+- **洗稿降权**：跨源正文最高重合 ≥55% → 可信度封顶 55，「已核实」降为「基本可信」。
+
+模型输出 `title / summary / claims / contradictions / tags`；`summary` 与字段只作为素材，最终 `status`、`confidence` 由上述规则计算。
+
+## 信源
+
+| 类型 | 来源 |
+| --- | --- |
+| 一手 | OpenAI News、Google The Keyword AI、Google DeepMind、arXiv cs.AI、GitHub 新项目 |
+| 专业媒体 | 量子位、The Verge AI、MIT Technology Review、Ars Technica AI、WIRED AI、雷锋网、InfoQ、IT之家、CNBC Tech |
+| 社区信号 | Hacker News（Algolia API）、知乎热榜、知乎「人工智能」话题 |
+| 浏览器采集 | 知乎通过 **kimi-webbridge** 操控本机 Chrome，复用已登录会话 |
+
+知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `factlayer`，复用同一个标签页，不读取账号私密内容。
+
+## 成本
+
+- 模型：`deepseek-flash`，单价 **输入 ¥0.3 / 百万 tokens，输出 ¥1.2 / 百万，缓存读 ¥0.006**。
+- 每次调用写入 `llm_calls`：用途、引擎（`api` / `pi`）、输入/输出/缓存/推理 token、延迟、费用、关联事件。
+- 页面 `/cost`：总花费、今日、按用途、按事件、按引擎、最近流水、每日曲线。
+- 硬闸：`.env` 的 `BUDGET_STOP_CNY`（默认 85）达到后停止所有 LLM 调用；采集继续。总额度 `BUDGET_CNY=100`。
+- 事件详情页显示该事件累计核查成本；仓库卡片显示深查成本。
+
+实测单事件核查约 **¥0.002–0.007**；单个仓库 pi 深查约 **¥0.003**（小仓库）。按每 30 分钟一轮、每轮 8 个事件 + 3 个仓库估算，日成本约 **¥0.5–1.5**。
+
+## 关键词
+
+在 `/keywords` 添加。关键词参与：
+
+- 通用信源（IT之家、CNBC、雷锋网、InfoQ）的标题过滤；
+- 知乎 AI 话题 / 热榜的筛选；
+- 事件标签匹配与搜索；
+- 新增关键词会把 `run_requested` 置 1，唤醒下一轮采集。
+
+核心 AI 专业信源始终全量采集，不受关键词限制。
+
+## 目录
+
+```
+server/
+  app.py          FastAPI + SPA 静态服务
+  worker.py       后台循环（默认 30 分钟）
+  pipeline.py     单轮：采集 → 聚类 → 核查 → 仓库 → 入库
+  ingest.py       RSS / HN / arXiv / GitHub / 知乎 bridge
+  cluster.py      事件聚类、热度、洗稿检测
+  verify.py       声明抽取、引文落地、规则判定
+  repo_verify.py  GitHub 元数据、浅克隆、pi agent
+  llm.py          DeepSeek API / pi 子进程、成本记账、预算闸
+  db.py           SQLite schema 与种子
+web/src/          React 前端（bun build）
+data/             SQLite、日志、仓库缓存（gitignored）
+scripts/          start / stop / status
+```
+
+## API
+
+- `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
+- `GET /api/stories?status=&window=&category=&q=` 事件列表
+- `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
+- `POST /api/stories/{id}/recheck` 请求重查
+- `GET /api/cost` 成本账本
+- `GET/POST/PATCH/DELETE /api/keywords`
+- `GET /api/sources`、`PATCH /api/sources/{key}`
+- `POST /api/run` 唤醒采集
+- `GET /api/health`
+
+## 边界与已知限制
+
+- 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
+- 知乎页面结构变化会令浏览器采集失败；失败只影响该源，不影响 RSS。
+- 部分中文站点正文需通过本机 Chrome 读取（kimi-webbridge），后台核查时会短暂复用知乎标签页。
+- 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
+- 只在本地运行，无鉴权；请勿直接暴露到公网。

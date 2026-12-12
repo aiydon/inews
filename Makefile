@@ -1,0 +1,54 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+.PHONY: help setup build start stop restart status logs run-once typecheck check clean
+
+help:
+	@echo "事实层 FactLayer"
+	@echo "  make setup     uv sync + bun install"
+	@echo "  make build     构建前端到 web/dist"
+	@echo "  make start     构建并后台启动 API + 采集 worker"
+	@echo "  make stop      停止全部后台进程"
+	@echo "  make restart   重启"
+	@echo "  make status    查看进程与健康状态"
+	@echo "  make logs      跟踪后台日志"
+	@echo "  make run-once  前台跑一轮采集+核查"
+	@echo "  make check     类型检查 + Python 编译检查"
+
+setup:
+	uv sync
+	bun install
+
+build:
+	@test -d node_modules || bun install
+	bun run build
+
+start:
+	@test -d .venv || uv sync
+	@test -d node_modules || bun install
+	@bun run build
+	@scripts/start.sh
+
+stop:
+	@scripts/stop.sh
+
+restart: stop start
+
+status:
+	@scripts/status.sh
+
+logs:
+	@tail -n 80 -f data/logs/worker.log data/logs/api.log
+
+run-once:
+	uv run python -m server.pipeline
+
+typecheck:
+	bun run typecheck
+
+check: typecheck
+	uv run python -m compileall -q server
+
+clean:
+	rm -rf web/dist .pytest_cache .ruff_cache
+	find server -name __pycache__ -type d -prune -exec rm -rf {} +
