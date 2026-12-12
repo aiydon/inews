@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config, db
+
+app = FastAPI(title="FactLayer", docs_url=None, redoc_url=None)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    db.init_db()
+
+
+def _j(v: str | None, default: Any) -> Any:
+    return db.json_load(v, default)
+
+
+def _story(r) -> dict[str, Any]:
+    d = dict(r)
+    d["keywords"] = _j(d.pop("keywords_json", "[]"), [])
+    d["source_names"] = [x for x in (d.get("source_names") or "").split("|") if x]
+    d["claim_count"] = d.get("claim_count") or 0
+    d["supported_count"] = d.get("supported_count") or 0
+    d["repo_count"] = d.get("repo_count") or 0
+    return d
+
+
+HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='arxiv'
+) AND NOT EXISTS (
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='arxiv'
+)) """
+
+HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github'
+) AND NOT EXISTS (
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='github'
+)) """
+
+HIDE_COMMUNITY = """ NOT (s.source_count=1 AND EXISTS (
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'zhihu%'
+) AND NOT EXISTS (
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'zhihu%'
+)) """
+
+LIST_SQL = """
+SELECT s.*,
+  (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id) claim_count,
+  (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id AND c.status='supported') supported_count,
+  (SELECT COUNT(*) FROM repo_checks rc WHERE rc.story_id=s.id) repo_count,
+  (SELECT group_concat(name,'|') FROM (
+      SELECT DISTINCT src.name FROM items i JOIN sources src ON src.key=i.source_key
+      WHERE i.story_id=s.id)) source_names
+FROM stories s
+"""
+
+
+@app.get("/api/bootstrap")
+def bootstrap() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        stories = conn.execute(
+            LIST_SQL + """ WHERE s.updated_at>=? AND """ + HIDE_COMMUNITY + """ AND """ + HIDE_PURE_GITHUB + """ AND """ + HIDE_PURE_ARXIV + """
+              ORDER BY CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
+                       WHEN 'disputed' THEN 2 ELSE 3 END, s.heat DESC, s.updated_at DESC LIMIT 40""",
+            ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
+        ).fetchall()
+        return {
+            "stories": [_story(r) for r in stories],
+            "stats": _stats(conn),
+            "keywords": [dict(r) for r in conn.execute("SELECT * FROM keywords ORDER BY id")],
+            "sources": [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY weight DESC, name")],
+            "budget": _budget(conn),
+            "last_run": _last_run(conn),
+            "categories": [r["category"] for r in conn.execute(
+                "SELECT category, COUNT(*) n FROM stories GROUP BY category ORDER BY n DESC")],
+            "worker_live": _worker_live(),
+        }
+    finally:
+        conn.close()
+
+
+def _stats(conn) -> dict[str, Any]:
+    today = (datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds")
+    week = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+    one = lambda q, *a: conn.execute(q, a).fetchone()[0]  # noqa: E731
+    return {
+        "stories": one("SELECT COUNT(*) FROM stories s WHERE " + HIDE_COMMUNITY + " AND " + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV),
+        "verified": one("SELECT COUNT(*) FROM stories WHERE status='verified'"),
+        "mostly": one("SELECT COUNT(*) FROM stories WHERE status='mostly'"),
+        "disputed": one("SELECT COUNT(*) FROM stories WHERE status='disputed'"),
+        "unverified": one("SELECT COUNT(*) FROM stories WHERE status='unverified'"),
+        "claims": one("SELECT COUNT(*) FROM claims"),
+        "claims_supported": one("SELECT COUNT(*) FROM claims WHERE status='supported'"),
+        "claims_contradicted": one("SELECT COUNT(*) FROM claims WHERE status='contradicted'"),
+        "new_24h": one("SELECT COUNT(*) FROM stories WHERE first_seen>=?", today),
+        "verified_24h": one("SELECT COUNT(*) FROM stories WHERE status='verified' AND verified_at>=?", today),
+        "verified_week": one("SELECT COUNT(*) FROM stories WHERE verified_at>=?", week),
+        "repos_checked": one("SELECT COUNT(*) FROM repo_checks"),
+        "items": one("SELECT COUNT(*) FROM items"),
+        "sources_ok": one("SELECT COUNT(*) FROM sources WHERE last_status='ok'"),
+        "sources_error": one("SELECT COUNT(*) FROM sources WHERE last_status='error'"),
+        "washed": one("SELECT COUNT(*) FROM stories WHERE wash_risk='high'"),
+    }
+
+
+def _budget(conn) -> dict[str, Any]:
+    spent = db.total_cost(conn)
+    today = datetime.now(UTC).date().isoformat()
+    today_cost = conn.execute(
+        "SELECT COALESCE(SUM(cost_cny),0) c FROM llm_calls WHERE substr(ts,1,10)=?", (today,)
+    ).fetchone()["c"]
+    n = conn.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0]
+    tokens = conn.execute(
+        "SELECT COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o,"
+        "COALESCE(SUM(cache_read),0) c FROM llm_calls"
+    ).fetchone()
+    return {
+        "spent": round(spent, 4), "budget": config.BUDGET_CNY,
+        "stop_at": config.BUDGET_STOP_CNY,
+        "remaining": round(max(0, config.BUDGET_CNY - spent), 4),
+        "today": round(today_cost, 4), "calls": n,
+        "input_tokens": tokens["i"], "output_tokens": tokens["o"], "cache_read": tokens["c"],
+        "pct": round(min(100, spent / config.BUDGET_CNY * 100), 1) if config.BUDGET_CNY else 0,
+        "prices": {"input": config.PRICE_INPUT, "output": config.PRICE_OUTPUT,
+                   "cache_read": config.PRICE_CACHE_READ},
+        "model": config.LLM_MODEL,
+    }
+
+
+def _last_run(conn) -> dict[str, Any] | None:
+    r = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    detail = _j(d.pop("detail_json", "{}"), {})
+    d["sources"] = detail.get("ingest", {}).get("sources", {})
+    d["errors"] = detail.get("ingest", {}).get("errors", [])
+    d["verify_candidates"] = detail.get("verify_candidates", 0)
+    return d
+
+
+def _worker_live() -> bool:
+    p = config.RUN_DIR / "worker.pid"
+    try:
+        pid = int(p.read_text().strip())
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        return False
+
+
+@app.get("/api/stories")
+def stories(
+    status: str | None = None,
+    category: str | None = None,
+    keyword: str | None = None,
+    q: str | None = None,
+    window: str = "week",
+    sort: str = "verified",
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    where, args = ["1=1"], []
+    if status:
+        sts = [s for s in status.split(",") if s]
+        where.append(f"s.status IN ({','.join('?' for _ in sts)})")
+        args += sts
+    if category:
+        where.append("s.category=?")
+        args.append(category)
+    if keyword:
+        where.append("(s.keywords_json LIKE ? OR s.title LIKE ? OR s.summary LIKE ?)")
+        args += [f"%{keyword}%"] * 3
+    if q:
+        where.append("(s.title LIKE ? OR s.summary LIKE ?)")
+        args += [f"%{q}%"] * 2
+    where.append(HIDE_COMMUNITY)
+    where.append(HIDE_PURE_GITHUB)
+    where.append(HIDE_PURE_ARXIV)
+    if window == "today":
+        where.append("s.updated_at>=?")
+        args.append((datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds"))
+    elif window == "3d":
+        where.append("s.updated_at>=?")
+        args.append((datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"))
+    orders = {
+        "verified": "CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1 WHEN 'disputed' THEN 2 ELSE 3 END, s.heat DESC",
+        "recent": "s.updated_at DESC",
+        "heat": "s.heat DESC",
+        "disputed": "CASE s.status WHEN 'disputed' THEN 0 ELSE 1 END, s.heat DESC",
+    }
+    order = orders.get(sort, orders["verified"])
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            LIST_SQL + f" WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) FROM stories s WHERE " + " AND ".join(where), args).fetchone()[0]
+        return {"stories": [_story(r) for r in rows], "total": total}
+    finally:
+        conn.close()
+
+
+@app.get("/api/projects")
+def projects() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            LIST_SQL + """ WHERE s.source_count=1 AND EXISTS (
+              SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github')
+              AND s.updated_at>=?
+              ORDER BY s.heat DESC LIMIT 8""",
+            ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
+        ).fetchall()
+        return {"stories": [_story(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/community")
+def community() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            LIST_SQL + """ WHERE s.source_count=1 AND EXISTS (
+              SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'zhihu%')
+              AND s.updated_at>=?
+              ORDER BY s.updated_at DESC LIMIT 6""",
+            ((datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"),),
+        ).fetchall()
+        return {"stories": [_story(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/stories/{sid}")
+def story_detail(sid: int) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        r = conn.execute(LIST_SQL + " WHERE s.id=?", (sid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "story not found")
+        story = _story(r)
+        claims = []
+        for c in conn.execute(
+            "SELECT * FROM claims WHERE story_id=? ORDER BY importance DESC, id", (sid,)
+        ):
+            cd = dict(c)
+            cd["evidence"] = [dict(e) for e in conn.execute(
+                "SELECT * FROM evidence WHERE claim_id=? ORDER BY quote_ok DESC, supports DESC", (c["id"],))]
+            claims.append(cd)
+        items = [dict(x) for x in conn.execute(
+            """SELECT i.*, s.name source_name, s.weight, s.is_primary src_primary, s.home source_home
+               FROM items i JOIN sources s ON s.key=i.source_key WHERE i.story_id=?
+               ORDER BY s.weight DESC, i.published_at DESC""", (sid,))]
+        for it in items:
+            if len(it.get("content") or "") > 900:
+                it["content"] = it["content"][:900]
+        repos = []
+        for x in conn.execute("SELECT * FROM repo_checks WHERE story_id=? ORDER BY id", (sid,)):
+            rd = dict(x)
+            rd["result"] = _j(rd.pop("result_json", "{}"), {})
+            repos.append(rd)
+        related = [_story(x) for x in conn.execute(
+            LIST_SQL + """ WHERE s.id!=? AND s.status!='unverified' AND (
+              s.category=(SELECT category FROM stories WHERE id=?))
+              ORDER BY ABS(julianday(s.updated_at)-julianday(?)), s.heat DESC LIMIT 4""",
+            (sid, sid, story["updated_at"]),
+        )]
+        story.update({"claims": claims, "items": items, "repos": repos, "related": related})
+        return story
+    finally:
+        conn.close()
+
+
+@app.post("/api/stories/{sid}/recheck")
+def recheck(sid: int) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE stories SET verified_at=NULL,status='unverified' WHERE id=?", (sid,))
+        db.meta_set(conn, "run_requested", "1")
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/cost")
+def cost() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        by_purpose = [dict(r) for r in conn.execute(
+            """SELECT purpose, COUNT(*) calls, SUM(input_tokens) input, SUM(output_tokens) output,
+               SUM(cost_cny) cost FROM llm_calls GROUP BY purpose ORDER BY cost DESC""")]
+        daily = [dict(r) for r in conn.execute(
+            """SELECT substr(ts,1,10) day, SUM(cost_cny) cost, COUNT(*) calls,
+               SUM(input_tokens+output_tokens) tokens FROM llm_calls
+               WHERE ts>=? GROUP BY day ORDER BY day""",
+            ((datetime.now(UTC) - timedelta(days=14)).isoformat(timespec="seconds"),))]
+        engine = [dict(r) for r in conn.execute(
+            "SELECT engine, COUNT(*) calls, SUM(cost_cny) cost FROM llm_calls GROUP BY engine")]
+        calls = [dict(r) for r in conn.execute(
+            "SELECT * FROM llm_calls ORDER BY id DESC LIMIT 60")]
+        runs = []
+        for r in conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 20"):
+            d = dict(r)
+            d.pop("detail_json", None)
+            runs.append(d)
+        return {"budget": _budget(conn), "by_purpose": by_purpose, "daily": daily,
+                "engines": engine, "calls": calls, "runs": runs,
+                "stories": [dict(x) for x in conn.execute(
+                    """SELECT s.id,s.title,s.status,s.cost_cny,
+                       (SELECT COUNT(*) FROM llm_calls l WHERE l.story_id=s.id) calls
+                       FROM stories s WHERE s.cost_cny>0 ORDER BY s.cost_cny DESC LIMIT 20""")]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/runs")
+def runs() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        out = []
+        for r in conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 30"):
+            d = dict(r)
+            detail = _j(d.pop("detail_json", "{}"), {})
+            d["sources"] = detail.get("ingest", {}).get("sources", {})
+            d["errors"] = detail.get("ingest", {}).get("errors", [])
+            out.append(d)
+        return {"runs": out}
+    finally:
+        conn.close()
+
+
+@app.post("/api/run")
+def trigger_run() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        db.meta_set(conn, "run_requested", "1")
+        return {"ok": True, "worker_live": _worker_live()}
+    finally:
+        conn.close()
+
+
+class KeywordIn(BaseModel):
+    term: str = Field(min_length=1, max_length=40)
+    note: str = ""
+
+
+@app.get("/api/keywords")
+def keywords() -> list[dict[str, Any]]:
+    conn = db.connect()
+    try:
+        return [dict(r) for r in conn.execute(
+            """SELECT k.*, (SELECT COUNT(*) FROM stories s WHERE s.keywords_json LIKE '%"'||k.term||'"%') hits
+               FROM keywords k ORDER BY k.enabled DESC, k.id""")]
+    finally:
+        conn.close()
+
+
+@app.post("/api/keywords")
+def add_keyword(body: KeywordIn) -> dict[str, Any]:
+    term = body.term.strip()
+    if not term:
+        raise HTTPException(400, "empty term")
+    conn = db.connect()
+    try:
+        try:
+            cur = conn.execute(
+                "INSERT INTO keywords(term,note,created_at,enabled) VALUES(?,?,?,1)",
+                (term, body.note[:120], db.now()))
+        except Exception:
+            raise HTTPException(409, "keyword exists") from None
+        conn.commit()
+        db.meta_set(conn, "run_requested", "1")
+        return {"ok": True, "id": cur.lastrowid}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/keywords/{kid}")
+def update_keyword(kid: int, body: dict[str, Any]) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        if "enabled" in body:
+            conn.execute("UPDATE keywords SET enabled=? WHERE id=?", (1 if body["enabled"] else 0, kid))
+        if "note" in body:
+            conn.execute("UPDATE keywords SET note=? WHERE id=?", (str(body["note"])[:120], kid))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/keywords/{kid}")
+def del_keyword(kid: int) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM keywords WHERE id=?", (kid,))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/sources")
+def sources() -> list[dict[str, Any]]:
+    conn = db.connect()
+    try:
+        return [dict(r) for r in conn.execute(
+            """SELECT s.*, (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key) items
+               FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""")]
+    finally:
+        conn.close()
+
+
+@app.patch("/api/sources/{key}")
+def toggle_source(key: str, body: dict[str, Any]) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE sources SET enabled=? WHERE key=?",
+                     (1 if body.get("enabled") else 0, key))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        return {"ok": True, "time": db.now(), "worker_live": _worker_live(),
+                "budget": _budget(conn)}
+    finally:
+        conn.close()
+
+
+@app.get("/api/search")
+def search(q: str = Query(min_length=1), limit: int = 20) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            LIST_SQL + """ WHERE s.title LIKE ? OR s.summary LIKE ? OR EXISTS (
+              SELECT 1 FROM claims c WHERE c.story_id=s.id AND c.text LIKE ?)
+              ORDER BY s.heat DESC LIMIT ?""",
+            (f"%{q}%", f"%{q}%", f"%{q}%", limit),
+        ).fetchall()
+        return {"stories": [_story(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+# ---- static SPA ----
+if config.WEB_DIST.exists():
+    assets = config.WEB_DIST / "assets"
+    if assets.exists():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+
+@app.get("/{path:path}")
+def spa(path: str, request: Request):
+    if path.startswith("api/"):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    index = config.WEB_DIST / "index.html"
+    if index.exists():
+        return FileResponse(index)
+    return JSONResponse({"error": "frontend not built. run: make build"}, status_code=503)

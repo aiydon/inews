@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from . import db
+
+CN_STOP = set("的了和是在与及或对将已未从为被把向于这那个们我你他她它之中也就都而以及其对于通过一个我们他们可以")
+EN_STOP = set(
+    "the a an and or of to in for on with from by is are was were be been this that these those "
+    "it its as at we you they he she his her their our new says said how why what who will can "
+    "could should would about into after before over under more than just not".split()
+)
+
+
+def tokens(text: str) -> Counter[str]:
+    t = (text or "").lower()
+    out: Counter[str] = Counter()
+    for w in re.findall(r"[a-z][a-z0-9.+-]{1,24}", t):
+        if w not in EN_STOP and len(w) > 1:
+            out[w] += 1.4
+    for run in re.findall(r"[\u4e00-\u9fff]+", t):
+        if len(run) == 1:
+            continue
+        for i in range(len(run) - 1):
+            bg = run[i : i + 2]
+            if bg[0] in CN_STOP and bg[1] in CN_STOP:
+                continue
+            out[bg] += 1.0
+        for term in ("人工智能", "大模型", "智能体", "多模态", "英伟达", "开源", "推理", "算力"):
+            if term in run:
+                out[term] += 2.0
+    for num in re.findall(r"\d+(?:\.\d+)?[%亿万亿]?", t):
+        if len(num) > 1:
+            out[num] += 2.5
+    return out
+
+
+def jaccard(a: Counter[str], b: Counter[str]) -> float:
+    if not a or not b:
+        return 0.0
+    inter = sum(min(v, b[k]) for k, v in a.items() if k in b)
+    union = sum(a.values()) + sum(b.values()) - inter
+    return inter / union if union else 0.0
+
+
+def containment(a: Counter[str], b: Counter[str]) -> float:
+    if not a or not b:
+        return 0.0
+    inter = sum(min(v, b[k]) for k, v in a.items() if k in b)
+    return inter / min(sum(a.values()), sum(b.values()))
+
+
+ENT_STOP = {"AI", "AGI", "HN", "Show", "Ask", "GitHub", "The", "New", "How", "Why", "What"}
+
+
+def entities(text: str) -> set[str]:
+    ents = set()
+    for w in re.findall(r"[A-Z][A-Za-z0-9.+-]{2,}", text or ""):
+        if w in ENT_STOP:
+            continue
+        low = w.lower()
+        ents.add(low)
+        if "-" in low:
+            for part in low.split("-"):
+                if len(part) >= 2:
+                    ents.add(part)
+    for w in re.findall(r"\b\d+(?:\.\d+)?\b", text or ""):
+        if len(w) > 1:
+            ents.add(w)
+    return ents
+
+
+def event_sim(a: str, b: str) -> tuple[float, int]:
+    base = jaccard(tokens(a), tokens(b))
+    shared = entities(a) & entities(b)
+    return base + min(0.2, 0.05 * len(shared)), len(shared)
+
+
+def sim(a: str, b: str) -> float:
+    return jaccard(tokens(a), tokens(b))
+
+
+def keywords_for(text: str, terms: list[str]) -> list[str]:
+    low = (text or "").lower()
+    return [t for t in terms if t.lower() in low][:8]
+
+
+def story_heat(source_count: int, item_count: int, latest: str, primary: bool) -> float:
+    try:
+        age_h = (datetime.now(UTC) - datetime.fromisoformat(latest.replace("Z", "+00:00"))).total_seconds() / 3600
+    except Exception:
+        age_h = 24
+    recency = math.exp(-max(age_h, 0) / 30)
+    return round(10 * recency + 3 * min(source_count, 4) + 0.8 * math.log1p(item_count) + (4 if primary else 0), 2)
+
+
+def run_clustering() -> dict[str, int]:
+    conn = db.connect()
+    stats = {"new_stories": 0, "linked": 0}
+    try:
+        cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+        rows = conn.execute(
+            "SELECT * FROM items WHERE story_id IS NULL AND published_at>=? ORDER BY published_at DESC LIMIT 600",
+            (cutoff,),
+        ).fetchall()
+        stories = conn.execute(
+            "SELECT * FROM stories WHERE updated_at>=? ORDER BY updated_at DESC LIMIT 400", (cutoff,)
+        ).fetchall()
+        terms = [r["term"] for r in conn.execute("SELECT term FROM keywords WHERE enabled=1")]
+        index: list[dict[str, Any]] = []
+        for s in stories:
+            toks = tokens(s["title"] + " " + (s["summary"] or ""))
+            index.append({"row": s, "tokens": toks})
+        for it in rows:
+            title = it["title"]
+            toks = tokens(title)
+            best: dict[str, Any] | None = None
+            best_score = 0.0
+            best_shared = 0
+            for cand in index:
+                if it["source_key"] == "github" and cand["row"].get("source_key") == "github":
+                    continue
+                score, shared = event_sim(title, cand["row"]["title"])
+                if score > best_score:
+                    best_score, best_shared, best = score, shared, cand
+            matched = best is not None and (best_score >= 0.45 or (best_score >= 0.3 and best_shared >= 2))
+            if matched:
+                sid = best["row"]["id"]
+                conn.execute("UPDATE items SET story_id=? WHERE id=?", (sid, it["id"]))
+                stats["linked"] += 1
+                conn.execute(
+                    """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+                       source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+                       updated_at=? WHERE id=?""",
+                    (sid, sid, db.now(), sid),
+                )
+            else:
+                now = db.now()
+                kws = keywords_for(title, terms)
+                cat = ("开源项目" if it["source_key"] == "github" else
+                       "研究论文" if it["source_key"] == "arxiv" else
+                       "社区讨论" if it["source_key"].startswith("zhihu") else "其他")
+                cur = conn.execute(
+                    """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,
+                       item_count,primary_url,keywords_json,fingerprint,first_seen,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (title, it["excerpt"] or "", cat, "unverified", 20, 0, 1, 1,
+                     it["canonical_url"], json.dumps(kws, ensure_ascii=False),
+                     it["fingerprint"], now, now),
+                )
+                sid = int(cur.lastrowid)
+                conn.execute("UPDATE items SET story_id=? WHERE id=?", (sid, it["id"]))
+                index.append({"row": {"id": sid, "title": title, "summary": it["excerpt"] or "",
+                                      "source_key": it["source_key"]},
+                              "tokens": toks})
+                stats["new_stories"] += 1
+        # refresh counters and heat
+        for s in conn.execute("SELECT id FROM stories WHERE updated_at>=?", (cutoff,)).fetchall():
+            sid = s["id"]
+            stat = conn.execute(
+                """SELECT COUNT(*) n, COUNT(DISTINCT source_key) sc, MAX(published_at) latest,
+                          MAX(is_primary) is_prim, SUM(LENGTH(content))/NULLIF(COUNT(*),0) avg_len
+                   FROM items WHERE story_id=?""", (sid,)
+            ).fetchone()
+            if not stat or not stat["n"]:
+                continue
+            heat = story_heat(stat["sc"], stat["n"], stat["latest"] or db.now(), bool(stat["is_prim"]))
+            conn.execute(
+                "UPDATE stories SET item_count=?,source_count=?,heat=? WHERE id=?",
+                (stat["n"], stat["sc"], heat, sid),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return stats
+
+
+def shingles(text: str, n: int = 5, cap: int = 800) -> set[str]:
+    t = re.sub(r"\s+", "", (text or "").lower())
+    if len(t) < n:
+        return set()
+    step = max(1, (len(t) - n) // cap)
+    return {hashlib.md5(t[i : i + n].encode()).hexdigest()[:10] for i in range(0, len(t) - n + 1, step)}
+
+
+def merge_similar_stories() -> dict[str, int]:
+    """Merge already-created stories that share a distinctive entity set (e.g. GPT-6.3 Astra)."""
+    conn = db.connect()
+    merged = 0
+    try:
+        cutoff = (datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds")
+        for _ in range(3):
+            rows = conn.execute(
+                "SELECT * FROM stories WHERE updated_at>=? ORDER BY source_count DESC, heat DESC LIMIT 300",
+                (cutoff,),
+            ).fetchall()
+            dead: set[int] = set()
+            for i, a in enumerate(rows):
+                if a["id"] in dead:
+                    continue
+                for b in rows[i + 1:]:
+                    if b["id"] in dead:
+                        continue
+                    score, shared = event_sim(a["title"], b["title"])
+                    if not (score >= 0.5 or (score >= 0.12 and shared >= 3) or (score >= 0.24 and shared >= 2)):
+                        continue
+                    src_a = conn.execute(
+                        "SELECT DISTINCT source_key FROM items WHERE story_id=?", (a["id"],)
+                    ).fetchall()
+                    src_b = conn.execute(
+                        "SELECT DISTINCT source_key FROM items WHERE story_id=?", (b["id"],)
+                    ).fetchall()
+                    if len({r["source_key"] for r in src_a} | {r["source_key"] for r in src_b}) < 2:
+                        continue
+                    target, other = (a, b) if (a["source_count"] or 0) >= (b["source_count"] or 0) else (b, a)
+                    conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (target["id"], other["id"]))
+                    for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (other["id"],)).fetchall():
+                        conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
+                    conn.execute("DELETE FROM claims WHERE story_id=?", (other["id"],))
+                    conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
+                    conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
+                    conn.execute(
+                        """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+                           source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+                           updated_at=? WHERE id=?""",
+                        (target["id"], target["id"], db.now(), target["id"]),
+                    )
+                    dead.add(other["id"])
+                    merged += 1
+            conn.commit()
+            if not dead:
+                break
+    finally:
+        conn.close()
+    return {"merged": merged}
+
+
+async def merge_with_llm() -> dict[str, int]:
+    """Second pass: let the model group leftover singleton headlines describing the same event."""
+    from . import llm
+
+    conn = db.connect()
+    try:
+        cutoff = (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds")
+        rows = conn.execute(
+            """SELECT s.id,s.title,s.summary,s.heat,
+                 (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) source_key
+               FROM stories s
+               WHERE s.source_count=1 AND s.updated_at>=? AND s.verified_at IS NULL
+                 AND (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) NOT IN ('github','arxiv')
+               ORDER BY s.heat DESC LIMIT 80""",
+            (cutoff,),
+        ).fetchall()
+        entries = [{"id": r["id"], "title": r["title"], "source": r["source_key"],
+                    "summary": (r["summary"] or "")[:120]} for r in rows]
+    finally:
+        conn.close()
+    if len(entries) < 2:
+        return {"merged": 0, "groups": 0}
+
+    system = """你是新闻编辑。任务：找出明确在报道同一具体事件的标题。
+严格规则：
+- 只有同一事件（同一次发布/同一份报告/同一项调查）才能合并；
+- 同一公司、同一主题、同一模型的不同消息，不要合并；
+- 不确定就不要合并；
+- 每个组至少 2 条且来自不同来源。
+输出严格 JSON：{"groups":[{"ids":[1,2],"reason":"一句话"}]}，没有则 {"groups":[]}"""
+    user = json.dumps({"entries": entries}, ensure_ascii=False)
+    result = await llm.chat_json(system, user, purpose="cluster_merge", max_tokens=6000)
+    print(f"[merge] candidates={len(entries)} groups={len(result.get('groups') or [])}", flush=True)
+    groups = result.get("groups") if isinstance(result.get("groups"), list) else []
+    valid_ids = {e["id"] for e in entries}
+    merged = 0
+    for g in groups[:20]:
+        ids = [int(i) for i in (g.get("ids") or []) if str(i).isdigit() and int(i) in valid_ids]
+        if len(ids) < 2:
+            continue
+        conn = db.connect()
+        try:
+            stories = [conn.execute("SELECT * FROM stories WHERE id=?", (i,)).fetchone() for i in ids]
+            stories = [s for s in stories if s]
+            source_keys = {r["source_key"] for r in conn.execute(
+                f"SELECT DISTINCT source_key FROM items WHERE story_id IN ({','.join('?' for _ in stories)})",
+                tuple(s["id"] for s in stories))} if stories else set()
+            if len(stories) < 2 or len(source_keys) < 2:
+                continue
+            target = stories[0]
+            for other in stories[1:]:
+                conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (target["id"], other["id"]))
+                for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (other["id"],)).fetchall():
+                    conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
+                conn.execute("DELETE FROM claims WHERE story_id=?", (other["id"],))
+                conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
+                conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
+                merged += 1
+            conn.execute(
+                """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+                   source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+                   updated_at=? WHERE id=?""",
+                (target["id"], target["id"], db.now(), target["id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"merged": merged, "groups": len(groups)}
+
+
+def detect_wash(story_id: int) -> tuple[str, str]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT i.id,i.source_key,i.title,COALESCE(NULLIF(i.content,''),i.excerpt) content,s.name "
+            "FROM items i JOIN sources s ON s.key=i.source_key "
+            "WHERE i.story_id=? AND LENGTH(COALESCE(NULLIF(i.content,''),i.excerpt))>150 "
+            "ORDER BY s.weight DESC LIMIT 8", (story_id,)
+        ).fetchall()
+        if len(rows) < 2:
+            return "unknown", "可用全文不足，无法做跨源洗稿比对"
+        sets = [(r, shingles(r["content"])) for r in rows]
+        worst = 0.0
+        pair = ("", "")
+        for i in range(len(sets)):
+            for j in range(i + 1, len(sets)):
+                a, b = sets[i][1], sets[j][1]
+                if not a or not b:
+                    continue
+                overlap = len(a & b) / max(1, min(len(a), len(b)))
+                if overlap > worst:
+                    worst, pair = overlap, (sets[i][0]["name"], sets[j][0]["name"])
+        if worst >= 0.55:
+            return "high", f"{pair[0]} 与 {pair[1]} 正文重合 {worst:.0%}，存在转载/洗稿迹象"
+        if worst >= 0.3:
+            return "medium", f"{pair[0]} 与 {pair[1]} 正文重合 {worst:.0%}，需人工留意"
+        return "low", f"跨源正文最高重合 {worst:.0%}，各源独立表述"
+    finally:
+        conn.close()

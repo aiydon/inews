@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from typing import Any
+
+from . import config
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+
+CREATE TABLE IF NOT EXISTS keywords (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  term TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sources (
+  key TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  url TEXT DEFAULT '',
+  home TEXT DEFAULT '',
+  lang TEXT DEFAULT 'en',
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  weight REAL NOT NULL DEFAULT 0.5,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  item_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_key TEXT NOT NULL,
+  external_id TEXT,
+  url TEXT NOT NULL,
+  canonical_url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  excerpt TEXT DEFAULT '',
+  content TEXT DEFAULT '',
+  author TEXT DEFAULT '',
+  published_at TEXT,
+  fetched_at TEXT NOT NULL,
+  lang TEXT DEFAULT 'en',
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  fingerprint TEXT,
+  title_norm TEXT,
+  story_id INTEGER,
+  relation TEXT DEFAULT 'report',
+  raw TEXT DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_items_url ON items(canonical_url);
+CREATE INDEX IF NOT EXISTS idx_items_story ON items(story_id);
+CREATE INDEX IF NOT EXISTS idx_items_pub ON items(published_at);
+
+CREATE TABLE IF NOT EXISTS stories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  summary TEXT DEFAULT '',
+  category TEXT DEFAULT '其他',
+  status TEXT NOT NULL DEFAULT 'unverified',
+  confidence INTEGER NOT NULL DEFAULT 0,
+  heat REAL NOT NULL DEFAULT 0,
+  source_count INTEGER NOT NULL DEFAULT 0,
+  item_count INTEGER NOT NULL DEFAULT 0,
+  primary_url TEXT DEFAULT '',
+  wash_risk TEXT DEFAULT 'unknown',
+  wash_detail TEXT DEFAULT '',
+  cost_cny REAL NOT NULL DEFAULT 0,
+  keywords_json TEXT DEFAULT '[]',
+  fingerprint TEXT,
+  first_seen TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  verified_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_stories_updated ON stories(updated_at);
+
+CREATE TABLE IF NOT EXISTS claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  importance INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'unsupported',
+  confidence INTEGER NOT NULL DEFAULT 30,
+  support_count INTEGER NOT NULL DEFAULT 0,
+  source_count INTEGER NOT NULL DEFAULT 0,
+  note TEXT DEFAULT '',
+  checked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_claims_story ON claims(story_id);
+
+CREATE TABLE IF NOT EXISTS evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  claim_id INTEGER NOT NULL,
+  item_id INTEGER,
+  source_url TEXT DEFAULT '',
+  source_name TEXT DEFAULT '',
+  quote TEXT DEFAULT '',
+  quote_ok INTEGER NOT NULL DEFAULT 0,
+  supports INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_claim ON evidence(claim_id);
+
+CREATE TABLE IF NOT EXISTS repo_checks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL,
+  repo TEXT NOT NULL,
+  url TEXT NOT NULL,
+  cache_path TEXT DEFAULT '',
+  stars INTEGER,
+  forks INTEGER,
+  license TEXT,
+  language TEXT,
+  pushed_at TEXT,
+  last_commit TEXT,
+  readme_chars INTEGER DEFAULT 0,
+  verdict TEXT DEFAULT 'unclear',
+  summary TEXT DEFAULT '',
+  result_json TEXT DEFAULT '{}',
+  cost_cny REAL DEFAULT 0,
+  checked_at TEXT NOT NULL,
+  UNIQUE(story_id, repo)
+);
+
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  engine TEXT NOT NULL DEFAULT 'api',
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_cny REAL NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  story_id INTEGER,
+  meta TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_llm_ts ON llm_calls(ts);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  status TEXT NOT NULL DEFAULT 'running',
+  fetched INTEGER DEFAULT 0,
+  new_items INTEGER DEFAULT 0,
+  new_stories INTEGER DEFAULT 0,
+  verified INTEGER DEFAULT 0,
+  repos INTEGER DEFAULT 0,
+  cost_cny REAL DEFAULT 0,
+  error TEXT DEFAULT '',
+  detail_json TEXT DEFAULT '{}'
+);
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(config.DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def init_db() -> None:
+    conn = connect()
+    try:
+        conn.executescript(SCHEMA)
+        conn.commit()
+        seed(conn)
+    finally:
+        conn.close()
+
+
+SEED_KEYWORDS = [
+    ("人工智能", "核心主题"),
+    ("AI", "核心主题"),
+    ("大模型", "核心主题"),
+    ("LLM", "核心主题"),
+    ("OpenAI", "关键公司"),
+    ("Anthropic", "关键公司"),
+    ("DeepSeek", "关键公司"),
+    ("Google DeepMind", "关键公司"),
+    ("Gemini", "关键产品"),
+    ("Claude", "关键产品"),
+    ("AGI", "长期议题"),
+    ("智能体", "技术方向"),
+    ("多模态", "技术方向"),
+    ("开源模型", "技术方向"),
+    ("算力", "产业"),
+    ("英伟达", "产业"),
+    ("AI 芯片", "产业"),
+    ("具身智能", "前沿"),
+    ("AI 监管", "政策"),
+]
+
+# kind: rss | hackernews | arxiv | github | zhihu_hot | zhihu_search
+SEED_SOURCES: list[dict[str, Any]] = [
+    {
+        "key": "qbitai", "name": "量子位", "kind": "rss", "url": "https://www.qbitai.com/feed",
+        "home": "https://www.qbitai.com", "lang": "zh", "is_primary": 0, "weight": 0.8,
+    },
+    {
+        "key": "theverge_ai", "name": "The Verge · AI", "kind": "rss",
+        "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+        "home": "https://www.theverge.com/ai-artificial-intelligence", "lang": "en", "is_primary": 0, "weight": 0.8,
+    },
+    {
+        "key": "mit_tr", "name": "MIT Technology Review", "kind": "rss",
+        "url": "https://www.technologyreview.com/feed/",
+        "home": "https://www.technologyreview.com", "lang": "en", "is_primary": 0, "weight": 0.8,
+    },
+    {
+        "key": "ars_ai", "name": "Ars Technica · AI", "kind": "rss", "url": "https://arstechnica.com/ai/feed/",
+        "home": "https://arstechnica.com/ai/", "lang": "en", "is_primary": 0, "weight": 0.75,
+    },
+    {
+        "key": "openai", "name": "OpenAI News", "kind": "rss", "url": "https://openai.com/news/rss.xml",
+        "home": "https://openai.com/news", "lang": "en", "is_primary": 1, "weight": 1.0,
+    },
+    {
+        "key": "google_ai", "name": "Google · The Keyword AI", "kind": "rss",
+        "url": "https://blog.google/technology/ai/rss/",
+        "home": "https://blog.google/technology/ai/", "lang": "en", "is_primary": 1, "weight": 1.0,
+    },
+    {
+        "key": "deepmind", "name": "Google DeepMind", "kind": "rss", "url": "https://deepmind.google/blog/rss.xml",
+        "home": "https://deepmind.google/discover/blog/", "lang": "en", "is_primary": 1, "weight": 1.0,
+    },
+    {
+        "key": "ithome", "name": "IT之家", "kind": "rss", "url": "https://www.ithome.com/rss/",
+        "home": "https://www.ithome.com", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
+    },
+    {
+        "key": "wired_ai", "name": "WIRED · AI", "kind": "rss", "url": "https://www.wired.com/feed/tag/ai/latest/rss",
+        "home": "https://www.wired.com/tag/artificial-intelligence/", "lang": "en", "is_primary": 0, "weight": 0.75,
+    },
+    {
+        "key": "cnbc_tech", "name": "CNBC · Tech", "kind": "rss", "url": "https://www.cnbc.com/id/19854910/device/rss/rss.html",
+        "home": "https://www.cnbc.com/technology/", "lang": "en", "is_primary": 0, "weight": 0.7, "filter": 1,
+    },
+    {
+        "key": "leiphone", "name": "雷锋网", "kind": "rss", "url": "https://www.leiphone.com/feed",
+        "home": "https://www.leiphone.com", "lang": "zh", "is_primary": 0, "weight": 0.6, "filter": 1,
+    },
+    {
+        "key": "infoq", "name": "InfoQ 中文", "kind": "rss", "url": "https://www.infoq.cn/feed",
+        "home": "https://www.infoq.cn", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
+    },
+    {
+        "key": "hn", "name": "Hacker News", "kind": "hackernews", "url": "",
+        "home": "https://news.ycombinator.com", "lang": "en", "is_primary": 0, "weight": 0.6,
+    },
+    {
+        "key": "arxiv", "name": "arXiv cs.AI", "kind": "arxiv", "url": "",
+        "home": "https://arxiv.org/list/cs.AI/recent", "lang": "en", "is_primary": 1, "weight": 0.7,
+    },
+    {
+        "key": "github", "name": "GitHub 热门 AI 项目", "kind": "github", "url": "",
+        "home": "https://github.com/trending", "lang": "en", "is_primary": 1, "weight": 0.8,
+    },
+    {
+        "key": "zhihu_hot", "name": "知乎热榜", "kind": "zhihu_hot", "url": "",
+        "home": "https://www.zhihu.com/hot", "lang": "zh", "is_primary": 0, "weight": 0.45, "filter": 1,
+    },
+    {
+        "key": "zhihu_topic", "name": "知乎 AI 话题", "kind": "zhihu_topic", "url": "",
+        "home": "https://www.zhihu.com/topic/19551275/hot", "lang": "zh", "is_primary": 0,
+        "weight": 0.45, "filter": 1,
+    },
+]
+
+
+def seed(conn: sqlite3.Connection) -> None:
+    if not conn.execute("SELECT 1 FROM keywords LIMIT 1").fetchone():
+        ts = now()
+        conn.executemany(
+            "INSERT OR IGNORE INTO keywords(term, note, created_at) VALUES (?,?,?)",
+            [(t, n, ts) for t, n in SEED_KEYWORDS],
+        )
+    for s in SEED_SOURCES:
+        conn.execute(
+            """INSERT OR IGNORE INTO sources
+               (key,name,kind,url,home,lang,is_primary,weight,enabled)
+               VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:weight,:enabled)""",
+            {**s, "enabled": s.get("enabled", 1)},
+        )
+    conn.commit()
+
+
+def meta_get(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    row = conn.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+    return row["v"] if row else default
+
+
+def meta_set(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (key, value)
+    )
+    conn.commit()
+
+
+def total_cost(conn: sqlite3.Connection) -> float:
+    row = conn.execute("SELECT COALESCE(SUM(cost_cny),0) c FROM llm_calls").fetchone()
+    return float(row["c"])
+
+
+def json_load(text: str | None, default: Any) -> Any:
+    if not text:
+        return default
+    try:
+        return json.loads(text)
+    except Exception:
+        return default
