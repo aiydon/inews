@@ -31,33 +31,21 @@ export default function Keywords() {
     : [];
 
   const stats = [
-    { label: "词条 / TOPICS", value: graph?.stats.terms },
-    { label: "根主题 / ROOTS", value: graph?.stats.roots },
-    { label: "关系 / LINKS", value: graph?.stats.links },
-    { label: "事件 / STORIES", value: graph?.stats.stories },
+    { label: "词条", value: graph?.stats.terms },
+    { label: "关系", value: graph?.stats.links },
+    { label: "事件", value: graph?.stats.stories },
   ];
 
   return (
     <div className="page keywords-page kwg-page">
-      <div className="page-head">
+      <div className="page-head compact">
         <div>
-          <div className="hero-kicker">
-            <span className="rule" />
-            WATCHLIST GRAPH
-          </div>
-          <h1>
-            关键词，
-            <br />
-            正在连成一张网。
-          </h1>
+          <div className="hero-kicker">WATCHLIST</div>
+          <h1>关键词图谱</h1>
         </div>
-        <div>
-          <p className="page-dek">
-            AI、数学、政治、经济、文化五个根主题，向下生长出派生词。实线表示隶属，
-            淡虚线表示根主题在同一批事件中共同出现。点击任意节点查看词条，再跳转到信息流筛选。
-          </p>
-          <div className="kwg-readonly-badge">只读视图 · READ ONLY</div>
-        </div>
+        <p className="page-dek">
+          五个根主题向下生长出派生词。点击节点查看关联事件，或沿共现词继续联想。
+        </p>
       </div>
 
       <div className="kwg-stats" aria-label="图谱统计">
@@ -81,30 +69,20 @@ export default function Keywords() {
         <div className="kwg-layout">
           <section className="panel kwg-panel">
             <SectionTitle k="TOPOLOGY">关键词网络</SectionTitle>
-            <p className="kwg-sub">
-              径向布局：内环与外环为各根主题下的派生词，节点大小反映命中事件数。
-              点击根节点或派生词切换右侧详情；图谱只读，不提供新增、停用或改词入口。
-            </p>
+            <p className="kwg-sub">节点大小 = 命中事件数 · 实线 = 隶属 · 虚线 = 共现</p>
             <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
           </section>
 
           <aside className="panel kwg-inspector" aria-label="关键词详情">
             {selectedNode ? (
               <>
-                <div className="kwg-kicker">
-                  <span>INSPECTOR</span>
-                  <em>只读</em>
-                </div>
                 <h2 className="kwg-term">{selectedNode.term}</h2>
                 <div className="kwg-tier">
                   <span className="tag">
                     {selectedNode.tier === "root" ? "根主题" : "派生词"}
                   </span>
-                  {selectedNode.tier === "root" ? (
-                    <span>顶层 · 汇总全部子孙命中</span>
-                  ) : (
+                  {selectedNode.tier !== "root" && (
                     <span>
-                      隶属于{" "}
                       <button
                         type="button"
                         className="kwg-parent-link"
@@ -115,15 +93,9 @@ export default function Keywords() {
                     </span>
                   )}
                 </div>
-                <p className={`kwg-note ${selectedNode.note ? "" : "empty"}`}>
-                  {selectedNode.note || "暂无备注；词条说明由后台维护。"}
-                </p>
                 <div className="kwg-hits">
                   <b>{selectedNode.hits ?? 0}</b>
-                  <span>关联事件 / STORIES</span>
-                </div>
-                <div className="kwg-readonly">
-                  只读视图：此页仅浏览关键词图谱，不新增、不修改、不触发采集；词条由后台维护。
+                  <span>关联事件</span>
                 </div>
                 <Link
                   to={`/feed?keyword=${encodeURIComponent(selectedNode.term)}`}

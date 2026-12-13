@@ -60,10 +60,9 @@ export function Link({
   );
 }
 
-export function StoryCard({ story, index }: { story: Story; index: number }) {
+export function StoryCard({ story }: { story: Story }) {
   return (
     <article className={`story-card s-${story.status}`}>
-      <div className="card-index">{String(index + 1).padStart(2, "0")}</div>
       <div className="card-body">
         <div className="card-top">
           <StatusBadge status={story.status} small />
@@ -90,9 +89,6 @@ export function StoryCard({ story, index }: { story: Story; index: number }) {
           </span>
         </div>
       </div>
-      <Link to={`/story/${story.id}`} className="card-arrow" aria-label="查看详情">
-        ↗
-      </Link>
     </article>
   );
 }

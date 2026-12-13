@@ -5,10 +5,10 @@ import WorldStrip from "../components/WorldStrip";
 
 type Tab = "world" | "verified" | "projects";
 
-const TABS: { key: Tab; label: string; note: string }[] = [
-  { key: "world", label: "全球", note: "信源分布与多国报道" },
-  { key: "verified", label: "已核实", note: "有落地证据的事件" },
-  { key: "projects", label: "项目", note: "GitHub 仓库雷达" },
+const TABS: { key: Tab; label: string }[] = [
+  { key: "world", label: "全球" },
+  { key: "verified", label: "已核实" },
+  { key: "projects", label: "项目" },
 ];
 
 function OverviewRow({ story }: { story: StoryT }) {
@@ -35,22 +35,15 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
   const [tab, setTab] = useState<Tab>("world");
   const projects = useApi<{ stories: StoryT[] }>("/api/projects", 60000);
   const next = nextRunText(boot?.last_run ?? null);
-  const verified = boot?.stories.filter((s) => s.status === "verified" || s.status === "mostly").slice(0, 8) || [];
+  const verified = boot?.stories.filter((s) => s.status === "verified" || s.status === "mostly").slice(0, 6) || [];
   const stats = boot?.stats;
 
   return (
     <div className="overview-page">
-      <header className="overview-head">
+      <header className="overview-head compact">
         <div>
-          <div className="hero-kicker">
-            <span className="rule" />
-            DAILY BRIEF
-            <span className="hero-tag">总览</span>
-          </div>
-          <h1>今天，哪些消息经得起检查？</h1>
-          <p className="overview-dek">
-            多源同题聚合，逐条声明回到原文核对。先看证据，再决定要不要读这条新闻。
-          </p>
+          <div className="hero-kicker">TODAY · DAILY BRIEF</div>
+          <h1>先看证据，再看新闻。</h1>
         </div>
         <div className="next-run">
           <span className="mono k">NEXT LOOP</span>
@@ -87,8 +80,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
             className={tab === t.key ? "on" : ""}
             onClick={() => setTab(t.key)}
           >
-            <b>{t.label}</b>
-            <span>{t.note}</span>
+            {t.label}
           </button>
         ))}
       </div>
@@ -102,7 +94,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
           <div className="panel-head">
             <span className="mono k">VERIFIED</span>
             <h2>有证据的事件</h2>
-            <span>按可信度与热度排序</span>
+            <span>可信度优先</span>
           </div>
           {!boot && <Loading label="读取已核实事件" />}
           {boot && verified.length === 0 && <Empty title="还没有可展示的事件" sub="下一轮核查完成后会出现在这里。" />}
@@ -117,7 +109,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
           <div className="panel-head">
             <span className="mono k">PROJECT RADAR</span>
             <h2>GitHub 项目</h2>
-            <span>已下载缓存，由只读 agent 核查</span>
+            <span>已缓存 · 只读核查</span>
           </div>
           {!projects.data && <Loading label="读取仓库雷达" />}
           {projects.data?.stories.length === 0 && <Empty title="暂无仓库事件" sub="包含 GitHub 链接的事件会进入这里。" />}

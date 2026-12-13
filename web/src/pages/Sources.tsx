@@ -4,11 +4,13 @@ import { Loading, SectionTitle } from "../components";
 
 const KIND_LABEL: Record<string, string> = {
   rss: "RSS",
-  hackernews: "Hacker News API",
-  arxiv: "arXiv API",
-  github: "GitHub API",
-  zhihu_hot: "知乎热榜 · 浏览器",
-  zhihu_search: "知乎搜索 · 浏览器",
+  html_links: "官方索引",
+  markdown_updates: "更新日志",
+  hackernews: "Hacker News",
+  arxiv: "arXiv",
+  github: "GitHub",
+  zhihu_hot: "知乎热榜",
+  zhihu_search: "知乎搜索",
 };
 
 export default function Sources() {
@@ -25,21 +27,13 @@ export default function Sources() {
 
   return (
     <div className="page sources-page">
-      <div className="page-head">
+      <div className="page-head compact">
         <div>
-          <div className="hero-kicker">
-            <span className="rule" />
-            SOURCES
-          </div>
-          <h1>
-            来源是一条证据链，
-            <br />
-            不是一句“据报道”。
-          </h1>
+          <div className="hero-kicker">SOURCES</div>
+          <h1>信源</h1>
         </div>
         <p className="page-dek">
-          官方博客、GitHub、arXiv 标记为一手信源；媒体与社区作为交叉佐证。信源启停由后台维护，
-          页面只读展示健康度，不影响正在运行的采集循环。
+          官方博客、GitHub、arXiv 为一手信源；媒体与社区只作交叉佐证。
         </p>
       </div>
 
@@ -88,36 +82,7 @@ export default function Sources() {
         </div>
       </section>
 
-      <section className="panel method-panel">
-        <SectionTitle k="PIPELINE">采集与核查流水线</SectionTitle>
-        <div className="pipeline">
-          <div>
-            <span>01</span>
-            <b>并发采集</b>
-            <p>RSS / HN / arXiv / GitHub / 知乎等全部启用源并发，带超时与失败隔离。</p>
-          </div>
-          <div>
-            <span>02</span>
-            <b>事件聚类</b>
-            <p>中文二元组 + 英文词 + 数字的加权 Jaccard，把同一事件的多篇稿子归并。</p>
-          </div>
-          <div>
-            <span>03</span>
-            <b>抽取声明</b>
-            <p>模型只负责提出可核查声明与候选原文引文，先不做真伪判断。</p>
-          </div>
-          <div>
-            <span>04</span>
-            <b>引文落地</b>
-            <p>代码逐字比对原文；命中才计入支持。独立来源数与一手性决定最终判定。</p>
-          </div>
-          <div>
-            <span>05</span>
-            <b>仓库深查</b>
-            <p>含 GitHub 链接的事件被浅克隆到 data/repos，pi agent 只读检查实际代码。</p>
-          </div>
-        </div>
-      </section>
+      <p className="pipeline-line">采集 → 聚类 → 抽取声明 → 引文比对 → 仓库核查</p>
     </div>
   );
 }

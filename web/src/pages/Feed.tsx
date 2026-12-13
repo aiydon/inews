@@ -61,18 +61,14 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
 
   return (
     <div className="feed-page">
-      <header className="feed-page-head">
+      <header className="feed-page-head compact">
         <div>
-          <div className="hero-kicker">
-            <span className="rule" />
-            LIVE FEED
-            <span className="hero-tag">信息流</span>
-          </div>
+          <div className="hero-kicker">LIVE · 按事件聚合</div>
           <h1>信息流</h1>
         </div>
         <div className="feed-head-note">
           <span className="next-inline">下一轮 <b>{next.time}</b> · {next.hint}</span>
-          <span>按事件聚合 · 每 30 分钟更新</span>
+          <span>{data?.total ?? "—"} 条事件 · 每 30 分钟更新</span>
         </div>
       </header>
 
@@ -89,11 +85,6 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
               {s.label}
             </button>
           ))}
-          {country && (
-            <button className="tab country-tab active" onClick={() => setCountry("")} title="清除国家筛选">
-              国家 {country} ×
-            </button>
-          )}
         </div>
         <div className="filter-right">
           <select value={windowKey} onChange={(e) => setWindowKey(e.target.value)} aria-label="时间范围">
@@ -104,6 +95,12 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="分类">
             <option value="">全部分类</option>
             {boot?.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <select value={keyword} onChange={(e) => setKeyword(e.target.value)} aria-label="关键词">
+            <option value="">全部关键词</option>
+            {boot?.keywords.filter((k) => k.enabled).map((k) => (
+              <option key={k.id} value={k.term}>{k.term}</option>
+            ))}
           </select>
           <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="排序">
             <option value="verified">可信优先</option>
@@ -121,28 +118,17 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         </div>
       </div>
 
-      <div className="kw-filter">
-        <span className="mono">FILTER</span>
-        {keyword && !(boot?.keywords || []).slice(0, 10).some((k) => k.term === keyword) && (
-          <button className="on" onClick={() => setKeyword("")}>{keyword}</button>
-        )}
-        {boot?.keywords.filter((k) => k.enabled).slice(0, 10).map((k) => (
-          <button
-            key={k.id}
-            className={keyword === k.term ? "on" : ""}
-            onClick={() => setKeyword(keyword === k.term ? "" : k.term)}
-          >
-            {k.term}
-          </button>
-        ))}
-        {keyword && <button className="clear" onClick={() => setKeyword("")}>清除</button>}
-      </div>
+      {(keyword || country) && (
+        <div className="active-filter-row">
+          <span>当前筛选</span>
+          {keyword && <button onClick={() => setKeyword("")}>关键词 · {keyword} ×</button>}
+          {country && <button onClick={() => setCountry("")}>国家 · {country} ×</button>}
+        </div>
+      )}
 
       <div className="feed-head" id="feed-events">
         <SectionTitle k={`${data?.total ?? 0} EVENTS`}>经整理的事件</SectionTitle>
-        <div className="feed-note">
-          {country ? `只看 ${country} 信源 · 点击国家标签取消` : "按事件聚合，而不是按文章罗列"}
-        </div>
+        <div className="feed-note">{country ? `只看 ${country} 信源` : "同题归并 · 按可信度排序"}</div>
       </div>
 
       {error && <div className="banner error">{error}</div>}
@@ -151,7 +137,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         <Empty title="还没有符合条件的事件" sub="后台循环会自动采集；关键词筛选只影响当前视图。" />
       )}
       <div className="story-list">
-        {data?.stories.map((s, i) => <StoryCard key={s.id} story={s} index={i} />)}
+        {data?.stories.map((s) => <StoryCard key={s.id} story={s} />)}
       </div>
     </div>
   );

@@ -85,6 +85,10 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             ).fetchone() is not None and non_community is None
             if (pure_github or pure_community) and (r["source_count"] or 0) < 2:
                 continue
+            # A singleton can never satisfy the cross-source rule, so do not
+            # spend a verification call on it; repo checks still run separately.
+            if (r["source_count"] or 0) < 2:
+                continue
             if r["status"] == "unverified" or (r["n"] >= 2 and not verified_at):
                 out.append(dict(r))
         out.sort(key=lambda s: (
@@ -92,7 +96,7 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             -(s["heat"] or 0),
         ))
         if not out:
-            out = [dict(r) for r in rows if not r["verified_at"]][:limit]
+            out = [dict(r) for r in rows if not r["verified_at"] and (r["source_count"] or 0) >= 2][:limit]
         return out[:limit]
     finally:
         conn.close()

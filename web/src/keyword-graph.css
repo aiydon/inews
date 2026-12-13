@@ -398,3 +398,10 @@
   .kwg-term { font-size: 25px; }
   .kwg-svg { width: 700px; }
 }
+
+@media (max-width: 620px) {
+  .kwg-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kwg-stat { padding: 8px 10px; }
+  .kwg-stat b { font-size: 20px; }
+  .kwg-stat span { font-size: 8px; }
+}

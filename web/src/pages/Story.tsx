@@ -33,7 +33,7 @@ const VERDICT_TEXT: Record<string, string> = {
 };
 
 function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(idx === 0);
   return (
     <div className={`claim claim-${c.status}`}>
       <div className="claim-head" onClick={() => setOpen((o) => !o)}>
@@ -43,8 +43,7 @@ function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
           <div className="claim-meta">
             <span className={`claim-status cs-${c.status}`}>{CLAIM_LABEL[c.status]}</span>
             <span>{c.source_count} 个来源</span>
-            <span>{c.evidence.filter((e) => e.quote_ok).length} 条落地引文</span>
-            <span className="imp">重要性 {c.importance}/3</span>
+            <span>{c.evidence.filter((e) => e.quote_ok).length} 条引文</span>
           </div>
         </div>
         <span className="chev">{open ? "−" : "+"}</span>
@@ -126,11 +125,11 @@ export default function Story({ id }: { id: number }) {
           <h1>{s.title}</h1>
           {s.summary && <p className="story-dek">{s.summary}</p>}
           <div className="story-sources-line">
-            <span className="mono k">SOURCES</span>
             {uniqueSources.slice(0, 4).map((name) => <span key={name}>{name}</span>)}
             {uniqueSources.length > 4 && <span className="dim">+{uniqueSources.length - 4}</span>}
-            <span className="dim">/</span>
-            <span>{s.items.length} 篇报道 · {uniqueSources.length} 个来源</span>
+            <span className="dim">·</span>
+            <span>{s.items.length} 篇 / {uniqueSources.length} 源</span>
+            <span className="story-cost">核查 {money(s.cost_cny)}</span>
           </div>
         </div>
         <div className="verdict-card">
@@ -147,7 +146,7 @@ export default function Story({ id }: { id: number }) {
           <div className="verdict-facts">
             <div>
               <b>{repoOnly ? s.repos.length : supported}</b>
-              <span>{repoOnly ? "仓库已核" : "核心声明有据"}</span>
+              <span>{repoOnly ? "仓库已核" : "有据声明"}</span>
             </div>
             <div>
               <b>{domains}</b>
@@ -186,9 +185,7 @@ export default function Story({ id }: { id: number }) {
             <div className="block-head">
               <span className="mono k">CLAIMS</span>
               <h2>可核查声明与证据</h2>
-              <span className="block-note">
-                引文由代码逐字比对原文；未命中的引文不计入支持。
-              </span>
+              <span className="block-note">引文逐字比对原文；未命中不计入支持。</span>
             </div>
             <div className="claims">
               {s.claims.length === 0 && (repoOnly ? (
@@ -210,9 +207,7 @@ export default function Story({ id }: { id: number }) {
               <div className="block-head">
                 <span className="mono k">REPOSITORY</span>
                 <h2>代码仓库实证</h2>
-                <span className="block-note">
-                  深克隆到本地缓存，由 pi agent 只读检查 README、源码与提交记录。
-                </span>
+                <span className="block-note">克隆到本地缓存，只读检查源码与 README。</span>
               </div>
               {s.repos.map((r) => (
                 <div key={r.id} className={`repo-card rv-${r.verdict}`}>
@@ -303,7 +298,7 @@ export default function Story({ id }: { id: number }) {
             <div className="block-head">
               <span className="mono k">SOURCES</span>
               <h2>聚合来源</h2>
-              <span className="block-note">按信源权重排序；一手信源单独标记。</span>
+              <span className="block-note">一手信源单独标记。</span>
             </div>
             <div className="source-list">
               {s.items.map((i) => (
@@ -316,7 +311,6 @@ export default function Story({ id }: { id: number }) {
                   <a href={i.url} target="_blank" rel="noreferrer" className="source-title">
                     {i.title} ↗
                   </a>
-                  {i.excerpt && <p>{i.excerpt.slice(0, 360)}</p>}
                 </div>
               ))}
             </div>
@@ -325,25 +319,16 @@ export default function Story({ id }: { id: number }) {
         </article>
 
         <aside className="story-side">
-          <div className="side-block">
-            <div className="side-head">
+          <details className="side-block why-block">
+            <summary>
               <span className="mono k">WHY</span>
-              <span className="more">判定规则</span>
-            </div>
+              <span>判定规则</span>
+            </summary>
             <div className="why">
-              <p>
-                <b>支持</b>：至少两个独立域名，且有逐字命中的引文；一手来源（官方 /
-                GitHub / 论文）会额外提高可信度。
-              </p>
-              <p>
-                <b>冲突</b>：两个来源对同一事实给出不相容表述，且双方引文都命中原文。
-              </p>
-              <p>
-                <b>降权</b>：正文跨源重合度 ≥55% 判为高风险洗稿，可信度封顶 55。
-              </p>
-              <p className="why-note">
-                这是机器辅助判定，不是终审。所有结论都能沿引文回看原文。
-              </p>
+              <p><b>支持</b>：至少两个独立域名，且有逐字命中的引文；一手来源会额外提高可信度。</p>
+              <p><b>冲突</b>：两个来源对同一事实给出不相容表述，且双方引文都命中原文。</p>
+              <p><b>降权</b>：正文跨源重合度 ≥55% 判为高风险洗稿，可信度封顶 55。</p>
+              <p className="why-note">机器辅助判定，不是终审。所有结论都能沿引文回看原文。</p>
             </div>
             {s.wash_detail && (
               <div className={`wash-note wr-${s.wash_risk}`}>
@@ -351,7 +336,7 @@ export default function Story({ id }: { id: number }) {
                 <p>{s.wash_detail}</p>
               </div>
             )}
-          </div>
+          </details>
 
           <div className="side-block">
             <div className="side-head">
@@ -384,22 +369,6 @@ export default function Story({ id }: { id: number }) {
             </div>
           )}
 
-          <div className="side-block cost-note">
-            <div className="side-head">
-              <span className="mono k">COST</span>
-            </div>
-            <div className="cost-line">
-              <span>本事件核查累计</span>
-              <b>{money(s.cost_cny)}</b>
-            </div>
-            <div className="cost-line">
-              <span>其中仓库深查</span>
-              <b>{money(s.repos.reduce((a, r) => a + r.cost_cny, 0))}</b>
-            </div>
-            <Link to="/cost" className="more">
-              查看调用账本 →
-            </Link>
-          </div>
         </aside>
       </div>
     </div>

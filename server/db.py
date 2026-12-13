@@ -441,6 +441,27 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://www.globaltimes.cn", "lang": "en", "is_primary": 0,
         "weight": 0.5, "topic": "政治", "max_items": 20,
     },
+    {
+        "key": "kimi_blog", "name": "Kimi · 月之暗面", "kind": "html_links",
+        "url": "https://www.kimi.com/blog/", "home": "https://www.kimi.com/blog/",
+        "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 8,
+    },
+    {
+        "key": "minimax_blog", "name": "MiniMax · 研究博客", "kind": "html_links",
+        "url": "https://www.minimax.io/blog", "home": "https://www.minimax.io/blog",
+        "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 10,
+    },
+    {
+        "key": "zhidx", "name": "智东西", "kind": "html_links",
+        "url": "https://zhidx.com/", "home": "https://zhidx.com/",
+        "lang": "zh", "is_primary": 0, "weight": 0.75, "topic": "AI", "max_items": 12,
+    },
+    {
+        "key": "deepseek_updates", "name": "DeepSeek · Change Log", "kind": "markdown_updates",
+        "url": "https://api-docs.deepseek.com/updates.md",
+        "home": "https://api-docs.deepseek.com/updates/",
+        "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 8,
+    },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -456,6 +477,8 @@ SOURCE_COUNTRY = {
     "decoder": "DE", "techeu": "BE", "techinasia": "SG", "aimindia": "IN",
     "npr_politics": "US", "politico": "US", "npr_business": "US", "cnbc_economy": "US",
     "npr_culture": "US", "variety": "US", "globaltimes": "CN",
+    "kimi_blog": "CN", "minimax_blog": "CN", "zhidx": "CN",
+    "deepseek_updates": "CN",
 }
 
 
@@ -488,6 +511,10 @@ def seed(conn: sqlite3.Connection) -> None:
             [(root, child) for child in children],
         )
     conn.execute("UPDATE keywords SET tier='derived' WHERE COALESCE(tier,'')=''")
+    conn.executemany("DELETE FROM sources WHERE key=?", [
+        ("xinhua_politics",), ("xinhua_economy",), ("xinhua_culture",),
+        ("xinhua_tech",), ("thepaper",), ("zhipu_research",),
+    ])
     for s in SEED_SOURCES:
         topic = s.get("topic", "AI")
         max_items = int(s.get("max_items", 0) or 0)

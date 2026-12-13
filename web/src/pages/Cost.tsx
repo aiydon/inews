@@ -41,22 +41,12 @@ export default function Cost() {
 
   return (
     <div className="cost-page page">
-      <div className="page-head">
+      <div className="page-head compact">
         <div>
-          <div className="hero-kicker">
-            <span className="rule" />
-            COST LEDGER · {b.model}
-          </div>
-          <h1>
-            每一次调用，
-            <br />
-            都记在账上。
-          </h1>
+          <div className="hero-kicker">COST · {b.model}</div>
+          <h1>成本</h1>
         </div>
-        <p className="page-dek">
-          DeepSeek V4.1 Flash 按 token 计费。后台每轮采集、每条声明核查、每个仓库深查都写入
-          <code> llm_calls</code>，按实际 usage 记账。
-        </p>
+        <p className="page-dek">每次模型调用按实际 usage 记账，仓库深查单独列出。</p>
       </div>
 
       <section className="budget-hero">

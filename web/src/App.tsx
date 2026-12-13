@@ -37,14 +37,13 @@ function SideNav({
 }) {
   return (
     <nav className={variant === "mobile" ? "mobile-nav-links" : "side-nav"}>
-      {NAV.map((n, i) => (
+      {NAV.map((n) => (
         <Link
           key={n.key}
           to={n.to}
           className={`side-link ${active === n.key ? "active" : ""}`}
           onClick={onPick}
         >
-          <span className="side-idx">{String(i + 1).padStart(2, "0")}</span>
           <span>{n.label}</span>
           <i className="side-mark" />
         </Link>
@@ -74,7 +73,7 @@ export default function App() {
           <span className="brand-cn">inews</span>
           <span className="brand-en">EVIDENCE FIRST</span>
         </Link>
-        <p className="side-dek">多源新闻核查，不看结论看证据。</p>
+        <p className="side-dek">多源核查 · 证据优先</p>
         <SideNav active={active} />
         <div className="side-runtime">
           <div className="side-runtime-line">

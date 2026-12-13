@@ -8,11 +8,12 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 import feedparser
 import httpx
 import trafilatura
+from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
 from . import config, db
@@ -35,6 +36,14 @@ ZH_TERMS = [
 FILTER_SOURCES = {
     "ithome", "cnbc_tech", "leiphone", "infoq", "techcrunch_ai", "sifted", "techeu",
     "techinasia", "aimindia", "tmtpost", "ifanr", "nature", "science",
+}
+
+# Official / first-hand sites without a usable feed. Each entry is a path fragment
+# that identifies an article link on the index page (source -> patterns).
+HTML_LINK_PATHS = {
+    "kimi_blog": ("/blog/",),
+    "minimax_blog": ("/blog/", "/news/"),
+    "zhidx": ("/p/",),
 }
 
 _AI_RE = re.compile(
@@ -210,6 +219,96 @@ async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[d
     r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
     r.raise_for_status()
     return _feed_entries(r.content, source)
+
+
+def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
+    soup = BeautifulSoup(html_text, "lxml")
+    base = source["url"]
+    base_host = urlparse(base).netloc.replace("www.", "")
+    patterns = HTML_LINK_PATHS.get(source["key"], ())
+    limit = int(source.get("max_items") or 20)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for a in soup.find_all("a", href=True):
+        url = urljoin(base, a["href"])
+        p = urlparse(url)
+        if p.netloc.replace("www.", "") != base_host:
+            continue
+        if not any(frag in p.path for frag in patterns):
+            continue
+        if "/category/" in p.path or "/series/" in p.path:
+            continue
+        if p.path.rstrip("/") == urlparse(base).path.rstrip("/"):
+            continue
+        title = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+        title = re.sub(r"^(推荐|热点)\s+", "", title)
+        if not (8 <= len(title) <= 180) or url in seen:
+            continue
+        published = ""
+        m = re.search(r"\b(20\d\d-\d\d-\d\d)\b", title)
+        if m:
+            published = parse_date(m.group(1))
+            title = re.sub(r"\s+" + re.escape(m.group(1)) + r".*$", "", title).strip()
+        title = re.sub(r"\s+Learn More\s*>?$", "", title, flags=re.I).strip()
+        if len(title) < 8:
+            continue
+        seen.add(url)
+        if source["key"] in FILTER_SOURCES and not is_relevant(title):
+            continue
+        out.append({
+            "url": url, "title": title, "excerpt": "",
+            "published_at": published or db.now(),
+            "external_id": p.path,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def fetch_html_links(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r.raise_for_status()
+    return _html_links(r.text, source)
+
+
+async def fetch_markdown_updates(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r.raise_for_status()
+    limit = int(source.get("max_items") or 10)
+    out: list[dict[str, Any]] = []
+    current_date = ""
+    sections: list[tuple[str, str, str]] = []
+    body: list[str] = []
+    title = ""
+    for line in r.text.splitlines():
+        if line.startswith("## Date:"):
+            if title:
+                sections.append((title, current_date, "\n".join(body).strip()))
+            current_date = line.split("Date:", 1)[1].strip()
+            title, body = "", []
+        elif line.startswith("### "):
+            if title:
+                sections.append((title, current_date, "\n".join(body).strip()))
+            title, body = line[4:].strip(), []
+        elif title:
+            body.append(line)
+    if title:
+        sections.append((title, current_date, "\n".join(body).strip()))
+    for title, date, text in sections:
+        if not title:
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48]
+        out.append({
+            "url": f"{source['home']}?entry={date}-{slug}",
+            "title": title[:300],
+            "excerpt": clean_text(text, 1200),
+            "content": clean_text(text, 8000),
+            "published_at": parse_date(date),
+            "external_id": f"{date}:{title}",
+        })
+        if len(out) >= limit:
+            break
+    return out
 
 
 async def fetch_hn(client: httpx.AsyncClient) -> list[dict[str, Any]]:
@@ -466,6 +565,10 @@ async def ingest_all() -> dict[str, Any]:
                     kind = source["kind"]
                     if kind == "rss":
                         rows = await fetch_rss(client, source)
+                    elif kind == "html_links":
+                        rows = await fetch_html_links(client, source)
+                    elif kind == "markdown_updates":
+                        rows = await fetch_markdown_updates(client, source)
                     elif kind == "hackernews":
                         rows = await fetch_hn(client)
                     elif kind == "arxiv":
@@ -535,7 +638,7 @@ async def enrich_content(item: dict[str, Any], conn=None) -> str:
             r.raise_for_status()
         text = trafilatura.extract(
             r.text, include_comments=False, include_tables=False,
-            favor_precision=True, max_teaser_len=0,
+            favor_precision=True,
         ) or ""
         text = re.sub(r"\s+", " ", text).strip()
     except Exception:
