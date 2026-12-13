@@ -14,7 +14,7 @@ const TABS: { key: Tab; label: string }[] = [
 function OverviewRow({ story }: { story: StoryT }) {
   return (
     <Link to={`/story/${story.id}`} className="overview-row">
-      <StatusBadge status={story.status} small />
+      <StatusBadge status={story.status} small solo={story.source_count <= 1} />
       <div className="overview-row-main">
         <b>{story.title}</b>
         <p>{story.summary}</p>

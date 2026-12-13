@@ -89,6 +89,7 @@ async def run_cycle() -> dict:
         except Exception as e:
             stats["merge"] = {"error": str(e)[:200]}
         await asyncio.to_thread(cluster.run_clustering)
+        stats["promote"] = await asyncio.to_thread(verify.promote_verdicts)
 
         stories = await asyncio.to_thread(verify.choose_stories, config.MAX_VERIFY_PER_CYCLE)
         stats["verify_candidates"] = len(stories)

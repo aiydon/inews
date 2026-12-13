@@ -9,11 +9,12 @@ export const STATUS_LABEL: Record<string, string> = {
   unverified: "未充分核实",
 };
 
-export function StatusBadge({ status, small }: { status: string; small?: boolean }) {
+export function StatusBadge({ status, small, solo }: { status: string; small?: boolean; solo?: boolean }) {
+  const label = status === "verified" && solo ? "一手核实" : STATUS_LABEL[status] || status;
   return (
     <span className={`stamp status-${status} ${small ? "stamp-sm" : ""}`}>
       <span className="dot" />
-      {STATUS_LABEL[status] || status}
+      {label}
     </span>
   );
 }
@@ -65,7 +66,7 @@ export function StoryCard({ story }: { story: Story }) {
     <article className={`story-card s-${story.status}`}>
       <div className="card-body">
         <div className="card-top">
-          <StatusBadge status={story.status} small />
+          <StatusBadge status={story.status} small solo={story.source_count <= 1} />
           <span className="cat">{story.category}</span>
           <span className="sep">/</span>
           <span className="time">{timeAgo(story.updated_at)}</span>

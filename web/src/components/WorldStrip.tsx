@@ -261,7 +261,10 @@ export default function WorldStrip({
               {data.stories.slice(0, 2).map((s) => (
                 <Link key={s.id} to={`/story/${s.id}`} className="world-strip-story">
                   <span>{s.title}</span>
-                  <StatusBadge status={s.status as "verified" | "mostly" | "disputed" | "unverified"} />
+                  <StatusBadge
+                    status={s.status as "verified" | "mostly" | "disputed" | "unverified"}
+                    solo={s.source_count <= 1}
+                  />
                   <em>{s.countries.join(" / ")} · {timeAgo(s.updated_at)}</em>
                 </Link>
               ))}

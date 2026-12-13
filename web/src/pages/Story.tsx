@@ -32,7 +32,7 @@ const VERDICT_TEXT: Record<string, string> = {
   unverified: "目前只有转述或单一来源，尚不足以确认。",
 };
 
-function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
+function ClaimRow({ c, idx, solo }: { c: Claim; idx: number; solo?: boolean }) {
   const [open, setOpen] = useState(idx === 0);
   return (
     <div className={`claim claim-${c.status}`}>
@@ -41,7 +41,9 @@ function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
         <div className="claim-main">
           <p>{c.text}</p>
           <div className="claim-meta">
-            <span className={`claim-status cs-${c.status}`}>{CLAIM_LABEL[c.status]}</span>
+            <span className={`claim-status cs-${c.status}`}>
+              {c.status === "supported" && solo ? "一手有据" : CLAIM_LABEL[c.status]}
+            </span>
             <span>{c.source_count} 个来源</span>
             <span>{c.evidence.filter((e) => e.quote_ok).length} 条引文</span>
           </div>
@@ -92,9 +94,12 @@ export default function Story({ id }: { id: number }) {
 
   const supported = s.claims.filter((c) => c.status === "supported").length;
   const repoOnly = s.claims.length === 0 && s.repos.length > 0;
+  const solo = s.source_count <= 1;
   const verdictText = repoOnly
     ? "仓库已由 pi agent 只读核验；该项目只有单一来源，未做跨源新闻比对。"
-    : VERDICT_TEXT[s.status];
+    : s.status === "verified" && solo
+      ? "一手官方源逐字确认了该声明；事件只有单一来源，未做跨源比对。"
+      : VERDICT_TEXT[s.status];
   const contradicted = s.claims.filter((c) => c.status === "contradicted").length;
   const grounded = s.claims.flatMap((c) => c.evidence).filter((e) => e.quote_ok).length;
   const uniqueSources = Array.from(new Set(s.items.map((i) => i.source_name)));
@@ -117,7 +122,7 @@ export default function Story({ id }: { id: number }) {
       <header className="story-head">
         <div className="story-head-main">
           <div className="story-labels">
-            <StatusBadge status={s.status} />
+            <StatusBadge status={s.status} solo={solo} />
             <span className="cat">{s.category}</span>
             <WashFlag risk={s.wash_risk} detail={s.wash_detail} />
             <span className="time">{timeAgo(s.updated_at)}更新</span>
@@ -135,7 +140,7 @@ export default function Story({ id }: { id: number }) {
         <div className="verdict-card">
           <div className="verdict-top">
             <span className="mono k">VERDICT</span>
-            <span className="verdict-status">{STATUS_LABEL[s.status]}</span>
+            <span className="verdict-status">{solo && s.status === "verified" ? "一手核实" : STATUS_LABEL[s.status]}</span>
           </div>
           <div className="verdict-score">
             <b>{s.confidence}</b>
@@ -150,7 +155,7 @@ export default function Story({ id }: { id: number }) {
             </div>
             <div>
               <b>{domains}</b>
-              <span>独立来源</span>
+              <span>{solo ? "一手来源" : "独立来源"}</span>
             </div>
             <div>
               <b>{grounded}</b>
@@ -196,7 +201,7 @@ export default function Story({ id }: { id: number }) {
                 <Empty title="尚未抽取声明" sub="等待下一轮核查。" />
               ))}
               {s.claims.map((c, i) => (
-                <ClaimRow key={c.id} c={c} idx={i} />
+                <ClaimRow key={c.id} c={c} idx={i} solo={solo} />
               ))}
             </div>
           </section>

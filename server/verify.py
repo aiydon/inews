@@ -12,12 +12,12 @@ SYSTEM = """你是「inews」的事实核查编辑。你的唯一信息来源是
 1. 只能使用 sources 中的内容，不得引入外部知识、推测或补充背景。
 2. 每条 evidence.quote 必须从对应 source 的 text/title 中逐字复制一段原文（不改写、不翻译、不拼接）。
 3. 只有原文明确支持时 supports 才为 true；含糊、营销措辞、无来源转述都算不支持。
-4. 写 3-5 条 claims，优先写两个以上来源都能覆盖的共同事实；不要按来源逐条复述同一件事。每条 claim 把所有支持它的来源都放进 evidence。
+4. 写 3-5 条 claims。多源事件优先写两个以上来源都能覆盖的共同事实；单源官方发布只写该来源能逐字支持的事实。每条 claim 把所有支持它的来源都放进 evidence。
 5. 只有单一来源的细节，importance 设为 1；核心事实 importance 设为 3。
 6. 不要核查标题、摘要或任务本身；claims 只能来自 sources 中的事实陈述。
-7. 若来源不足以下结论，claims 可以少写（至少 2 条），但不要编造。
+7. 若来源不足以下结论，claims 可以少写（至少 2 条），但不要编造；单源官方发布同样至少写 2 条能逐字验证的声明。
 8. 冲突要单独列出，双方都要给原文。
-8. summary 只写多源共同确认的事实，不要写评论。中文输出。
+9. summary 只写已逐字验证的事实，不要写评论；单源时用“官方称/宣布”限定。中文输出。
 输出严格 JSON（无 markdown）：
 {
  "title": "12-30字中文标题，陈述事实、不标题党",
@@ -39,6 +39,22 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s\u3000]+", "", (s or "")).lower()
 
 
+# Official first-party blogs can verify their own announcement without a
+# second outlet. Repositories and papers are excluded: they prove the artifact
+# exists, not that a news claim is true.
+SOLO_OFFICIAL_KEYS = frozenset({
+    "openai",
+    "google_ai",
+    "deepmind",
+    "kimi_blog",
+    "minimax_blog",
+    "deepseek_updates",
+    "nvidia_blog",
+    "aws_ml",
+    "huggingface",
+})
+
+
 def quote_grounded(quote: str, text: str) -> bool:
     q, t = _norm(quote), _norm(text)
     if len(q) < 6:
@@ -49,6 +65,16 @@ def quote_grounded(quote: str, text: str) -> bool:
     q2 = re.sub(r"[“”\"'‘’《》「」『』…·—\-]", "", q)
     t2 = re.sub(r"[“”\"'‘’《》「」『』…·—\-]", "", t)
     return len(q2) >= 6 and q2 in t2
+
+
+def _has_solo_official(conn, sid: int) -> bool:
+    keys = sorted(SOLO_OFFICIAL_KEYS)
+    row = conn.execute(
+        """SELECT 1 FROM items i JOIN sources s ON s.key=i.source_key
+           WHERE i.story_id=? AND s.key IN ({}) LIMIT 1""".format(",".join("?" for _ in keys)),
+        (sid, *keys),
+    ).fetchone()
+    return row is not None
 
 
 def choose_stories(limit: int) -> list[dict[str, Any]]:
@@ -85,9 +111,10 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             ).fetchone() is not None and non_community is None
             if (pure_github or pure_community) and (r["source_count"] or 0) < 2:
                 continue
-            # A singleton can never satisfy the cross-source rule, so do not
-            # spend a verification call on it; repo checks still run separately.
-            if (r["source_count"] or 0) < 2:
+            # A solo official post can verify its own announcement. Solo
+            # media/community/repository items still cannot satisfy the
+            # cross-source rule, so they are skipped.
+            if (r["source_count"] or 0) < 2 and not _has_solo_official(conn, r["id"]):
                 continue
             if r["status"] == "unverified" or (r["n"] >= 2 and not verified_at):
                 out.append(dict(r))
@@ -176,6 +203,7 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
         for c in all_claims[:8]:
             importance = int(c.get("importance") or 2)
             status, conf, domains, primary_n = "unsupported", 20, 0, 0
+            first_party_n = 0
             detail_ev = []
             seen_domains: set[str] = set()
             contradictory_domains: set[str] = set()
@@ -192,6 +220,8 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
                     seen_domains.add(src["source_key"])
                     if src["src_primary"]:
                         primary_n += 1
+                    if src["src_primary"] and src["source_key"] in SOLO_OFFICIAL_KEYS:
+                        first_party_n += 1
                     if not supports and len(src.get("text") or "") >= 200:
                         contradictory_domains.add(src["source_key"])
                 detail_ev.append((src, quote, ok, supports))
@@ -201,6 +231,10 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
                 status, conf = "contradicted", 75
             elif domains >= 2:
                 status, conf = "supported", 88 if primary_n else 78
+            elif domains == 1 and first_party_n >= 1:
+                # First-party announcement: the source is authoritative for
+                # what it says, even when no second outlet repeats it.
+                status, conf = "supported", 82
             elif domains == 1:
                 status, conf = "partly", 55
             else:
@@ -223,47 +257,10 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
                 )
             claim_stats.append({"status": status, "importance": importance, "id": cid})
 
-        # ---- deterministic story verdict ----
-        total_w = sum(c["importance"] for c in claim_stats) or 1
-        supported_w = sum(c["importance"] for c in claim_stats if c["status"] == "supported")
-        disputed = any(c["status"] == "contradicted" for c in claim_stats)
-        n_supported = sum(1 for c in claim_stats if c["status"] == "supported")
-        has_primary = any(bool(s["src_primary"]) for s in sources)
-        grounded_ev = 0
-        all_domains = set()
-        for c in claim_stats:
-            rows = conn.execute(
-                "SELECT DISTINCT e.source_name FROM evidence e WHERE e.claim_id=? AND e.quote_ok=1", (c["id"],)
-            ).fetchall()
-            all_domains |= {r["source_name"] for r in rows}
-            grounded_ev += conn.execute(
-                "SELECT COUNT(*) FROM evidence WHERE claim_id=? AND quote_ok=1 AND supports=1", (c["id"],)
-            ).fetchone()[0]
-        ratio = supported_w / total_w
-        if disputed:
-            status = "disputed"
-        elif n_supported >= 1 and len(all_domains) >= 2 and has_primary and ratio >= 0.3:
-            status = "verified"
-        elif n_supported >= 2 and len(all_domains) >= 3 and ratio >= 0.5:
-            status = "verified"
-        elif n_supported >= 1 and ratio >= 0.2:
-            status = "mostly"
-        elif len(all_domains) >= 2 and grounded_ev >= 2:
-            status = "mostly"
-        else:
-            status = "unverified"
-
+        verdict = evaluate_story(conn, sid)
+        status = verdict["status"]
+        confidence = verdict["confidence"]
         wash_risk, wash_detail = cluster.detect_wash(sid)
-        confidence = int(round(45 * ratio + 12 * min(len(all_domains), 4) + (8 if wash_risk == "low" else 0)
-                               - (12 if wash_risk == "high" else 0)))
-        confidence = max(5, min(96, confidence))
-        if status == "verified":
-            confidence = max(confidence, 60)
-        elif status == "mostly":
-            confidence = max(confidence, 45)
-        elif status == "disputed":
-            confidence = max(confidence, 35)
-        # Washed copy farms should never claim high confidence.
         if wash_risk == "high":
             confidence = min(confidence, 55)
             if status == "verified":
@@ -287,6 +284,113 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
         conn.commit()
         return {"ok": True, "story_id": sid, "status": status, "claims": len(claim_stats),
                 "confidence": confidence, "wash": wash_risk, "cost": round(cost_after - cost_before, 5)}
+    finally:
+        conn.close()
+
+
+def evaluate_story(conn, sid: int) -> dict[str, Any]:
+    """Apply the deterministic verdict to already stored claims/evidence.
+
+    Kept separate from the LLM call so rule changes can be replayed over the
+    archive without paying for another verification pass.
+    """
+    rows = conn.execute(
+        "SELECT id,status,importance FROM claims WHERE story_id=? ORDER BY id", (sid,)
+    ).fetchall()
+    if not rows:
+        return {"status": "unverified", "confidence": 12, "domains": 0,
+                "grounded": 0, "supported": 0, "ratio": 0.0}
+
+    total_w = sum(c["importance"] for c in rows) or 1
+    supported_w = sum(c["importance"] for c in rows if c["status"] == "supported")
+    n_supported = sum(1 for c in rows if c["status"] == "supported")
+    disputed = any(c["status"] == "contradicted" for c in rows)
+    ratio = supported_w / total_w
+
+    grounded_ev = 0
+    primary_grounded = 0
+    domains: set[str] = set()
+    for c in rows:
+        ev = conn.execute(
+            """SELECT e.quote_ok,e.supports,COALESCE(s.key,e.source_name) domain,s.is_primary
+               FROM evidence e
+               LEFT JOIN items i ON i.id=e.item_id
+               LEFT JOIN sources s ON s.key=i.source_key
+               WHERE e.claim_id=? AND e.quote_ok=1""",
+            (c["id"],),
+        ).fetchall()
+        for e in ev:
+            if e["domain"]:
+                domains.add(e["domain"])
+            if e["supports"]:
+                grounded_ev += 1
+                if e["is_primary"]:
+                    primary_grounded += 1
+
+    has_primary = conn.execute(
+        """SELECT 1 FROM items i JOIN sources s ON s.key=i.source_key
+           WHERE i.story_id=? AND s.is_primary=1 LIMIT 1""",
+        (sid,),
+    ).fetchone() is not None
+    solo_official = len(domains) == 1 and next(iter(domains)) in SOLO_OFFICIAL_KEYS
+
+    if disputed:
+        status = "disputed"
+    elif n_supported >= 1 and len(domains) >= 2 and has_primary and ratio >= 0.3:
+        status = "verified"
+    elif n_supported >= 2 and len(domains) >= 3 and ratio >= 0.5:
+        status = "verified"
+    # Two independent outlets quoting the same fact is enough without a
+    # first-party source; requiring three made most corroborated stories stall.
+    elif n_supported >= 2 and len(domains) >= 2 and ratio >= 0.5:
+        status = "verified"
+    # A first-party announcement is authoritative for what the company says.
+    elif solo_official and n_supported >= 1 and primary_grounded >= 1 and ratio >= 0.5:
+        status = "verified"
+    elif n_supported >= 1 and ratio >= 0.2:
+        status = "mostly"
+    elif len(domains) >= 2 and grounded_ev >= 2:
+        status = "mostly"
+    else:
+        status = "unverified"
+
+    wash_risk, _ = cluster.detect_wash(sid)
+    confidence = int(round(45 * ratio + 12 * min(len(domains), 4)
+                           + (8 if wash_risk == "low" else 0)
+                           - (12 if wash_risk == "high" else 0)))
+    confidence = max(5, min(96, confidence))
+    if status == "verified":
+        confidence = max(confidence, 60)
+    elif status == "mostly":
+        confidence = max(confidence, 45)
+    elif status == "disputed":
+        confidence = max(confidence, 35)
+    return {"status": status, "confidence": confidence, "domains": len(domains),
+            "grounded": grounded_ev, "supported": n_supported, "ratio": ratio}
+
+
+def promote_verdicts() -> dict[str, int]:
+    """Replay stored evidence under the current rules, promoting only upward."""
+    conn = db.connect()
+    promoted: list[tuple[int, str]] = []
+    try:
+        rows = conn.execute(
+            """SELECT s.id,s.status FROM stories s
+               WHERE s.status IN ('mostly','unverified')
+                 AND EXISTS (SELECT 1 FROM claims c WHERE c.story_id=s.id)"""
+        ).fetchall()
+        for r in rows:
+            verdict = evaluate_story(conn, r["id"])
+            if verdict["status"] != "verified":
+                continue
+            conn.execute(
+                """UPDATE stories SET status='verified',confidence=MAX(confidence,?),
+                   verified_at=COALESCE(verified_at,?) WHERE id=?""",
+                (verdict["confidence"], db.now(), r["id"]),
+            )
+            promoted.append((r["id"], r["status"]))
+        conn.commit()
+        return {"checked": len(rows), "promoted": len(promoted)}
     finally:
         conn.close()
 
