@@ -42,7 +42,7 @@ export default function Keywords() {
         {msg && <div className="banner error">{msg}</div>}
         <div className="kw-grid">
           {items?.map((k) => (
-            <Link key={k.id} to={`/?keyword=${encodeURIComponent(k.term)}`} className="kw-card">
+            <Link key={k.id} to={`/feed?keyword=${encodeURIComponent(k.term)}`} className="kw-card">
               <div className="kw-card-head">
                 <b>{k.term}</b>
                 <span className={`kw-state ${k.enabled ? "on" : "off"}`}>{k.enabled ? "启用" : "暂停"}</span>

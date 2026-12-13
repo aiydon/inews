@@ -149,8 +149,22 @@ export type Run = {
   repos: number;
   cost_cny: number;
   error: string;
+  next_run_at?: string | null;
   sources?: Record<string, { items?: number; new?: number; error?: string }>;
 };
+
+export function nextRunText(run: Run | null): { time: string; hint: string } {
+  if (!run) return { time: "—", hint: "等待首轮" };
+  if (run.status === "running") return { time: "运行中", hint: "正在核查" };
+  if (!run.next_run_at) return { time: "—", hint: "待调度" };
+  const d = new Date(run.next_run_at);
+  if (Number.isNaN(d.getTime())) return { time: "—", hint: "待调度" };
+  const diff = Math.round((d.getTime() - Date.now()) / 60000);
+  const time = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  if (diff <= 0) return { time, hint: "即将开始" };
+  if (diff < 60) return { time, hint: `约 ${diff} 分钟后` };
+  return { time, hint: `约 ${Math.round(diff / 60)} 小时后` };
+}
 
 export type Bootstrap = {
   stories: Story[];
@@ -161,6 +175,7 @@ export type Bootstrap = {
   last_run: Run | null;
   categories: string[];
   worker_live: boolean;
+  cycle_minutes: number;
 };
 
 export async function getJSON<T>(url: string): Promise<T> {

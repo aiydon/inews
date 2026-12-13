@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Claim,
   StoryDetail,
@@ -82,6 +82,11 @@ function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
 
 export default function Story({ id }: { id: number }) {
   const { data: s, error } = useApi<StoryDetail>(`/api/stories/${id}`, 30000);
+  const [tab, setTab] = useState<"claims" | "repos" | "sources">("claims");
+
+  useEffect(() => {
+    if (s && s.claims.length === 0 && s.repos.length > 0) setTab("repos");
+  }, [s?.id, s?.claims.length, s?.repos.length]);
 
   if (error) return <div className="banner error">{error}</div>;
   if (!s) return <Loading label="读取核查档案" />;
@@ -93,7 +98,8 @@ export default function Story({ id }: { id: number }) {
     : VERDICT_TEXT[s.status];
   const contradicted = s.claims.filter((c) => c.status === "contradicted").length;
   const grounded = s.claims.flatMap((c) => c.evidence).filter((e) => e.quote_ok).length;
-  const domains = Array.from(new Set(s.items.map((i) => i.source_name))).length;
+  const uniqueSources = Array.from(new Set(s.items.map((i) => i.source_name)));
+  const domains = uniqueSources.length;
 
   const timeline = [
     { t: s.first_seen, label: "首次进入聚合" },
@@ -104,7 +110,7 @@ export default function Story({ id }: { id: number }) {
   return (
     <div className="story-page">
       <div className="crumbs">
-        <Link to="/">信息流</Link>
+        <Link to="/feed">信息流</Link>
         <span>/</span>
         <span className="mono">EVENT {String(s.id).padStart(4, "0")}</span>
       </div>
@@ -121,13 +127,10 @@ export default function Story({ id }: { id: number }) {
           {s.summary && <p className="story-dek">{s.summary}</p>}
           <div className="story-sources-line">
             <span className="mono k">SOURCES</span>
-            {s.items.map((i) => (
-              <a key={i.id} href={i.url} target="_blank" rel="noreferrer">
-                {i.source_name}
-              </a>
-            ))}
+            {uniqueSources.slice(0, 4).map((name) => <span key={name}>{name}</span>)}
+            {uniqueSources.length > 4 && <span className="dim">+{uniqueSources.length - 4}</span>}
             <span className="dim">/</span>
-            <span>{s.items.length} 篇报道聚合</span>
+            <span>{s.items.length} 篇报道 · {uniqueSources.length} 个来源</span>
           </div>
         </div>
         <div className="verdict-card">
@@ -164,9 +167,24 @@ export default function Story({ id }: { id: number }) {
 
       <div className="story-layout">
         <article className="story-body">
+          <div className="story-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === "claims"} className={tab === "claims" ? "on" : ""} onClick={() => setTab("claims")}>
+              声明与证据 <b>{s.claims.length}</b>
+            </button>
+            {s.repos.length > 0 && (
+              <button role="tab" aria-selected={tab === "repos"} className={tab === "repos" ? "on" : ""} onClick={() => setTab("repos")}>
+                代码仓库 <b>{s.repos.length}</b>
+              </button>
+            )}
+            <button role="tab" aria-selected={tab === "sources"} className={tab === "sources" ? "on" : ""} onClick={() => setTab("sources")}>
+              聚合来源 <b>{s.items.length}</b>
+            </button>
+          </div>
+
+          {tab === "claims" && (
           <section className="block">
             <div className="block-head">
-              <span className="mono k">01 / CLAIMS</span>
+              <span className="mono k">CLAIMS</span>
               <h2>可核查声明与证据</h2>
               <span className="block-note">
                 引文由代码逐字比对原文；未命中的引文不计入支持。
@@ -185,11 +203,12 @@ export default function Story({ id }: { id: number }) {
               ))}
             </div>
           </section>
+          )}
 
-          {s.repos.length > 0 && (
+          {tab === "repos" && s.repos.length > 0 && (
             <section className="block">
               <div className="block-head">
-                <span className="mono k">02 / REPOSITORY</span>
+                <span className="mono k">REPOSITORY</span>
                 <h2>代码仓库实证</h2>
                 <span className="block-note">
                   深克隆到本地缓存，由 pi agent 只读检查 README、源码与提交记录。
@@ -279,9 +298,10 @@ export default function Story({ id }: { id: number }) {
             </section>
           )}
 
+          {tab === "sources" && (
           <section className="block">
             <div className="block-head">
-              <span className="mono k">{s.repos.length ? "03" : "02"} / SOURCES</span>
+              <span className="mono k">SOURCES</span>
               <h2>聚合来源</h2>
               <span className="block-note">按信源权重排序；一手信源单独标记。</span>
             </div>
@@ -301,6 +321,7 @@ export default function Story({ id }: { id: number }) {
               ))}
             </div>
           </section>
+          )}
         </article>
 
         <aside className="story-side">

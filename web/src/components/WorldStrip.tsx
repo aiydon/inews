@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { geoDistance, geoGraticule10, geoNaturalEarth1, geoOrthographic, geoPath } from "d3-geo";
+import { geoDistance, geoGraticule10, geoInterpolate, geoNaturalEarth1, geoOrthographic, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import worldData from "world-atlas/countries-110m.json";
 import { timeAgo, useApi } from "../api";
@@ -26,8 +26,11 @@ type WorldStory = {
   countries: string[];
 };
 
+type WorldSource = { key: string; country: string };
+
 type WorldData = {
   countries: CountryPoint[];
+  sources: WorldSource[];
   stories: WorldStory[];
   totals: { countries: number; sources: number; multi_country: number };
 };
@@ -91,6 +94,52 @@ export default function WorldStrip({
 
   const active = data.countries.find((c) => c.code === country) || null;
   const maxStories = Math.max(1, ...data.countries.map((c) => c.stories));
+  const countryPoint = new Map(points.map((p) => [p.code, p]));
+
+  const arcs = (() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const story of data.stories) {
+      const codes = story.countries.filter((c) => countryPoint.has(c));
+      for (let i = 0; i < codes.length; i++) {
+        for (let j = i + 1; j < codes.length; j++) {
+          const key = codes[i] < codes[j] ? `${codes[i]}-${codes[j]}` : `${codes[j]}-${codes[i]}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const a = countryPoint.get(codes[i])!;
+          const b = countryPoint.get(codes[j])!;
+          if (mode === "globe" && (geoDistance([a.lon, a.lat], [-rotation[0], -rotation[1]]) > Math.PI / 2 || geoDistance([b.lon, b.lat], [-rotation[0], -rotation[1]]) > Math.PI / 2)) continue;
+          const interpolate = geoInterpolate([a.lon, a.lat], [b.lon, b.lat]);
+          const line = { type: "LineString" as const, coordinates: Array.from({ length: 24 }, (_, i) => interpolate(i / 23)) };
+          const d = path(line as never);
+          if (d) out.push(d);
+        }
+      }
+    }
+    return out;
+  })();
+
+  const sourceDots = (() => {
+    const counts = new Map<string, number>();
+    const out: { key: string; country: string; x: number; y: number }[] = [];
+    for (const source of data.sources) {
+      const base = countryPoint.get(source.country);
+      if (!base) continue;
+      const idx = counts.get(source.country) || 0;
+      counts.set(source.country, idx + 1);
+      const total = Math.max(1, data.sources.filter((s) => s.country === source.country).length);
+      const angle = (idx / total) * Math.PI * 2 + (source.key.length % 7) * 0.18;
+      const radius = 12 + (idx % 3) * 4;
+      out.push({
+        key: source.key,
+        country: source.country,
+        x: base.x + Math.cos(angle) * radius,
+        y: base.y + Math.sin(angle) * radius,
+      });
+    }
+    return out;
+  })();
+
   const labelCodes = new Set<string>();
   for (const p of [...points].sort((a, b) => b.stories - a.stories)) {
     if ([...labelCodes].some((code) => {
@@ -158,6 +207,8 @@ export default function WorldStrip({
             {land.features.map((f, i) => (
               <path key={f.id || i} className="world-country" d={path(f as never) || ""} />
             ))}
+            {mode === "map" && arcs.map((d, i) => <path key={i} className="world-arc" d={d} />)}
+            {sourceDots.map((p) => <circle key={p.key} className="world-source-dot" cx={p.x} cy={p.y} r="1.6" />)}
             {points.map((p) => {
               const r = 3 + Math.min(9, Math.sqrt(p.stories) * 1.25);
               return (
@@ -177,8 +228,8 @@ export default function WorldStrip({
             })}
           </svg>
           <div className="world-strip-caption">
-            <span><i className="legend-dot" />信源国 · 圆圈大小 = 事件数</span>
-            <span>{mode === "globe" ? "拖动旋转地球" : "点击标记筛选信息流"}</span>
+            <span><i className="legend-dot" />国家 · 圆圈 = 事件数 · 细点 = 信源</span>
+            <span>{mode === "globe" ? "拖动旋转地球" : "连线 = 多国共同报道 · 点击筛选"}</span>
           </div>
         </div>
 

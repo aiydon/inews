@@ -27,6 +27,12 @@ export function WashFlag({ risk, detail }: { risk: string; detail?: string }) {
   );
 }
 
+export function navigate(to: string) {
+  window.history.pushState({}, "", to);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+}
+
 export function Link({
   to,
   children,
@@ -46,9 +52,7 @@ export function Link({
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
         onClick?.();
-        window.history.pushState({}, "", to);
-        window.dispatchEvent(new PopStateEvent("popstate"));
-        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+        navigate(to);
       }}
     >
       {children}

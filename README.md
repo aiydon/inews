@@ -15,6 +15,10 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 打开 <http://127.0.0.1:8871>。
 
+- `/` 总览：全球覆盖、已核实、项目三个标签，默认显示地图与多国报道。
+- `/feed` 信息流：状态、时间、分类、关键词、国家筛选与事件列表。
+- `/story/<id>` 详情：声明与证据、代码仓库、聚合来源分标签查看；左侧全局导航固定，侧栏显示下一轮时间。
+
 - `make run-once`：前台跑一轮采集 + 核查，便于调试。
 - `make logs`：跟踪 API / worker 日志。
 - `make check`：TypeScript 类型检查 + Python 编译检查。
@@ -30,7 +34,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 | 官方自说自话 | 一手来源单独标记；只有官方 + 独立媒体同时支持才容易到「已核实」 |
 | GitHub 项目只有 README 吹牛 | 浅克隆到 `data/repos/`，pi agent 用 `read` 工具只读检查 README、源码、提交；API 数据另存 |
 | 成本不可控 | 每次模型调用（API 与 pi）记录 token 与人民币成本；达到硬闸自动停止 LLM 调用 |
-| 只看英文/只看一地 | 信息流顶部「全球覆盖」条：地图 / 地球视图、按国家筛选信息流、多国共同报道 |
+| 只看英文/只看一地 | 总览「全球」标签：地图 / 地球、信源点、多国连线；点击国家进入对应信息流 |
 
 ## 工作流
 
@@ -113,7 +117,7 @@ server/
   llm.py          DeepSeek API / pi 子进程、成本记账、预算闸
   db.py           SQLite schema、关键词与信源种子
   geo.py          世界地图国家坐标
-web/src/          React 前端（bun build）
+web/src/          React 前端（bun build；总览 / 信息流 / 详情 / 关键词 / 信源 / 成本）
 data/             SQLite、日志、仓库缓存（gitignored）
 scripts/          start / stop / status
 ```
@@ -122,7 +126,7 @@ scripts/          start / stop / status
 
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=` 事件列表
-- `GET /api/world` 全球国家分布、信源清单、多国共同报道（信息流顶部使用）
+- `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用）
 - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
 - `GET /api/cost` 成本账本
 - `GET /api/keywords` 只读列表（写入接口仅作后台运维，不在页面暴露）
