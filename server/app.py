@@ -163,6 +163,7 @@ def stories(
     status: str | None = None,
     category: str | None = None,
     keyword: str | None = None,
+    country: str | None = None,
     q: str | None = None,
     window: str = "week",
     sort: str = "verified",
@@ -180,6 +181,12 @@ def stories(
     if keyword:
         where.append("s.keywords_json LIKE ?")
         args.append(f'%"{keyword}"%')
+    if country:
+        where.append("""EXISTS (
+            SELECT 1 FROM items ci JOIN sources cs ON cs.key=ci.source_key
+            WHERE ci.story_id=s.id AND cs.country=?
+        )""")
+        args.append(country)
     if q:
         where.append("(s.title LIKE ? OR s.summary LIKE ?)")
         args += [f"%{q}%"] * 2

@@ -363,6 +363,11 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://aws.amazon.com/blogs/machine-learning/", "lang": "en", "is_primary": 1,
         "weight": 0.85,
     },
+    {
+        "key": "huggingface", "name": "Hugging Face · Blog", "kind": "rss",
+        "url": "https://hf-mirror.com/blog/feed.xml", "home": "https://huggingface.co/blog",
+        "lang": "en", "is_primary": 1, "weight": 0.85,
+    },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -372,6 +377,7 @@ SOURCE_COUNTRY = {
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",
     "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US", "phys_ai": "US",
+    "huggingface": "US",
     "science": "US", "nvidia_blog": "US", "aws_ml": "US",
     "deepmind": "GB", "nature": "GB", "sifted": "GB",
     "decoder": "DE", "techeu": "BE", "techinasia": "SG", "aimindia": "IN",
