@@ -5,7 +5,6 @@ import {
   fmtDate,
   money,
   num,
-  sendJSON,
   timeAgo,
   useApi,
 } from "../api";
@@ -82,8 +81,7 @@ function ClaimRow({ c, idx }: { c: Claim; idx: number }) {
 }
 
 export default function Story({ id }: { id: number }) {
-  const { data: s, error, reload } = useApi<StoryDetail>(`/api/stories/${id}`, 30000);
-  const [msg, setMsg] = useState("");
+  const { data: s, error } = useApi<StoryDetail>(`/api/stories/${id}`, 30000);
 
   if (error) return <div className="banner error">{error}</div>;
   if (!s) return <Loading label="读取核查档案" />;
@@ -96,16 +94,6 @@ export default function Story({ id }: { id: number }) {
   const contradicted = s.claims.filter((c) => c.status === "contradicted").length;
   const grounded = s.claims.flatMap((c) => c.evidence).filter((e) => e.quote_ok).length;
   const domains = Array.from(new Set(s.items.map((i) => i.source_name))).length;
-
-  async function recheck() {
-    setMsg("已请求重查…");
-    try {
-      await sendJSON(`/api/stories/${id}/recheck`, "POST");
-      setTimeout(reload, 8000);
-    } catch {
-      setMsg("请求失败");
-    }
-  }
 
   const timeline = [
     { t: s.first_seen, label: "首次进入聚合" },
@@ -171,10 +159,6 @@ export default function Story({ id }: { id: number }) {
               <span>冲突项</span>
             </div>
           </div>
-          <button className="btn-ghost full" onClick={recheck}>
-            重新核查此事件
-          </button>
-          {msg && <div className="run-msg">{msg}</div>}
         </div>
       </header>
 

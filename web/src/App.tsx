@@ -6,6 +6,7 @@ import Story from "./pages/Story";
 import Cost from "./pages/Cost";
 import Keywords from "./pages/Keywords";
 import Sources from "./pages/Sources";
+import World from "./pages/World";
 
 function usePath() {
   const [path, setPath] = useState(window.location.pathname);
@@ -19,6 +20,7 @@ function usePath() {
 
 const NAV = [
   { to: "/", label: "信息流", key: "feed" },
+  { to: "/world", label: "世界", key: "world" },
   { to: "/keywords", label: "关键词", key: "keywords" },
   { to: "/sources", label: "信源", key: "sources" },
   { to: "/cost", label: "成本", key: "cost" },
@@ -37,8 +39,8 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <Link to="/" className="brand">
-            <span className="brand-cn">事实层</span>
-            <span className="brand-en">FACTLAYER</span>
+            <span className="brand-cn">inews</span>
+            <span className="brand-en">GLOBAL AI NEWS</span>
           </Link>
           <nav className={`nav ${menu ? "open" : ""}`}>
             {NAV.map((n) => (
@@ -60,7 +62,6 @@ export default function App() {
             {b && (
               <Link to="/cost" className="budget-mini">
                 已用 {money(b.budget.spent)}
-                <span className="budget-mini-total">/ {money(b.budget.budget)}</span>
               </Link>
             )}
             <button className="menu-btn" onClick={() => setMenu((m) => !m)} aria-label="菜单">
@@ -78,10 +79,11 @@ export default function App() {
         )}
         {page === "/" && <Feed boot={b} />}
         {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
+        {page === "world" && <World />}
         {page === "keywords" && <Keywords />}
         {page === "sources" && <Sources />}
         {page === "cost" && <Cost />}
-        {!["/", "story", "keywords", "sources", "cost"].includes(page) && (
+        {!["/", "story", "world", "keywords", "sources", "cost"].includes(page) && (
           <div className="notfound">
             <h1>404</h1>
             <p>此页面不存在。</p>
@@ -92,7 +94,7 @@ export default function App() {
 
       <footer className="footer">
         <div>
-          <span className="brand-cn small">事实层</span>
+          <span className="brand-cn small">inews</span>
           <span className="footer-sep">/</span>
           多源聚合 · 逐句溯源 · 规则化判定
         </div>

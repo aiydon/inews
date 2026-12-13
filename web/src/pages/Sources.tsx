@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Source, getJSON, sendJSON, timeAgo } from "../api";
+import { Source, getJSON, timeAgo } from "../api";
 import { Loading, SectionTitle } from "../components";
 
 const KIND_LABEL: Record<string, string> = {
@@ -23,11 +23,6 @@ export default function Sources() {
     load().catch((e) => setErr(String(e)));
   }, []);
 
-  async function toggle(s: Source) {
-    await sendJSON(`/api/sources/${s.key}`, "PATCH", { enabled: !s.enabled });
-    await load();
-  }
-
   return (
     <div className="page sources-page">
       <div className="page-head">
@@ -43,8 +38,8 @@ export default function Sources() {
           </h1>
         </div>
         <p className="page-dek">
-          官方博客、GitHub、arXiv 标记为一手信源；媒体与社区作为交叉佐证。知乎通过本机
-          Chrome 的已登录会话读取，仅在后台循环时打开固定标签页。
+          官方博客、GitHub、arXiv 标记为一手信源；媒体与社区作为交叉佐证。信源启停由后台维护，
+          页面只读展示健康度，不影响正在运行的采集循环。
         </p>
       </div>
 
@@ -71,6 +66,7 @@ export default function Sources() {
                     "—"
                   )}
                   <span>权重 {s.weight.toFixed(2)}</span>
+                  <span>{s.country_name || s.country || "—"}</span>
                   <span>{s.lang.toUpperCase()}</span>
                 </div>
                 {s.last_error && <div className="source-error">{s.last_error}</div>}
@@ -87,9 +83,6 @@ export default function Sources() {
                 <b>{timeAgo(s.last_run_at)}</b>
                 <span>最近采集</span>
               </div>
-              <button className={`switch ${s.enabled ? "on" : ""}`} onClick={() => toggle(s)} aria-label="启停">
-                <span />
-              </button>
             </div>
           ))}
         </div>

@@ -110,6 +110,8 @@ export type Source = {
   url: string;
   home: string;
   lang: string;
+  country: string;
+  country_name?: string;
   is_primary: number;
   weight: number;
   enabled: number;

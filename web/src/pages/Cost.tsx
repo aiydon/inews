@@ -54,7 +54,7 @@ export default function Cost() {
         </div>
         <p className="page-dek">
           DeepSeek V4.1 Flash 按 token 计费。后台每轮采集、每条声明核查、每个仓库深查都写入
-          <code> llm_calls</code>，达到停机线后自动停止调用模型，采集仍可继续。
+          <code> llm_calls</code>，按实际 usage 记账。
         </p>
       </div>
 
@@ -66,16 +66,7 @@ export default function Cost() {
             {b.spent.toFixed(2)}
           </div>
           <div className="big-sub">
-            总额度 {money(b.budget)} · 剩余 {money(b.remaining)} · 自动停机线 {money(b.stop_at)}
-          </div>
-          <div className="budget-bar big">
-            <div style={{ width: `${Math.min(100, b.pct)}%` }} />
-            <span className="stop-mark" style={{ left: `${(b.stop_at / b.budget) * 100}%` }} />
-          </div>
-          <div className="budget-scale">
-            <span>¥0</span>
-            <span>{b.pct.toFixed(1)}% 已使用</span>
-            <span>¥{b.budget}</span>
+            累计 {b.calls} 次调用 · 今日 {money(b.today)}
           </div>
         </div>
         <div className="budget-facts">
