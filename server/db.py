@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS keywords (
   term TEXT NOT NULL UNIQUE,
   enabled INTEGER NOT NULL DEFAULT 1,
   note TEXT DEFAULT '',
+  parent TEXT DEFAULT '',
+  tier TEXT DEFAULT 'derived',
   created_at TEXT NOT NULL
 );
 
@@ -32,6 +34,8 @@ CREATE TABLE IF NOT EXISTS sources (
   country TEXT DEFAULT '',
   weight REAL NOT NULL DEFAULT 0.5,
   enabled INTEGER NOT NULL DEFAULT 1,
+  topic TEXT DEFAULT 'AI',
+  max_items INTEGER DEFAULT 0,
   last_run_at TEXT,
   last_status TEXT,
   last_error TEXT,
@@ -189,7 +193,7 @@ def init_db() -> None:
 
 SEED_KEYWORDS = [
     ("人工智能", "核心主题"),
-    ("AI", "核心主题"),
+    ("AI", "顶层主题"),
     ("大模型", "核心主题"),
     ("LLM", "核心主题"),
     ("OpenAI", "关键公司"),
@@ -207,7 +211,7 @@ SEED_KEYWORDS = [
     ("AI 芯片", "产业"),
     ("具身智能", "前沿"),
     ("AI 监管", "政策"),
-    ("数学", "基础学科"),
+    ("数学", "顶层主题"),
     ("反问题", "基础学科"),
     ("招聘就业", "职业"),
     ("招聘", "职业"),
@@ -217,7 +221,34 @@ SEED_KEYWORDS = [
     ("hiring", "职业"),
     ("jobs", "职业"),
     ("recruiting", "职业"),
+    ("政治", "顶层主题"),
+    ("经济", "顶层主题"),
+    ("文化", "顶层主题"),
+    ("政策", "政治"),
+    ("国际关系", "政治"),
+    ("地缘政治", "政治"),
+    ("选举", "政治"),
+    ("影视", "文化"),
+    ("音乐", "文化"),
+    ("艺术", "文化"),
+    ("游戏", "文化"),
+    ("出版", "文化"),
 ]
+
+ROOT_TERMS = ("AI", "数学", "政治", "经济", "文化")
+
+# root term -> derived children
+KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
+    "AI": (
+        "人工智能", "大模型", "LLM", "OpenAI", "Anthropic", "DeepSeek", "Google DeepMind",
+        "Gemini", "Claude", "AGI", "智能体", "多模态", "开源模型", "算力", "英伟达",
+        "AI 芯片", "具身智能", "AI 监管",
+    ),
+    "数学": ("反问题", "mathematics", "inverse problem"),
+    "经济": ("招聘就业", "招聘", "就业", "hiring", "jobs", "recruiting"),
+    "政治": ("政策", "国际关系", "地缘政治", "选举"),
+    "文化": ("影视", "音乐", "艺术", "游戏", "出版"),
+}
 
 # kind: rss | hackernews | arxiv | github | zhihu_hot | zhihu_search
 SEED_SOURCES: list[dict[str, Any]] = [
@@ -368,6 +399,48 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "url": "https://hf-mirror.com/blog/feed.xml", "home": "https://huggingface.co/blog",
         "lang": "en", "is_primary": 1, "weight": 0.85,
     },
+    {
+        "key": "npr_politics", "name": "NPR 政治", "kind": "rss",
+        "url": "https://feeds.npr.org/1014/rss.xml",
+        "home": "https://www.npr.org/sections/politics/", "lang": "en", "is_primary": 0,
+        "weight": 0.55, "topic": "政治", "max_items": 20,
+    },
+    {
+        "key": "politico", "name": "Politico 政治", "kind": "rss",
+        "url": "https://rss.politico.com/politics-news.xml",
+        "home": "https://www.politico.com/politics", "lang": "en", "is_primary": 0,
+        "weight": 0.6, "topic": "政治", "max_items": 25,
+    },
+    {
+        "key": "npr_business", "name": "NPR 商业", "kind": "rss",
+        "url": "https://feeds.npr.org/1006/rss.xml",
+        "home": "https://www.npr.org/sections/business/", "lang": "en", "is_primary": 0,
+        "weight": 0.55, "topic": "经济", "max_items": 20,
+    },
+    {
+        "key": "cnbc_economy", "name": "CNBC 经济", "kind": "rss",
+        "url": "https://www.cnbc.com/id/20910258/device/rss/rss.html",
+        "home": "https://www.cnbc.com/economy/", "lang": "en", "is_primary": 0,
+        "weight": 0.6, "topic": "经济", "max_items": 25,
+    },
+    {
+        "key": "npr_culture", "name": "NPR 文化", "kind": "rss",
+        "url": "https://feeds.npr.org/1008/rss.xml",
+        "home": "https://www.npr.org/sections/culture/", "lang": "en", "is_primary": 0,
+        "weight": 0.55, "topic": "文化", "max_items": 20,
+    },
+    {
+        "key": "variety", "name": "Variety 娱乐", "kind": "rss",
+        "url": "https://variety.com/feed/",
+        "home": "https://variety.com", "lang": "en", "is_primary": 0,
+        "weight": 0.55, "topic": "文化", "max_items": 25,
+    },
+    {
+        "key": "globaltimes", "name": "环球时报", "kind": "rss",
+        "url": "https://www.globaltimes.cn/rss/outbrain.xml",
+        "home": "https://www.globaltimes.cn", "lang": "en", "is_primary": 0,
+        "weight": 0.5, "topic": "政治", "max_items": 20,
+    },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -381,6 +454,8 @@ SOURCE_COUNTRY = {
     "science": "US", "nvidia_blog": "US", "aws_ml": "US",
     "deepmind": "GB", "nature": "GB", "sifted": "GB",
     "decoder": "DE", "techeu": "BE", "techinasia": "SG", "aimindia": "IN",
+    "npr_politics": "US", "politico": "US", "npr_business": "US", "cnbc_economy": "US",
+    "npr_culture": "US", "variety": "US", "globaltimes": "CN",
 }
 
 
@@ -388,23 +463,47 @@ def seed(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sources)")}
     if "country" not in cols:
         conn.execute("ALTER TABLE sources ADD COLUMN country TEXT DEFAULT ''")
+    if "topic" not in cols:
+        conn.execute("ALTER TABLE sources ADD COLUMN topic TEXT DEFAULT 'AI'")
+    if "max_items" not in cols:
+        conn.execute("ALTER TABLE sources ADD COLUMN max_items INTEGER DEFAULT 0")
+    kcols = {r[1] for r in conn.execute("PRAGMA table_info(keywords)")}
+    if "parent" not in kcols:
+        conn.execute("ALTER TABLE keywords ADD COLUMN parent TEXT DEFAULT ''")
+    if "tier" not in kcols:
+        conn.execute("ALTER TABLE keywords ADD COLUMN tier TEXT DEFAULT 'derived'")
     ts = now()
     conn.executemany(
         "INSERT OR IGNORE INTO keywords(term, note, created_at) VALUES (?,?,?)",
         [(t, n, ts) for t, n in SEED_KEYWORDS],
     )
+    conn.execute(
+        "UPDATE keywords SET note='顶层主题', parent='', tier='root' WHERE term IN (%s)"
+        % ",".join("?" * len(ROOT_TERMS)),
+        ROOT_TERMS,
+    )
+    for root, children in KEYWORD_PARENTS.items():
+        conn.executemany(
+            "UPDATE keywords SET parent=?, tier='derived' WHERE term=?",
+            [(root, child) for child in children],
+        )
+    conn.execute("UPDATE keywords SET tier='derived' WHERE COALESCE(tier,'')=''")
     for s in SEED_SOURCES:
+        topic = s.get("topic", "AI")
+        max_items = int(s.get("max_items", 0) or 0)
         conn.execute(
             """INSERT OR IGNORE INTO sources
-               (key,name,kind,url,home,lang,is_primary,country,weight,enabled)
-               VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:country,:weight,:enabled)""",
-            {**s, "enabled": s.get("enabled", 1), "country": SOURCE_COUNTRY.get(s["key"], "")},
+               (key,name,kind,url,home,lang,is_primary,country,weight,enabled,topic,max_items)
+               VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:country,:weight,:enabled,
+                       :topic,:max_items)""",
+            {**s, "enabled": s.get("enabled", 1), "country": SOURCE_COUNTRY.get(s["key"], ""),
+             "topic": topic, "max_items": max_items},
         )
         conn.execute(
-            """UPDATE sources SET name=?,kind=?,url=?,home=?,lang=?,is_primary=?,country=?,weight=?
-               WHERE key=?""",
+            """UPDATE sources SET name=?,kind=?,url=?,home=?,lang=?,is_primary=?,country=?,weight=?,
+               topic=?,max_items=? WHERE key=?""",
             (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
-             SOURCE_COUNTRY.get(s["key"], ""), s["weight"], s["key"]),
+             SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, s["key"]),
         )
     conn.commit()
 

@@ -120,6 +120,11 @@ def run_clustering() -> dict[str, int]:
             (cutoff,),
         ).fetchall()
         terms = [r["term"] for r in conn.execute("SELECT term FROM keywords WHERE enabled=1")]
+        source_topics = {
+            r["key"]: r["topic"]
+            for r in conn.execute("SELECT key,topic FROM sources")
+            if (r["topic"] or "") in ("政治", "经济", "文化")
+        }
         index: list[dict[str, Any]] = []
         for s in stories:
             toks = tokens(s["title"] + " " + (s["summary"] or ""))
@@ -150,9 +155,13 @@ def run_clustering() -> dict[str, int]:
             else:
                 now = db.now()
                 kws = keywords_for(title, terms)
+                topic = source_topics.get(it["source_key"])
+                if topic:
+                    kws = [topic] + [k for k in kws if k != topic]
                 cat = ("开源项目" if it["source_key"] == "github" else
                        "研究论文" if it["source_key"] == "arxiv" else
-                       "社区讨论" if it["source_key"].startswith("zhihu") else "其他")
+                       "社区讨论" if it["source_key"].startswith("zhihu") else
+                       source_topics.get(it["source_key"], "其他"))
                 cur = conn.execute(
                     """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,
                        item_count,primary_url,keywords_json,fingerprint,first_seen,updated_at)

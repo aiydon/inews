@@ -178,7 +178,8 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
     parsed = feedparser.parse(xml)
     out = []
     cutoff = datetime.now(UTC) - timedelta(days=5)
-    for e in parsed.entries[:80]:
+    limit = int(source.get("max_items") or 80)
+    for e in parsed.entries[: max(limit, 1)]:
         title = e.get("title", "")
         link = e.get("link", "")
         summary = e.get("summary", "") or e.get("description", "")

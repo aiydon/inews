@@ -522,6 +522,145 @@ def health() -> dict[str, Any]:
         conn.close()
 
 
+ROOT_TERMS = ["AI", "数学", "政治", "经济", "文化"]
+
+
+def _story_tags(raw: Any) -> list[str]:
+    tags = db.json_load(raw, []) if isinstance(raw, str) else raw
+    if not isinstance(tags, list):
+        return []
+    return [t.strip() for t in tags if isinstance(t, str) and t.strip()]
+
+
+def _root_clusters(nodes: list[dict[str, Any]]) -> dict[str, set[str]]:
+    children: dict[str, list[str]] = {}
+    for n in nodes:
+        if n["parent"]:
+            children.setdefault(n["parent"], []).append(n["term"])
+    clusters: dict[str, set[str]] = {}
+    for root in ROOT_TERMS:
+        seen = {root}
+        stack = [root]
+        while stack:
+            for child in children.get(stack.pop(), []):
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        clusters[root] = seen
+    return clusters
+
+
+@app.get("/api/keyword-graph")
+def keyword_graph() -> dict[str, Any]:
+    cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+    conn = db.connect()
+    try:
+        kw_rows = [dict(r) for r in conn.execute("SELECT * FROM keywords ORDER BY id")]
+        story_rows = conn.execute(
+            "SELECT keywords_json FROM stories WHERE updated_at>=?", (cutoff,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+    nodes: list[dict[str, Any]] = []
+    by_term: dict[str, dict[str, Any]] = {}
+    for row in kw_rows:
+        term = str(row.get("term") or "").strip()
+        if not term or term in by_term:
+            continue
+        node = {
+            "term": term,
+            "parent": str(row.get("parent") or ""),
+            "tier": str(row.get("tier") or ("root" if term in ROOT_TERMS else "derived")),
+            "note": str(row.get("note") or ""),
+            "enabled": int(row["enabled"]) if row.get("enabled") is not None else 1,
+            "hits": 0,
+        }
+        by_term[term] = node
+        nodes.append(node)
+
+    for root in ROOT_TERMS:
+        if root in by_term:
+            continue
+        node = {"term": root, "parent": "", "tier": "root", "note": "",
+                "enabled": 1, "hits": 0}
+        by_term[root] = node
+        nodes.append(node)
+
+    nodes = [by_term[root] for root in ROOT_TERMS] + [
+        n for n in nodes if n["term"] not in ROOT_TERMS
+    ]
+
+    edges: list[dict[str, Any]] = []
+    for n in nodes:
+        if n["parent"]:
+            edges.append({"source": n["parent"], "target": n["term"],
+                          "kind": "parent", "weight": 1})
+
+    clusters = _root_clusters(nodes)
+    norm_terms: dict[str, list[str]] = {}
+    for n in nodes:
+        norm_terms.setdefault(n["term"].casefold(), []).append(n["term"])
+    tracked = set(norm_terms)
+    cluster_norm = {
+        root: {t.casefold() for t in terms} for root, terms in clusters.items()
+    }
+
+    term_hits: dict[str, int] = {}
+    root_hits: dict[str, int] = {}
+    pair_hits: dict[tuple[str, str], int] = {}
+    suggestions: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
+    story_count = 0
+
+    for row in story_rows:
+        tags = _story_tags(row["keywords_json"])
+        tag_norm = {t.casefold() for t in tags}
+        if not tag_norm:
+            continue
+        if tag_norm & tracked:
+            story_count += 1
+        present = [root for root in ROOT_TERMS if tag_norm & cluster_norm[root]]
+        for root in present:
+            root_hits[root] = root_hits.get(root, 0) + 1
+        for i, a in enumerate(present):
+            for b in present[i + 1:]:
+                pair_hits[(a, b)] = pair_hits.get((a, b), 0) + 1
+        for root in present:
+            bucket = suggestions[root]
+            for tag in tags:
+                if len(tag) >= 2 and tag.casefold() not in tracked:
+                    bucket[tag] = bucket.get(tag, 0) + 1
+        for nt in tag_norm:
+            for term in norm_terms.get(nt, ()):
+                term_hits[term] = term_hits.get(term, 0) + 1
+
+    for n in nodes:
+        n["hits"] = root_hits.get(n["term"], 0) if n["term"] in ROOT_TERMS \
+            else term_hits.get(n["term"], 0)
+
+    for i, a in enumerate(ROOT_TERMS):
+        for b in ROOT_TERMS[i + 1:]:
+            weight = pair_hits.get((a, b), 0)
+            if weight >= 2:
+                edges.append({"source": a, "target": b, "kind": "cooccur",
+                              "weight": weight})
+
+    out_suggestions: list[dict[str, Any]] = []
+    for root in ROOT_TERMS:
+        ranked = sorted(suggestions[root].items(), key=lambda kv: (-kv[1], kv[0]))
+        for term, count in ranked[:8]:
+            out_suggestions.append({"term": term, "root": root, "count": count})
+
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "roots": list(ROOT_TERMS),
+        "suggestions": out_suggestions,
+        "stats": {"terms": len(nodes), "roots": len(ROOT_TERMS),
+                  "stories": story_count, "links": len(edges)},
+    }
+
+
 @app.get("/api/search")
 def search(q: str = Query(min_length=1), limit: int = 20) -> dict[str, Any]:
     conn = db.connect()
