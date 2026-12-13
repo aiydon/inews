@@ -7,7 +7,7 @@ from typing import Any
 
 from . import cluster, db, ingest, llm
 
-SYSTEM = """你是「事实层」的事实核查编辑。你的唯一信息来源是用户提供的 source 列表。
+SYSTEM = """你是「inews」的事实核查编辑。你的唯一信息来源是用户提供的 source 列表。
 硬性规则：
 1. 只能使用 sources 中的内容，不得引入外部知识、推测或补充背景。
 2. 每条 evidence.quote 必须从对应 source 的 text/title 中逐字复制一段原文（不改写、不翻译、不拼接）。

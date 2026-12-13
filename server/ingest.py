@@ -32,7 +32,10 @@ ZH_TERMS = [
     "深度学习", "神经网络", "生成式", "英伟达", "开源模型", "大语言模型", "推理模型",
 ]
 
-FILTER_SOURCES = {"ithome", "cnbc_tech", "leiphone", "infoq"}
+FILTER_SOURCES = {
+    "ithome", "cnbc_tech", "leiphone", "infoq", "techcrunch_ai", "sifted", "techeu",
+    "techinasia", "aimindia", "tmtpost", "ifanr", "nature", "science",
+}
 
 _AI_RE = re.compile(
     r"(?i)(?<![a-z])(ai|agi|llm|llms|openai|anthropic|deepseek|gemini|claude|chatgpt|"
@@ -260,6 +263,9 @@ class BridgeError(RuntimeError):
 
 
 _BRIDGE_LOCK = asyncio.Lock()
+BRIDGE_ARTICLE_HOSTS = {
+    "qbitai.com", "ithome.com", "leiphone.com", "infoq.cn", "tmtpost.com", "ifanr.com", "zhihu.com",
+}
 
 
 async def bridge(action: str, args: dict[str, Any]) -> Any:
@@ -286,11 +292,11 @@ async def fetch_zhihu_hot(client: httpx.AsyncClient) -> list[dict[str, Any]]:
 async def _fetch_zhihu_hot_inner() -> list[dict[str, Any]]:
     try:
         await bridge("navigate", {
-            "url": "https://www.zhihu.com/hot", "newTab": False, "group_title": "FactLayer 采集",
+            "url": "https://www.zhihu.com/hot", "newTab": False, "group_title": "inews 采集",
         })
     except BridgeError:
         await bridge("navigate", {"url": "https://www.zhihu.com/hot", "newTab": True,
-                                  "group_title": "FactLayer 采集"})
+                                  "group_title": "inews 采集"})
     try:
         await bridge("wait", {"selector": ".HotItem", "timeout_ms": 9000})
     except BridgeError:
@@ -325,9 +331,9 @@ async def fetch_zhihu_topic(client: httpx.AsyncClient) -> list[dict[str, Any]]:
 async def _fetch_zhihu_topic_inner() -> list[dict[str, Any]]:
     url = "https://www.zhihu.com/topic/19551275/hot"
     try:
-        await bridge("navigate", {"url": url, "newTab": False, "group_title": "FactLayer 采集"})
+        await bridge("navigate", {"url": url, "newTab": False, "group_title": "inews 采集"})
     except BridgeError:
-        await bridge("navigate", {"url": url, "newTab": True, "group_title": "FactLayer 采集"})
+        await bridge("navigate", {"url": url, "newTab": True, "group_title": "inews 采集"})
     try:
         await bridge("wait", {"selector": ".ContentItem", "timeout_ms": 9000})
     except BridgeError:
@@ -497,7 +503,7 @@ async def enrich_content(item: dict[str, Any], conn=None) -> str:
         text = re.sub(r"\s+", " ", text).strip()
     except Exception:
         text = ""
-    if len(text) < 300:
+    if len(text) < 300 and any(h in url for h in BRIDGE_ARTICLE_HOSTS):
         bridge_text = await bridge_read_page(url)
         if len(bridge_text) > len(text):
             text = re.sub(r"[ \t]+", " ", bridge_text).strip()

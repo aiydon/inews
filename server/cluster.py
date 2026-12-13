@@ -86,9 +86,14 @@ def sim(a: str, b: str) -> float:
     return jaccard(tokens(a), tokens(b))
 
 
+def _term_hit(text: str, term: str) -> bool:
+    if term.isascii():
+        return re.search(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", text, re.I) is not None
+    return term.lower() in text.lower()
+
+
 def keywords_for(text: str, terms: list[str]) -> list[str]:
-    low = (text or "").lower()
-    return [t for t in terms if t.lower() in low][:8]
+    return [t for t in terms if _term_hit(text or "", t)][:8]
 
 
 def story_heat(source_count: int, item_count: int, latest: str, primary: bool) -> float:
@@ -243,6 +248,41 @@ def merge_similar_stories() -> dict[str, int]:
     return {"merged": merged}
 
 
+def _merge_ids(conn, ids: list[int]) -> int:
+    stories = [conn.execute("SELECT * FROM stories WHERE id=?", (i,)).fetchone() for i in ids]
+    stories = [s for s in stories if s]
+    if len(stories) < 2:
+        return 0
+    source_keys = {r["source_key"] for r in conn.execute(
+        f"SELECT DISTINCT source_key FROM items WHERE story_id IN ({','.join('?' for _ in stories)})",
+        tuple(s["id"] for s in stories))}
+    if len(source_keys) < 2:
+        return 0
+    target = stories[0]
+    for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (target["id"],)).fetchall():
+        conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
+    conn.execute("DELETE FROM claims WHERE story_id=?", (target["id"],))
+    conn.execute("DELETE FROM repo_checks WHERE story_id=?", (target["id"],))
+    merged = 0
+    for other in stories[1:]:
+        conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (target["id"], other["id"]))
+        for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (other["id"],)).fetchall():
+            conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
+        conn.execute("DELETE FROM claims WHERE story_id=?", (other["id"],))
+        conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
+        conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
+        merged += 1
+    conn.execute(
+        """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+           source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+           status='unverified',confidence=12,verified_at=NULL,wash_risk='unknown',
+           wash_detail='',updated_at=? WHERE id=?""",
+        (target["id"], target["id"], db.now(), target["id"]),
+    )
+    conn.commit()
+    return merged
+
+
 async def merge_with_llm() -> dict[str, int]:
     """Second pass: let the model group leftover singleton headlines describing the same event."""
     from . import llm
@@ -254,9 +294,9 @@ async def merge_with_llm() -> dict[str, int]:
             """SELECT s.id,s.title,s.summary,s.heat,
                  (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) source_key
                FROM stories s
-               WHERE s.source_count=1 AND s.updated_at>=? AND s.verified_at IS NULL
+               WHERE s.source_count=1 AND s.updated_at>=? AND s.status='unverified'
                  AND (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) NOT IN ('github','arxiv')
-               ORDER BY s.heat DESC LIMIT 80""",
+               ORDER BY s.heat DESC LIMIT 180""",
             (cutoff,),
         ).fetchall()
         entries = [{"id": r["id"], "title": r["title"], "source": r["source_key"],
@@ -269,14 +309,25 @@ async def merge_with_llm() -> dict[str, int]:
     system = """你是新闻编辑。任务：找出明确在报道同一具体事件的标题。
 严格规则：
 - 只有同一事件（同一次发布/同一份报告/同一项调查）才能合并；
+- 同一事件的中英文报道必须合并，不要因为语言不同而拆开；
 - 同一公司、同一主题、同一模型的不同消息，不要合并；
 - 不确定就不要合并；
 - 每个组至少 2 条且来自不同来源。
 输出严格 JSON：{"groups":[{"ids":[1,2],"reason":"一句话"}]}，没有则 {"groups":[]}"""
-    user = json.dumps({"entries": entries}, ensure_ascii=False)
-    result = await llm.chat_json(system, user, purpose="cluster_merge", max_tokens=6000)
-    print(f"[merge] candidates={len(entries)} groups={len(result.get('groups') or [])}", flush=True)
-    groups = result.get("groups") if isinstance(result.get("groups"), list) else []
+    groups: list[dict[str, Any]] = []
+    batch_size = 60
+    for start in range(0, len(entries), batch_size):
+        chunk = entries[start:start + batch_size]
+        try:
+            result = await llm.chat_json(
+                system, json.dumps({"entries": chunk}, ensure_ascii=False),
+                purpose="cluster_merge", max_tokens=6000)
+        except Exception as e:
+            print(f"[merge] batch {start // batch_size + 1} failed: {str(e)[:120]}", flush=True)
+            continue
+        if isinstance(result.get("groups"), list):
+            groups.extend(result["groups"])
+    print(f"[merge] candidates={len(entries)} batches={(len(entries) + batch_size - 1) // batch_size} groups={len(groups)}", flush=True)
     valid_ids = {e["id"] for e in entries}
     merged = 0
     for g in groups[:20]:
@@ -285,32 +336,61 @@ async def merge_with_llm() -> dict[str, int]:
             continue
         conn = db.connect()
         try:
-            stories = [conn.execute("SELECT * FROM stories WHERE id=?", (i,)).fetchone() for i in ids]
-            stories = [s for s in stories if s]
-            source_keys = {r["source_key"] for r in conn.execute(
-                f"SELECT DISTINCT source_key FROM items WHERE story_id IN ({','.join('?' for _ in stories)})",
-                tuple(s["id"] for s in stories))} if stories else set()
-            if len(stories) < 2 or len(source_keys) < 2:
-                continue
-            target = stories[0]
-            for other in stories[1:]:
-                conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (target["id"], other["id"]))
-                for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (other["id"],)).fetchall():
-                    conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
-                conn.execute("DELETE FROM claims WHERE story_id=?", (other["id"],))
-                conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
-                conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
-                merged += 1
-            conn.execute(
-                """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
-                   source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
-                   updated_at=? WHERE id=?""",
-                (target["id"], target["id"], db.now(), target["id"]),
-            )
-            conn.commit()
+            merged += _merge_ids(conn, ids)
         finally:
             conn.close()
-    return {"merged": merged, "groups": len(groups)}
+
+    # Pair-focused pass: catches cross-language duplicates the grouping prompt misses.
+    conn = db.connect()
+    try:
+        valid_alive = {r["id"] for r in conn.execute(
+            f"SELECT id FROM stories WHERE id IN ({','.join('?' for _ in entries)})",
+            tuple(e["id"] for e in entries))}
+    finally:
+        conn.close()
+    entries = [e for e in entries if e["id"] in valid_alive]
+    pairs = []
+    for i in range(len(entries)):
+        for j in range(i + 1, len(entries)):
+            a, b = entries[i], entries[j]
+            if a["source"] == b["source"]:
+                continue
+            score, shared = event_sim(a["title"], b["title"])
+            if shared < 2 or score >= 0.45:
+                continue
+            cross = (bool(re.search(r"[\u4e00-\u9fff]", a["title"])) !=
+                     bool(re.search(r"[\u4e00-\u9fff]", b["title"])))
+            pairs.append((cross, shared, score, a, b))
+    pairs.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    pairs = pairs[:24]
+    if not pairs:
+        return {"merged": merged, "groups": len(groups)}
+    payload = [{"a": p[3]["id"], "b": p[4]["id"], "title_a": p[3]["title"],
+                "title_b": p[4]["title"], "summary_a": p[3]["summary"],
+                "summary_b": p[4]["summary"]} for p in pairs]
+    try:
+        decisions = await llm.chat_json(
+            """判断每一对标题是否报道同一具体事件。中英文报道同一事件也算同一事件。
+只输出 JSON：{"same":[{"a":1,"b":2,"reason":"一句话"}]}，不是同一事件则不要列出。""",
+            json.dumps({"pairs": payload}, ensure_ascii=False),
+            purpose="pair_merge", max_tokens=4000)
+    except Exception as e:
+        print(f"[merge] pair pass failed: {str(e)[:120]}", flush=True)
+        return {"merged": merged, "groups": len(groups)}
+    same = decisions.get("same") if isinstance(decisions.get("same"), list) else []
+    pair_merged = 0
+    conn = db.connect()
+    try:
+        for d in same[:24]:
+            try:
+                ids = [int(d["a"]), int(d["b"])]
+            except Exception:
+                continue
+            pair_merged += _merge_ids(conn, ids)
+    finally:
+        conn.close()
+    print(f"[merge] pairs={len(pairs)} same={len(same)} pair_merged={pair_merged}", flush=True)
+    return {"merged": merged + pair_merged, "groups": len(groups), "pairs": len(pairs)}
 
 
 def detect_wash(story_id: int) -> tuple[str, str]:

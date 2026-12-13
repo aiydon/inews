@@ -1,5 +1,5 @@
 [project]
-name = "factlayer"
+name = "inews"
 version = "0.1.0"
 description = "AI news aggregation with evidence-grounded verification"
 requires-python = ">=3.11"

@@ -9,9 +9,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, db
+from . import config, db, geo
 
-app = FastAPI(title="FactLayer", docs_url=None, redoc_url=None)
+app = FastAPI(title="inews", docs_url=None, redoc_url=None)
 
 
 @app.on_event("startup")
@@ -178,8 +178,8 @@ def stories(
         where.append("s.category=?")
         args.append(category)
     if keyword:
-        where.append("(s.keywords_json LIKE ? OR s.title LIKE ? OR s.summary LIKE ?)")
-        args += [f"%{keyword}%"] * 3
+        where.append("s.keywords_json LIKE ?")
+        args.append(f'%"{keyword}"%')
     if q:
         where.append("(s.title LIKE ? OR s.summary LIKE ?)")
         args += [f"%{q}%"] * 2
@@ -381,7 +381,6 @@ def add_keyword(body: KeywordIn) -> dict[str, Any]:
         except Exception:
             raise HTTPException(409, "keyword exists") from None
         conn.commit()
-        db.meta_set(conn, "run_requested", "1")
         return {"ok": True, "id": cur.lastrowid}
     finally:
         conn.close()
@@ -412,13 +411,73 @@ def del_keyword(kid: int) -> dict[str, Any]:
         conn.close()
 
 
+@app.get("/api/world")
+def world() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            """SELECT src.country code,
+                      COUNT(DISTINCT i.story_id) stories,
+                      COUNT(i.id) items,
+                      COUNT(DISTINCT src.key) sources
+               FROM items i JOIN sources src ON src.key=i.source_key
+               WHERE src.country!='' GROUP BY src.country ORDER BY stories DESC, items DESC"""
+        ).fetchall()
+        countries = []
+        for r in rows:
+            meta = geo.COUNTRIES.get(r["code"], {})
+            countries.append({**dict(r), "name": meta.get("name", r["code"]),
+                              "lat": meta.get("lat"), "lon": meta.get("lon")})
+        src_rows = conn.execute(
+            """SELECT src.key, src.name, src.country, src.home, src.is_primary,
+                      COUNT(i.id) items
+               FROM sources src LEFT JOIN items i ON i.source_key=src.key
+               WHERE src.country!='' GROUP BY src.key
+               ORDER BY items DESC, src.name"""
+        ).fetchall()
+        story_rows = conn.execute(
+            """SELECT s.id, s.title, s.status, s.confidence, s.source_count, s.heat,
+                      s.updated_at, GROUP_CONCAT(DISTINCT src.country) codes
+               FROM stories s
+               JOIN items i ON i.story_id=s.id
+               JOIN sources src ON src.key=i.source_key
+               WHERE s.source_count>=2 AND """ + HIDE_COMMUNITY + " AND " + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV + """
+               GROUP BY s.id HAVING COUNT(DISTINCT src.country)>=2
+               ORDER BY COUNT(DISTINCT src.country) DESC, s.heat DESC LIMIT 12"""
+        ).fetchall()
+        stories = []
+        for r in story_rows:
+            d = dict(r)
+            d["countries"] = [c for c in (d.pop("codes") or "").split(",") if c]
+            stories.append(d)
+        total_multi = conn.execute(
+            """SELECT COUNT(*) FROM (
+                 SELECT s.id FROM stories s JOIN items i ON i.story_id=s.id
+                 JOIN sources src ON src.key=i.source_key
+                 WHERE s.source_count>=2 GROUP BY s.id
+                 HAVING COUNT(DISTINCT src.country)>=2)"""
+        ).fetchone()[0]
+        return {"countries": countries, "sources": [dict(r) for r in src_rows],
+                "stories": stories,
+                "totals": {"countries": len(countries), "sources": len(src_rows),
+                           "multi_country": total_multi}}
+    finally:
+        conn.close()
+
+
 @app.get("/api/sources")
 def sources() -> list[dict[str, Any]]:
     conn = db.connect()
     try:
-        return [dict(r) for r in conn.execute(
+        rows = conn.execute(
             """SELECT s.*, (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key) items
-               FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""")]
+               FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["country_name"] = geo.COUNTRIES.get(d.get("country", ""), {}).get("name", d.get("country", ""))
+            out.append(d)
+        return out
     finally:
         conn.close()
 

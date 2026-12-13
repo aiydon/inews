@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS sources (
   home TEXT DEFAULT '',
   lang TEXT DEFAULT 'en',
   is_primary INTEGER NOT NULL DEFAULT 0,
+  country TEXT DEFAULT '',
   weight REAL NOT NULL DEFAULT 0.5,
   enabled INTEGER NOT NULL DEFAULT 1,
   last_run_at TEXT,
@@ -206,6 +207,16 @@ SEED_KEYWORDS = [
     ("AI 芯片", "产业"),
     ("具身智能", "前沿"),
     ("AI 监管", "政策"),
+    ("数学", "基础学科"),
+    ("反问题", "基础学科"),
+    ("招聘就业", "职业"),
+    ("招聘", "职业"),
+    ("就业", "职业"),
+    ("mathematics", "基础学科"),
+    ("inverse problem", "基础学科"),
+    ("hiring", "职业"),
+    ("jobs", "职业"),
+    ("recruiting", "职业"),
 ]
 
 # kind: rss | hackernews | arxiv | github | zhihu_hot | zhihu_search
@@ -282,22 +293,112 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://www.zhihu.com/topic/19551275/hot", "lang": "zh", "is_primary": 0,
         "weight": 0.45, "filter": 1,
     },
+    {
+        "key": "techcrunch_ai", "name": "TechCrunch · AI", "kind": "rss",
+        "url": "https://techcrunch.com/feed/", "home": "https://techcrunch.com/category/artificial-intelligence/",
+        "lang": "en", "is_primary": 0, "weight": 0.7, "filter": 1,
+    },
+    {
+        "key": "ieee_ai", "name": "IEEE Spectrum · AI", "kind": "rss",
+        "url": "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss",
+        "home": "https://spectrum.ieee.org/artificial-intelligence", "lang": "en", "is_primary": 0,
+        "weight": 0.8,
+    },
+    {
+        "key": "sciencedaily_ai", "name": "ScienceDaily · AI", "kind": "rss",
+        "url": "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml",
+        "home": "https://www.sciencedaily.com/news/computers_math/artificial_intelligence/",
+        "lang": "en", "is_primary": 0, "weight": 0.65,
+    },
+    {
+        "key": "phys_ai", "name": "Phys.org · AI", "kind": "rss",
+        "url": "https://phys.org/rss-feed/technology-news/computer-sciences/artificial-intelligence/",
+        "home": "https://phys.org/technology-news/computer-sciences/artificial-intelligence/",
+        "lang": "en", "is_primary": 0, "weight": 0.65,
+    },
+    {
+        "key": "decoder", "name": "The Decoder", "kind": "rss", "url": "https://the-decoder.com/feed/",
+        "home": "https://the-decoder.com", "lang": "en", "is_primary": 0, "weight": 0.75,
+    },
+    {
+        "key": "sifted", "name": "Sifted", "kind": "rss", "url": "https://sifted.eu/feed",
+        "home": "https://sifted.eu", "lang": "en", "is_primary": 0, "weight": 0.65, "filter": 1,
+    },
+    {
+        "key": "techeu", "name": "Tech.eu", "kind": "rss", "url": "https://tech.eu/feed/",
+        "home": "https://tech.eu", "lang": "en", "is_primary": 0, "weight": 0.6, "filter": 1,
+    },
+    {
+        "key": "techinasia", "name": "Tech in Asia", "kind": "rss", "url": "https://www.techinasia.com/feed",
+        "home": "https://www.techinasia.com", "lang": "en", "is_primary": 0, "weight": 0.6, "filter": 1,
+    },
+    {
+        "key": "aimindia", "name": "Analytics India Magazine", "kind": "rss",
+        "url": "https://analyticsindiamag.com/feed/", "home": "https://analyticsindiamag.com",
+        "lang": "en", "is_primary": 0, "weight": 0.6, "filter": 1,
+    },
+    {
+        "key": "tmtpost", "name": "钛媒体", "kind": "rss", "url": "https://www.tmtpost.com/rss.xml",
+        "home": "https://www.tmtpost.com", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
+    },
+    {
+        "key": "ifanr", "name": "爱范儿", "kind": "rss", "url": "https://www.ifanr.com/feed",
+        "home": "https://www.ifanr.com", "lang": "zh", "is_primary": 0, "weight": 0.5, "filter": 1,
+    },
+    {
+        "key": "nature", "name": "Nature", "kind": "rss", "url": "https://www.nature.com/nature.rss",
+        "home": "https://www.nature.com", "lang": "en", "is_primary": 0, "weight": 0.8, "filter": 1,
+    },
+    {
+        "key": "science", "name": "Science", "kind": "rss", "url": "https://www.science.org/rss/news_current.xml",
+        "home": "https://www.science.org", "lang": "en", "is_primary": 0, "weight": 0.8, "filter": 1,
+    },
+    {
+        "key": "nvidia_blog", "name": "NVIDIA Blog", "kind": "rss", "url": "https://blogs.nvidia.com/feed/",
+        "home": "https://blogs.nvidia.com", "lang": "en", "is_primary": 1, "weight": 0.9,
+    },
+    {
+        "key": "aws_ml", "name": "AWS Machine Learning", "kind": "rss",
+        "url": "https://aws.amazon.com/blogs/machine-learning/feed/",
+        "home": "https://aws.amazon.com/blogs/machine-learning/", "lang": "en", "is_primary": 1,
+        "weight": 0.85,
+    },
 ]
+
+# Country centroid markers are maintained in server/geo.py.
+SOURCE_COUNTRY = {
+    "qbitai": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
+    "ifanr": "CN", "zhihu_hot": "CN", "zhihu_topic": "CN",
+    "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
+    "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",
+    "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US", "phys_ai": "US",
+    "science": "US", "nvidia_blog": "US", "aws_ml": "US",
+    "deepmind": "GB", "nature": "GB", "sifted": "GB",
+    "decoder": "DE", "techeu": "BE", "techinasia": "SG", "aimindia": "IN",
+}
 
 
 def seed(conn: sqlite3.Connection) -> None:
-    if not conn.execute("SELECT 1 FROM keywords LIMIT 1").fetchone():
-        ts = now()
-        conn.executemany(
-            "INSERT OR IGNORE INTO keywords(term, note, created_at) VALUES (?,?,?)",
-            [(t, n, ts) for t, n in SEED_KEYWORDS],
-        )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(sources)")}
+    if "country" not in cols:
+        conn.execute("ALTER TABLE sources ADD COLUMN country TEXT DEFAULT ''")
+    ts = now()
+    conn.executemany(
+        "INSERT OR IGNORE INTO keywords(term, note, created_at) VALUES (?,?,?)",
+        [(t, n, ts) for t, n in SEED_KEYWORDS],
+    )
     for s in SEED_SOURCES:
         conn.execute(
             """INSERT OR IGNORE INTO sources
-               (key,name,kind,url,home,lang,is_primary,weight,enabled)
-               VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:weight,:enabled)""",
-            {**s, "enabled": s.get("enabled", 1)},
+               (key,name,kind,url,home,lang,is_primary,country,weight,enabled)
+               VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:country,:weight,:enabled)""",
+            {**s, "enabled": s.get("enabled", 1), "country": SOURCE_COUNTRY.get(s["key"], "")},
+        )
+        conn.execute(
+            """UPDATE sources SET name=?,kind=?,url=?,home=?,lang=?,is_primary=?,country=?,weight=?
+               WHERE key=?""",
+            (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
+             SOURCE_COUNTRY.get(s["key"], ""), s["weight"], s["key"]),
         )
     conn.commit()
 
