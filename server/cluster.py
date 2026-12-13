@@ -110,7 +110,9 @@ def run_clustering() -> dict[str, int]:
             (cutoff,),
         ).fetchall()
         stories = conn.execute(
-            "SELECT * FROM stories WHERE updated_at>=? ORDER BY updated_at DESC LIMIT 400", (cutoff,)
+            """SELECT s.*, (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) AS source_key
+               FROM stories s WHERE s.updated_at>=? ORDER BY s.updated_at DESC LIMIT 400""",
+            (cutoff,),
         ).fetchall()
         terms = [r["term"] for r in conn.execute("SELECT term FROM keywords WHERE enabled=1")]
         index: list[dict[str, Any]] = []
@@ -124,7 +126,7 @@ def run_clustering() -> dict[str, int]:
             best_score = 0.0
             best_shared = 0
             for cand in index:
-                if it["source_key"] == "github" and cand["row"].get("source_key") == "github":
+                if it["source_key"] == "github" and cand["row"]["source_key"] == "github":
                     continue
                 score, shared = event_sim(title, cand["row"]["title"])
                 if score > best_score:
