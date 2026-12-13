@@ -83,6 +83,7 @@ def bootstrap() -> dict[str, Any]:
             "categories": [r["category"] for r in conn.execute(
                 "SELECT category, COUNT(*) n FROM stories GROUP BY category ORDER BY n DESC")],
             "worker_live": _worker_live(),
+            "cycle_minutes": config.CYCLE_INTERVAL_MIN,
         }
     finally:
         conn.close()
@@ -145,6 +146,16 @@ def _last_run(conn) -> dict[str, Any] | None:
     d["sources"] = detail.get("ingest", {}).get("sources", {})
     d["errors"] = detail.get("ingest", {}).get("errors", [])
     d["verify_candidates"] = detail.get("verify_candidates", 0)
+    base = r["finished_at"] or r["started_at"]
+    d["next_run_at"] = None
+    if base and r["status"] != "running":
+        try:
+            nxt = datetime.fromisoformat(base.replace("Z", "+00:00")) + timedelta(
+                minutes=config.CYCLE_INTERVAL_MIN
+            )
+            d["next_run_at"] = nxt.isoformat(timespec="seconds")
+        except ValueError:
+            pass
     return d
 
 
