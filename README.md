@@ -93,7 +93,7 @@ flowchart LR
 
 关键词参与：
 
-- 通用科技源（IT之家、CNBC、TechCrunch、Sifted、Tech.eu、Tech in Asia、AIM、钛媒体、爱范儿等）的标题/摘要过滤；
+- 通用科技源（IT之家、CNBC、TechCrunch、Sifted、Tech.eu、Tech in Asia、AIM、钛媒体、爱范儿等）按「AI 基础词 + 当前启用的关键词」过滤；新增数学、就业等词后下一轮生效；
 - 知乎 AI 话题 / 热榜的筛选；
 - 事件标签匹配与前端筛选。
 

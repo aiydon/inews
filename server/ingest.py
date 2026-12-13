@@ -44,6 +44,41 @@ _AI_RE = re.compile(
 )
 
 
+_TOPIC_TERMS: list[str] = []
+_LATIN_TERM = re.compile(r"^[A-Za-z0-9 .+_-]+$")
+
+
+def load_topic_terms() -> None:
+    """Refresh the active watchlist once per cycle; feeds may add non-AI topics later."""
+    global _TOPIC_TERMS
+    try:
+        conn = db.connect()
+        try:
+            _TOPIC_TERMS = [r["term"].strip() for r in conn.execute(
+                "SELECT term FROM keywords WHERE enabled=1 ORDER BY id"
+            ) if r["term"] and len(r["term"].strip()) > 1]
+        finally:
+            conn.close()
+    except Exception:
+        _TOPIC_TERMS = []
+
+
+def is_relevant(text: str) -> bool:
+    if not text:
+        return False
+    if is_ai_relevant(text):
+        return True
+    low = text.lower()
+    for term in _TOPIC_TERMS:
+        needle = term.lower()
+        if _LATIN_TERM.match(term):
+            if re.search(r"(?<![a-z0-9])" + re.escape(needle) + r"(?![a-z0-9])", low):
+                return True
+        elif needle in low:
+            return True
+    return False
+
+
 def is_ai_relevant(text: str) -> bool:
     if not text:
         return False
@@ -155,7 +190,7 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
                 continue
         except Exception:
             pass
-        if source["key"] in FILTER_SOURCES and not is_ai_relevant(f"{title} {clean_text(summary, 160)}"):
+        if source["key"] in FILTER_SOURCES and not is_relevant(f"{title} {clean_text(summary, 160)}"):
             continue
         content = ""
         for c in (e.get("content") or []):
@@ -193,7 +228,7 @@ async def fetch_hn(client: httpx.AsyncClient) -> list[dict[str, Any]]:
                 continue
             link = h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID')}"
             seen.add(title)
-            if not is_ai_relevant(title):
+            if not is_relevant(title):
                 continue
             out.append({
                 "url": link, "title": title,
@@ -241,7 +276,7 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     for repo in r.json().get("items", []):
         name = repo.get("full_name", "")
         desc = repo.get("description") or ""
-        if not name or not is_ai_relevant(f"{name} {desc} {repo.get('topics', '')}"):
+        if not name or not is_relevant(f"{name} {desc} {repo.get('topics', '')}"):
             continue
         out.append({
             "url": repo["html_url"], "title": f"GitHub · {name}", "excerpt": desc,
@@ -313,7 +348,7 @@ async def _fetch_zhihu_hot_inner() -> list[dict[str, Any]]:
     raw = json.loads(await bridge_eval(code) or "[]")
     out = []
     for x in raw[:50]:
-        if not is_ai_relevant(f"{x['title']} {x.get('excerpt', '')}"):
+        if not is_relevant(f"{x['title']} {x.get('excerpt', '')}"):
             continue
         out.append({
             "url": x["url"].split("?")[0], "title": x["title"],
@@ -354,7 +389,7 @@ async def _fetch_zhihu_topic_inner() -> list[dict[str, Any]]:
         link = x.get("url", "")
         if not title or not link or title in seen:
             continue
-        if not is_ai_relevant(f"{title} {x.get('excerpt', '')[:200]}"):
+        if not is_relevant(f"{title} {x.get('excerpt', '')[:200]}"):
             continue
         seen.add(title)
         out.append({
@@ -396,7 +431,7 @@ async def fetch_zhihu_search(client: httpx.AsyncClient, conn) -> list[dict[str, 
             link = x.get("url", "")
             if not text or "搜索结果" in text or not link:
                 continue
-            if not is_ai_relevant(text):
+            if not is_relevant(text):
                 continue
             lines = [ln for ln in text.split("\n") if ln.strip()]
             title = max(lines[:3], key=len) if lines else term
@@ -418,6 +453,7 @@ async def ingest_all() -> dict[str, Any]:
     stats: dict[str, Any] = {"fetched": 0, "new_items": 0, "sources": {}, "errors": []}
     sem = asyncio.Semaphore(6)
     headers = {"User-Agent": config.USER_AGENT}
+    load_topic_terms()
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=45, headers=headers) as client:
         async def run_source(source: dict[str, Any]) -> None:
