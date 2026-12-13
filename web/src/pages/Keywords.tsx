@@ -1,82 +1,167 @@
 import React, { useEffect, useState } from "react";
-import { Keyword, getJSON } from "../api";
+import { KeywordGraph, getJSON } from "../api";
 import { Link, Loading, SectionTitle } from "../components";
+import KeywordGraphView from "../components/KeywordGraph";
 
 export default function Keywords() {
-  const [items, setItems] = useState<Keyword[] | null>(null);
+  const [graph, setGraph] = useState<KeywordGraph | null>(null);
+  const [selected, setSelected] = useState("");
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    getJSON<Keyword[]>("/api/keywords")
-      .then(setItems)
-      .catch((e) => setMsg(String(e)));
+    getJSON<KeywordGraph>("/api/keyword-graph")
+      .then((data) => {
+        setGraph(data);
+        setSelected(data.roots[0] ?? data.nodes.find((n) => n.tier === "root")?.term ?? "");
+      })
+      .catch((e) => setMsg(String(e.message || e)));
   }, []);
 
+  const selectedNode = graph?.nodes.find((n) => n.term === selected) ?? null;
+  const activeRoot = selectedNode
+    ? selectedNode.tier === "root"
+      ? selectedNode.term
+      : selectedNode.parent
+    : (graph?.roots[0] ?? "");
+  const suggestions = graph
+    ? graph.suggestions
+        .filter((s) => s.root === activeRoot)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8)
+    : [];
+
+  const stats = [
+    { label: "词条 / TOPICS", value: graph?.stats.terms },
+    { label: "根主题 / ROOTS", value: graph?.stats.roots },
+    { label: "关系 / LINKS", value: graph?.stats.links },
+    { label: "事件 / STORIES", value: graph?.stats.stories },
+  ];
+
   return (
-    <div className="page keywords-page">
+    <div className="page keywords-page kwg-page">
       <div className="page-head">
         <div>
           <div className="hero-kicker">
             <span className="rule" />
-            WATCHLIST
+            WATCHLIST GRAPH
           </div>
           <h1>
-            后台维护，
+            关键词，
             <br />
-            前端筛选。
+            正在连成一张网。
           </h1>
         </div>
-        <p className="page-dek">
-          关键词由后台配置，参与采集过滤与事件标签；这里的词只用于浏览和筛选，
-          点击即可把当前信息流切到该关键词，不会触发采集或改变后台进程。
-        </p>
+        <div>
+          <p className="page-dek">
+            AI、数学、政治、经济、文化五个根主题，向下生长出派生词。实线表示隶属，
+            淡虚线表示根主题在同一批事件中共同出现。点击任意节点查看词条，再跳转到信息流筛选。
+          </p>
+          <div className="kwg-readonly-badge">只读视图 · READ ONLY</div>
+        </div>
       </div>
 
-      <section className="panel kw-readonly">
-        <SectionTitle k={`${items?.length ?? 0} TERMS`}>观察列表</SectionTitle>
-        <div className="kw-readonly-note">
-          当前列表为只读。新增、停用和调整权重请在后台修改（种子在 <code>server/db.py</code>）；
-          下一轮采集自然生效，不需要手动唤醒。
-        </div>
-        {!items && !msg && <Loading label="读取关键词" />}
-        {msg && <div className="banner error">{msg}</div>}
-        <div className="kw-grid">
-          {items?.map((k) => (
-            <Link key={k.id} to={`/feed?keyword=${encodeURIComponent(k.term)}`} className="kw-card">
-              <div className="kw-card-head">
-                <b>{k.term}</b>
-                <span className={`kw-state ${k.enabled ? "on" : "off"}`}>{k.enabled ? "启用" : "暂停"}</span>
-              </div>
-              <div className="kw-card-note">{k.note || "无备注"}</div>
-              <div className="kw-card-foot">
-                <span className="mono">{k.hits ?? 0} 个事件</span>
-                <span>筛选 →</span>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </section>
+      <div className="kwg-stats" aria-label="图谱统计">
+        {stats.map((s) => (
+          <div className="kwg-stat" key={s.label}>
+            <b>{s.value ?? "—"}</b>
+            <span>{s.label}</span>
+          </div>
+        ))}
+      </div>
 
-      <section className="panel method-panel">
-        <SectionTitle k="RULES">关键词怎么用</SectionTitle>
-        <div className="pipeline">
-          <div>
-            <span>01</span>
-            <b>采集过滤</b>
-            <p>通用科技源只保留命中 AI 词表或观察词的内容，官方博客与 AI 专源全量采集。</p>
-          </div>
-          <div>
-            <span>02</span>
-            <b>事件标签</b>
-            <p>标题和摘要命中的词写入事件标签，用于信息流筛选，不参与可信度计算。</p>
-          </div>
-          <div>
-            <span>03</span>
-            <b>只读前端</b>
-            <p>页面不写库、不触发采集；新增关键词请走后台，避免打乱循环节奏。</p>
-          </div>
+      {!graph && !msg && (
+        <section className="panel">
+          <SectionTitle k="LOADING">读取图谱</SectionTitle>
+          <Loading label="读取关键词图谱" />
+        </section>
+      )}
+      {msg && <div className="banner error">{msg}</div>}
+
+      {graph && (
+        <div className="kwg-layout">
+          <section className="panel kwg-panel">
+            <SectionTitle k="TOPOLOGY">关键词网络</SectionTitle>
+            <p className="kwg-sub">
+              径向布局：内环与外环为各根主题下的派生词，节点大小反映命中事件数。
+              点击根节点或派生词切换右侧详情；图谱只读，不提供新增、停用或改词入口。
+            </p>
+            <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
+          </section>
+
+          <aside className="panel kwg-inspector" aria-label="关键词详情">
+            {selectedNode ? (
+              <>
+                <div className="kwg-kicker">
+                  <span>INSPECTOR</span>
+                  <em>只读</em>
+                </div>
+                <h2 className="kwg-term">{selectedNode.term}</h2>
+                <div className="kwg-tier">
+                  <span className="tag">
+                    {selectedNode.tier === "root" ? "根主题" : "派生词"}
+                  </span>
+                  {selectedNode.tier === "root" ? (
+                    <span>顶层 · 汇总全部子孙命中</span>
+                  ) : (
+                    <span>
+                      隶属于{" "}
+                      <button
+                        type="button"
+                        className="kwg-parent-link"
+                        onClick={() => setSelected(selectedNode.parent)}
+                      >
+                        {selectedNode.parent || "未归类"}
+                      </button>
+                    </span>
+                  )}
+                </div>
+                <p className={`kwg-note ${selectedNode.note ? "" : "empty"}`}>
+                  {selectedNode.note || "暂无备注；词条说明由后台维护。"}
+                </p>
+                <div className="kwg-hits">
+                  <b>{selectedNode.hits ?? 0}</b>
+                  <span>关联事件 / STORIES</span>
+                </div>
+                <div className="kwg-readonly">
+                  只读视图：此页仅浏览关键词图谱，不新增、不修改、不触发采集；词条由后台维护。
+                </div>
+                <Link
+                  to={`/feed?keyword=${encodeURIComponent(selectedNode.term)}`}
+                  className="kwg-cta"
+                >
+                  <span>筛选此关键词</span>
+                  <span>FEED →</span>
+                </Link>
+                <div className="kwg-suggest">
+                  <div className="kwg-suggest-head">
+                    <b>继续联想</b>
+                    <span>{activeRoot} · 共现未收录</span>
+                  </div>
+                  {suggestions.length ? (
+                    <div className="kwg-suggest-list">
+                      {suggestions.map((s) => (
+                        <Link
+                          key={`${s.root}:${s.term}`}
+                          to={`/feed?keyword=${encodeURIComponent(s.term)}`}
+                        >
+                          <span>{s.term}</span>
+                          <span>×{s.count}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="kwg-suggest-empty">
+                      还没有共现词建议。再跑几轮采集后，与「{activeRoot}」同时出现的未收录标签会出现在这里。
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="kwg-suggest-empty">选择一个节点查看词条详情。</p>
+            )}
+          </aside>
         </div>
-      </section>
+      )}
     </div>
   );
 }

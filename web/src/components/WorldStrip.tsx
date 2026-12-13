@@ -151,6 +151,7 @@ export default function WorldStrip({
 
   function onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
     if (mode !== "globe") return;
+    e.preventDefault();
     drag.current = { x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
@@ -194,6 +195,7 @@ export default function WorldStrip({
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerLeave={onPointerUp}
+            onDragStart={(e) => e.preventDefault()}
           >
             <defs>
               <radialGradient id="globe-fill-strip" cx="38%" cy="32%" r="75%">

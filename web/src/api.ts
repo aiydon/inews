@@ -103,6 +103,38 @@ export type Keyword = {
   hits?: number;
 };
 
+export type KeywordGraphTier = "root" | "derived";
+
+export type KeywordGraphNode = {
+  term: string;
+  parent: string;
+  tier: KeywordGraphTier;
+  note: string;
+  enabled: number | boolean;
+  hits: number;
+};
+
+export type KeywordGraphEdge = {
+  source: string;
+  target: string;
+  kind: "parent" | "cooccur";
+  weight: number;
+};
+
+export type KeywordGraphSuggestion = {
+  term: string;
+  root: string;
+  count: number;
+};
+
+export type KeywordGraph = {
+  nodes: KeywordGraphNode[];
+  edges: KeywordGraphEdge[];
+  roots: string[];
+  suggestions: KeywordGraphSuggestion[];
+  stats: { terms: number; roots: number; stories: number; links: number };
+};
+
 export type Source = {
   key: string;
   name: string;

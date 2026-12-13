@@ -723,7 +723,7 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .world-strip-map .world-marker-label { fill: #f0ecdf; opacity: 0.8; }
 .world-strip-map .world-strip-caption { border-top-color: #403e33; color: #a9a492; }
 .world-strip-map .legend-dot { background: #e37a52; }
-.world-strip .world-map { width: 100%; height: auto; max-height: 286px; margin: 0; display: block; touch-action: none; }
+.world-strip .world-map { width: 100%; height: auto; max-height: 286px; margin: 0; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
 .world-strip .world-map.globe { max-width: 360px; margin: 0 auto; cursor: grab; }
 .world-strip .world-map.globe:active { cursor: grabbing; }
 .world-strip-caption { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 8px; font-family: var(--mono); font-size: 9px; color: var(--muted); }
@@ -753,7 +753,8 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .world-strip-loading { min-height: 110px; display: flex; flex-direction: column; justify-content: center; }
 .world-strip-loading .world-strip-head { margin: 0; display: flex; }
 
-.world-map { width: 100%; height: auto; display: block; touch-action: none; }
+.world-map { width: 100%; height: auto; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+.world-map text { pointer-events: none; }
 .world-sphere { stroke: var(--line-strong); stroke-width: 0.6; }
 .world-sphere-line { fill: none; stroke: var(--line-strong); stroke-width: 0.7; }
 .world-graticule { fill: none; stroke: var(--line); stroke-width: 0.4; opacity: 0.7; }
