@@ -17,6 +17,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 - `/` 总览：全球覆盖、已核实、项目三个标签，默认显示地图与多国报道。
 - `/feed` 信息流：状态、时间、分类、关键词、国家筛选与事件列表。
+- `/keywords` 关键词：只读知识图谱，五个根主题向下派生，虚线表示根主题共现；点击节点或联想词进入信息流筛选。
 - `/story/<id>` 详情：声明与证据、代码仓库、聚合来源分标签查看；左侧全局导航固定，侧栏显示下一轮时间。
 
 - `make run-once`：前台跑一轮采集 + 核查，便于调试。
@@ -40,7 +41,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 ```mermaid
 flowchart LR
-  A[33 个信源并发采集] --> B[URL/标题去重]
+  A[40 个信源并发采集] --> B[URL/标题去重]
   B --> C[加权 Jaccard + 实体聚类]
   C --> D[取每事件最强 4 个来源]
   D --> E[抓正文 trafilatura]
@@ -75,6 +76,9 @@ flowchart LR
 | 中国 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、知乎热榜 / AI 话题 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
+| 政治 | NPR 政治、Politico 政治、环球时报 |
+| 经济 | NPR 商业、CNBC 经济 |
+| 文化 | NPR 文化、Variety 娱乐 |
 | 浏览器采集 | 知乎通过 **kimi-webbridge** 操控本机 Chrome，复用已登录会话 |
 
 知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `inews`，复用同一个标签页，不读取账号私密内容。
@@ -93,7 +97,9 @@ flowchart LR
 
 ## 关键词
 
-关键词由后台维护，`/keywords` 只读展示；点击词卡把信息流切到该词，属于纯前端筛选，不写库、不触发采集。当前种子包含：人工智能、AI、大模型、LLM、OpenAI、Anthropic、DeepSeek、Google DeepMind、Gemini、Claude、AGI、智能体、多模态、开源模型、算力、英伟达、AI 芯片、具身智能、AI 监管、数学、反问题、招聘就业、招聘、就业。
+关键词由后台维护，`/keywords` 只读展示为知识图谱；点击节点或右侧「继续联想」把信息流切到该词，属于纯前端筛选，不写库、不触发采集。
+
+图谱根主题：AI、数学、政治、经济、文化。派生词包括人工智能、大模型、LLM、OpenAI、Anthropic、DeepSeek、Google DeepMind、Gemini、Claude、AGI、智能体、多模态、开源模型、算力、英伟达、AI 芯片、具身智能、AI 监管、反问题、招聘就业、政策、国际关系、地缘政治、选举、影视、音乐、艺术、游戏、出版等。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
 
 关键词参与：
 
@@ -130,6 +136,7 @@ scripts/          start / stop / status
 - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
 - `GET /api/cost` 成本账本
 - `GET /api/keywords` 只读列表（写入接口仅作后台运维，不在页面暴露）
+- `GET /api/keyword-graph` 关键词知识图谱（节点、父子/共现边、联想词）
 - `GET /api/sources`
 - `POST /api/run` 仅后台/调试使用，页面不再提供手动采集
 - `GET /api/health`
