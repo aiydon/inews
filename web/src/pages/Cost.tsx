@@ -28,6 +28,7 @@ type CostData = {
 const PURPOSE_LABEL: Record<string, string> = {
   verify_story: "事件核查（抽取声明 + 引文）",
   cluster_merge: "事件二次归并",
+  pair_merge: "跨语言事件配对归并",
   repo_agent: "仓库深查 · pi agent",
   repo_fallback: "仓库深查 · API 兜底",
 };
