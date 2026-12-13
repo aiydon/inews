@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .PHONY: help setup build start stop restart status logs run-once typecheck check clean
 
 help:
-	@echo "事实层 FactLayer"
+	@echo "inews"
 	@echo "  make setup     uv sync + bun install"
 	@echo "  make build     构建前端到 web/dist"
 	@echo "  make start     构建并后台启动 API + 采集 worker"

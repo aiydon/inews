@@ -36,7 +36,7 @@ fi
 for _ in $(seq 1 40); do
   if curl -sf "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
     echo ""
-    echo "  FactLayer: http://127.0.0.1:${PORT}"
+    echo "  inews: http://127.0.0.1:${PORT}"
     echo "  stop:      make stop"
     echo ""
     exit 0

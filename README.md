@@ -1,4 +1,4 @@
-# 事实层 · FactLayer
+# inews · 全球 AI 新闻核查
 
 聚合 AI 新闻，但不止于聚合：把同一事件的多篇报道归并成「事件」，逐条抽取可核查声明，用**原文逐字命中**的引文作证据，按固定规则给出「已核实 / 基本可信 / 存在冲突 / 未充分核实」。含 GitHub 链接的事件会被浅克隆到本地缓存，由 pi-coding-agent 只读检查代码与提交记录。
 
@@ -9,7 +9,7 @@
 ```bash
 make setup      # uv sync + bun install
 make start      # 构建前端，后台启动 API + 采集 worker
-make status     # 进程、健康、预算
+make status     # 进程、健康、成本
 make stop       # 停止全部后台进程（含 pi 子进程）
 ```
 
@@ -29,13 +29,14 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 | 只有一家媒体在说 | 单源声明标「仅单源」；两个独立来源才是 `supported` |
 | 官方自说自话 | 一手来源单独标记；只有官方 + 独立媒体同时支持才容易到「已核实」 |
 | GitHub 项目只有 README 吹牛 | 浅克隆到 `data/repos/`，pi agent 用 `read` 工具只读检查 README、源码、提交；API 数据另存 |
-| 成本不可控 | 每次模型调用（API 与 pi）记录 token 与人民币成本；达停机线自动停止 LLM 调用 |
+| 成本不可控 | 每次模型调用（API 与 pi）记录 token 与人民币成本；达到硬闸自动停止 LLM 调用 |
+| 只看英文/只看一地 | `/world` 用世界地图与地球视图按信源国家展示事件、条目和多国共同报道 |
 
 ## 工作流
 
 ```mermaid
 flowchart LR
-  A[13+ 信源并发采集] --> B[URL/标题去重]
+  A[32 个信源并发采集] --> B[URL/标题去重]
   B --> C[加权 Jaccard + 实体聚类]
   C --> D[取每事件最强 4 个来源]
   D --> E[抓正文 trafilatura]
@@ -64,14 +65,15 @@ flowchart LR
 
 ## 信源
 
-| 类型 | 来源 |
+| 区域 | 来源 |
 | --- | --- |
-| 一手 | OpenAI News、Google The Keyword AI、Google DeepMind、arXiv cs.AI、GitHub 新项目 |
-| 专业媒体 | 量子位、The Verge AI、MIT Technology Review、Ars Technica AI、WIRED AI、雷锋网、InfoQ、IT之家、CNBC Tech |
-| 社区信号 | Hacker News（Algolia API）、知乎热榜、知乎「人工智能」话题 |
+| 美国 | OpenAI、Google、NVIDIA、AWS、The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Hacker News、arXiv、GitHub |
+| 中国 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、知乎热榜 / AI 话题 |
+| 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
+| 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
 | 浏览器采集 | 知乎通过 **kimi-webbridge** 操控本机 Chrome，复用已登录会话 |
 
-知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `factlayer`，复用同一个标签页，不读取账号私密内容。
+知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `inews`，复用同一个标签页，不读取账号私密内容。
 
 ## 成本
 
@@ -81,18 +83,19 @@ flowchart LR
 - 硬闸：`.env` 的 `BUDGET_STOP_CNY`（默认 85）达到后停止所有 LLM 调用；采集继续。总额度 `BUDGET_CNY=100`。
 - 事件详情页显示该事件累计核查成本；仓库卡片显示深查成本。
 
-实测单事件核查约 **¥0.002–0.007**；单个仓库 pi 深查约 **¥0.003**（小仓库）。按每 30 分钟一轮、每轮 8 个事件 + 3 个仓库估算，日成本约 **¥0.5–1.5**。
+实测单事件核查约 **¥0.002–0.007**；单个仓库 pi 深查约 **¥0.003**（小仓库）。按每 30 分钟一轮、每轮 12 个事件 + 3 个仓库估算，日成本约 **¥1–2**。前端不再展示预算进度条，只保留花费与流水。
 
 ## 关键词
 
-在 `/keywords` 添加。关键词参与：
+关键词由后台维护，`/keywords` 只读展示；点击词卡把信息流切到该词，属于纯前端筛选，不写库、不触发采集。当前种子包含：人工智能、AI、大模型、LLM、OpenAI、Anthropic、DeepSeek、Google DeepMind、Gemini、Claude、AGI、智能体、多模态、开源模型、算力、英伟达、AI 芯片、具身智能、AI 监管、数学、反问题、招聘就业、招聘、就业。
 
-- 通用信源（IT之家、CNBC、雷锋网、InfoQ）的标题过滤；
+关键词参与：
+
+- 通用科技源（IT之家、CNBC、TechCrunch、Sifted、Tech.eu、Tech in Asia、AIM、钛媒体、爱范儿等）的标题/摘要过滤；
 - 知乎 AI 话题 / 热榜的筛选；
-- 事件标签匹配与搜索；
-- 新增关键词会把 `run_requested` 置 1，唤醒下一轮采集。
+- 事件标签匹配与前端筛选。
 
-核心 AI 专业信源始终全量采集，不受关键词限制。
+新增/停用请改 `server/db.py` 的种子或直接改数据库；下一轮采集自然生效，不会打断循环。核心 AI 专业信源始终全量采集。
 
 ## 目录
 
@@ -106,7 +109,8 @@ server/
   verify.py       声明抽取、引文落地、规则判定
   repo_verify.py  GitHub 元数据、浅克隆、pi agent
   llm.py          DeepSeek API / pi 子进程、成本记账、预算闸
-  db.py           SQLite schema 与种子
+  db.py           SQLite schema、关键词与信源种子
+  geo.py          世界地图国家坐标
 web/src/          React 前端（bun build）
 data/             SQLite、日志、仓库缓存（gitignored）
 scripts/          start / stop / status
@@ -116,12 +120,12 @@ scripts/          start / stop / status
 
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
 - `GET /api/stories?status=&window=&category=&q=` 事件列表
+- `GET /api/world` 全球国家分布、信源清单、多国共同报道
 - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
-- `POST /api/stories/{id}/recheck` 请求重查
 - `GET /api/cost` 成本账本
-- `GET/POST/PATCH/DELETE /api/keywords`
-- `GET /api/sources`、`PATCH /api/sources/{key}`
-- `POST /api/run` 唤醒采集
+- `GET /api/keywords` 只读列表（写入接口仅作后台运维，不在页面暴露）
+- `GET /api/sources`
+- `POST /api/run` 仅后台/调试使用，页面不再提供手动采集
 - `GET /api/health`
 
 ## 边界与已知限制
