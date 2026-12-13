@@ -6,7 +6,6 @@ import Story from "./pages/Story";
 import Cost from "./pages/Cost";
 import Keywords from "./pages/Keywords";
 import Sources from "./pages/Sources";
-import World from "./pages/World";
 
 function usePath() {
   const [path, setPath] = useState(window.location.pathname);
@@ -20,7 +19,6 @@ function usePath() {
 
 const NAV = [
   { to: "/", label: "信息流", key: "feed" },
-  { to: "/world", label: "世界", key: "world" },
   { to: "/keywords", label: "关键词", key: "keywords" },
   { to: "/sources", label: "信源", key: "sources" },
   { to: "/cost", label: "成本", key: "cost" },
@@ -31,7 +29,7 @@ export default function App() {
   const boot = useApi<Bootstrap>("/api/bootstrap", 30000);
   const b = boot.data;
   const norm = path.replace(/\/$/, "") || "/";
-  const page = path.startsWith("/story/") ? "story" : norm === "/" ? "/" : norm.slice(1);
+  const page = path.startsWith("/story/") ? "story" : norm === "/" || norm === "/world" ? "/" : norm.slice(1);
   const [menu, setMenu] = useState(false);
 
   return (
@@ -40,7 +38,7 @@ export default function App() {
         <div className="topbar-inner">
           <Link to="/" className="brand">
             <span className="brand-cn">inews</span>
-            <span className="brand-en">GLOBAL AI NEWS</span>
+            <span className="brand-en">EVIDENCE FIRST</span>
           </Link>
           <nav className={`nav ${menu ? "open" : ""}`}>
             {NAV.map((n) => (
@@ -79,11 +77,10 @@ export default function App() {
         )}
         {page === "/" && <Feed boot={b} />}
         {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
-        {page === "world" && <World />}
         {page === "keywords" && <Keywords />}
         {page === "sources" && <Sources />}
         {page === "cost" && <Cost />}
-        {!["/", "story", "world", "keywords", "sources", "cost"].includes(page) && (
+        {!["/", "story", "keywords", "sources", "cost"].includes(page) && (
           <div className="notfound">
             <h1>404</h1>
             <p>此页面不存在。</p>

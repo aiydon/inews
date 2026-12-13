@@ -304,7 +304,7 @@ export default function Story({ id }: { id: number }) {
         </article>
 
         <aside className="story-side">
-          <div className="side-block sticky">
+          <div className="side-block">
             <div className="side-head">
               <span className="mono k">WHY</span>
               <span className="more">判定规则</span>

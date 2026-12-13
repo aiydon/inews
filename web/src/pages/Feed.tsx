@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Bootstrap, Story as StoryT, money, timeAgo, useApi } from "../api";
 import { Empty, Link, Loading, SectionTitle, StoryCard } from "../components";
+import WorldStrip from "../components/WorldStrip";
 
 const WINDOWS = [
   { key: "today", label: "24 小时" },
@@ -23,6 +24,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const [category, setCategory] = useState("");
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
   const [keyword, setKeyword] = useState(() => new URLSearchParams(window.location.search).get("keyword") || "");
+  const [country, setCountry] = useState(() => new URLSearchParams(window.location.search).get("country") || "");
   const [debounced, setDebounced] = useState("");
   const [sort, setSort] = useState("verified");
 
@@ -38,10 +40,11 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     if (category) p.set("category", category);
     if (debounced) p.set("q", debounced);
     if (keyword) p.set("keyword", keyword);
+    if (country) p.set("country", country);
     p.set("sort", sort);
     p.set("limit", "40");
     return `/api/stories?${p.toString()}`;
-  }, [status, windowKey, category, debounced, keyword, sort]);
+  }, [status, windowKey, category, debounced, keyword, country, sort]);
 
   const { data, error } = useApi<{ stories: StoryT[]; total: number }>(path, 30000);
   const community = useApi<{ stories: StoryT[] }>("/api/community", 60000);
@@ -62,8 +65,10 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     else u.searchParams.delete("q");
     if (keyword) u.searchParams.set("keyword", keyword);
     else u.searchParams.delete("keyword");
+    if (country) u.searchParams.set("country", country);
+    else u.searchParams.delete("country");
     window.history.replaceState({}, "", u);
-  }, [q, keyword]);
+  }, [q, keyword, country]);
 
   return (
     <div className="feed-page">
@@ -72,7 +77,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           <div className="hero-kicker">
             <span className="rule" />
             {dateLabel}
-            <span className="hero-tag">AI 事实简报</span>
+            <span className="hero-tag">事实简报</span>
           </div>
           <h1>
             先看证据，
@@ -80,7 +85,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             <em>再看新闻。</em>
           </h1>
           <p className="hero-dek">
-            聚合 AI 领域的多源报道，把同一事件的不同版本对齐；逐条抽取可核查声明，
+            聚合关注领域的多源报道，把同一事件的不同版本对齐；逐条抽取可核查声明，
             用原文引用落地的证据判定真伪，并标出洗稿、转载与来源冲突。
           </p>
           <div className="hero-stats">
@@ -151,6 +156,14 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         </aside>
       </section>
 
+      <WorldStrip
+        country={country}
+        onCountry={(code) => {
+          setCountry(code);
+          if (code) window.setTimeout(() => document.getElementById("feed-events")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+        }}
+      />
+
       <div className="feed-layout">
         <section className="feed-main">
           <div className="filterbar">
@@ -164,6 +177,11 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
                   {s.label}
                 </button>
               ))}
+              {country && (
+                <button className="tab country-tab active" onClick={() => setCountry("")} title="清除国家筛选">
+                  国家 {country} ×
+                </button>
+              )}
             </div>
             <div className="filter-right">
               <select value={windowKey} onChange={(e) => setWindowKey(e.target.value)} aria-label="时间范围">
@@ -214,9 +232,11 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             {keyword && <button className="clear" onClick={() => setKeyword("")}>清除</button>}
           </div>
 
-          <div className="feed-head">
+          <div className="feed-head" id="feed-events">
             <SectionTitle k={`${data?.total ?? 0} EVENTS`}>经整理的事件</SectionTitle>
-            <div className="feed-note">按事件聚合，而非按文章罗列 · 每 30 分钟更新</div>
+            <div className="feed-note">
+              {country ? `只看 ${country} 信源 · 点击上方标记取消` : "按事件聚合，而非按文章罗列 · 每 30 分钟更新"}
+            </div>
           </div>
 
           {error && <div className="banner error">{error}</div>}

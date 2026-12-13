@@ -1,6 +1,6 @@
-# inews · 全球 AI 新闻核查
+# inews · 多源新闻核查
 
-聚合 AI 新闻，但不止于聚合：把同一事件的多篇报道归并成「事件」，逐条抽取可核查声明，用**原文逐字命中**的引文作证据，按固定规则给出「已核实 / 基本可信 / 存在冲突 / 未充分核实」。含 GitHub 链接的事件会被浅克隆到本地缓存，由 pi-coding-agent 只读检查代码与提交记录。
+聚合关注领域的多源新闻，但不止于聚合：把同一事件的多篇报道归并成「事件」，逐条抽取可核查声明，用**原文逐字命中**的引文作证据，按固定规则给出「已核实 / 基本可信 / 存在冲突 / 未充分核实」。含 GitHub 链接的事件会被浅克隆到本地缓存，由 pi-coding-agent 只读检查代码与提交记录。
 
 > 目标：不用每天刷应用；先看证据，再看新闻。
 
@@ -30,13 +30,13 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 | 官方自说自话 | 一手来源单独标记；只有官方 + 独立媒体同时支持才容易到「已核实」 |
 | GitHub 项目只有 README 吹牛 | 浅克隆到 `data/repos/`，pi agent 用 `read` 工具只读检查 README、源码、提交；API 数据另存 |
 | 成本不可控 | 每次模型调用（API 与 pi）记录 token 与人民币成本；达到硬闸自动停止 LLM 调用 |
-| 只看英文/只看一地 | `/world` 用世界地图与地球视图按信源国家展示事件、条目和多国共同报道 |
+| 只看英文/只看一地 | 信息流顶部「全球覆盖」条：地图 / 地球视图、按国家筛选信息流、多国共同报道 |
 
 ## 工作流
 
 ```mermaid
 flowchart LR
-  A[32 个信源并发采集] --> B[URL/标题去重]
+  A[33 个信源并发采集] --> B[URL/标题去重]
   B --> C[加权 Jaccard + 实体聚类]
   C --> D[取每事件最强 4 个来源]
   D --> E[抓正文 trafilatura]
@@ -67,13 +67,15 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 | OpenAI、Google、NVIDIA、AWS、The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Hacker News、arXiv、GitHub |
+| 美国 | OpenAI、Google、NVIDIA、AWS、Hugging Face（hf-mirror）、The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Hacker News、arXiv、GitHub |
 | 中国 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、知乎热榜 / AI 话题 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
 | 浏览器采集 | 知乎通过 **kimi-webbridge** 操控本机 Chrome，复用已登录会话 |
 
 知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `inews`，复用同一个标签页，不读取账号私密内容。
+
+补充测试（2026-12-13）：Hugging Face 官方 feed 直连被重置，已改用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但 Chrome bridge 导航超时且没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 与 Chrome bridge 下均超时，暂均未接入。GitHub、arXiv 已在采集链路中。
 
 ## 成本
 
@@ -95,7 +97,7 @@ flowchart LR
 - 知乎 AI 话题 / 热榜的筛选；
 - 事件标签匹配与前端筛选。
 
-新增/停用请改 `server/db.py` 的种子或直接改数据库；下一轮采集自然生效，不会打断循环。核心 AI 专业信源始终全量采集。
+新增/停用请改 `server/db.py` 的种子或直接改数据库；下一轮采集自然生效，不会打断循环。核心专业信源始终全量采集。
 
 ## 目录
 
@@ -119,8 +121,8 @@ scripts/          start / stop / status
 ## API
 
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
-- `GET /api/stories?status=&window=&category=&q=` 事件列表
-- `GET /api/world` 全球国家分布、信源清单、多国共同报道
+- `GET /api/stories?status=&window=&category=&q=&keyword=&country=` 事件列表
+- `GET /api/world` 全球国家分布、信源清单、多国共同报道（信息流顶部使用）
 - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
 - `GET /api/cost` 成本账本
 - `GET /api/keywords` 只读列表（写入接口仅作后台运维，不在页面暴露）
