@@ -160,7 +160,6 @@ def run_clustering() -> dict[str, int]:
                     kws = [topic] + [k for k in kws if k != topic]
                 cat = ("开源项目" if it["source_key"] == "github" else
                        "研究论文" if it["source_key"] == "arxiv" else
-                       "社区讨论" if it["source_key"].startswith("zhihu") else
                        source_topics.get(it["source_key"], "其他"))
                 cur = conn.execute(
                     """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,

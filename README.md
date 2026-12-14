@@ -75,19 +75,16 @@ flowchart LR
 | --- | --- |
 | 美国 | OpenAI、Google、NVIDIA、AWS、Hugging Face（hf-mirror）、The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Hacker News、arXiv、GitHub |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、知乎热榜 / AI 话题 |
+| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
 | 政治 | NPR 政治、Politico 政治、环球时报 |
 | 经济 | NPR 商业、CNBC 经济 |
 | 文化 | NPR 文化、Variety 娱乐 |
-| 浏览器采集 | 知乎通过 **kimi-webbridge** 操控本机 Chrome，复用已登录会话 |
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek 的一手发布页（无 RSS 时用官方索引/更新日志解析），保留量子位、IT之家、智东西等中文媒体做交叉佐证；AIHOT 精选接入其 RSS（旧域名转发到 aihot.news），补足 X 早期信号；X 本身因无稳定公开接口未直接接入。
 
-知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `inews`，复用同一个标签页，不读取账号私密内容。
-
-补充测试（2026-12-13）：Hugging Face 官方 feed 直连被重置，已改用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但 Chrome bridge 导航超时且没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 与 Chrome bridge 下均超时，暂均未接入。GitHub、arXiv 已在采集链路中。
+补充测试（2026-12-13）：Hugging Face 官方 feed 直连被重置，已改用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。GitHub、arXiv 已在采集链路中。
 
 ## 成本
 
@@ -108,7 +105,6 @@ flowchart LR
 关键词参与：
 
 - 通用科技源（IT之家、CNBC、TechCrunch、Sifted、Tech.eu、Tech in Asia、AIM、钛媒体、爱范儿等）按「AI 基础词 + 当前启用的关键词」过滤；新增数学、就业等词后下一轮生效；
-- 知乎 AI 话题 / 热榜的筛选；
 - 事件标签匹配与前端筛选。
 
 新增/停用请改 `server/db.py` 的种子或直接改数据库；下一轮采集自然生效，不会打断循环。核心专业信源始终全量采集。
@@ -120,7 +116,7 @@ server/
   app.py          FastAPI + SPA 静态服务
   worker.py       后台循环（默认 30 分钟）
   pipeline.py     单轮：采集 → 聚类 → 核查 → 仓库 → 入库
-  ingest.py       RSS / HN / arXiv / GitHub / 知乎 bridge
+  ingest.py       RSS / HN / arXiv / GitHub / 官方页面解析
   cluster.py      事件聚类、热度、洗稿检测
   verify.py       声明抽取、引文落地、规则判定
   repo_verify.py  GitHub 元数据、浅克隆、pi agent
@@ -148,7 +144,5 @@ scripts/          start / stop / status
 ## 边界与已知限制
 
 - 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
-- 知乎页面结构变化会令浏览器采集失败；失败只影响该源，不影响 RSS。
-- 部分中文站点正文需通过本机 Chrome 读取（kimi-webbridge），后台核查时会短暂复用知乎标签页。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 只在本地运行，无鉴权；请勿直接暴露到公网。

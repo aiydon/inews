@@ -45,12 +45,6 @@ HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
   SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='github'
 )) """
 
-HIDE_COMMUNITY = """ NOT (s.source_count=1 AND EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'zhihu%'
-) AND NOT EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'zhihu%'
-)) """
-
 LIST_SQL = """
 SELECT s.*,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id) claim_count,
@@ -68,7 +62,7 @@ def bootstrap() -> dict[str, Any]:
     conn = db.connect()
     try:
         stories = conn.execute(
-            LIST_SQL + """ WHERE s.updated_at>=? AND """ + HIDE_COMMUNITY + """ AND """ + HIDE_PURE_GITHUB + """ AND """ + HIDE_PURE_ARXIV + """
+            LIST_SQL + """ WHERE s.updated_at>=? AND """ + HIDE_PURE_GITHUB + """ AND """ + HIDE_PURE_ARXIV + """
               ORDER BY CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
                        WHEN 'disputed' THEN 2 ELSE 3 END, s.heat DESC, s.updated_at DESC LIMIT 40""",
             ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
@@ -94,7 +88,7 @@ def _stats(conn) -> dict[str, Any]:
     week = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
     one = lambda q, *a: conn.execute(q, a).fetchone()[0]  # noqa: E731
     return {
-        "stories": one("SELECT COUNT(*) FROM stories s WHERE " + HIDE_COMMUNITY + " AND " + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV),
+        "stories": one("SELECT COUNT(*) FROM stories s WHERE " + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV),
         "verified": one("SELECT COUNT(*) FROM stories WHERE status='verified'"),
         "mostly": one("SELECT COUNT(*) FROM stories WHERE status='mostly'"),
         "disputed": one("SELECT COUNT(*) FROM stories WHERE status='disputed'"),
@@ -201,7 +195,6 @@ def stories(
     if q:
         where.append("(s.title LIKE ? OR s.summary LIKE ?)")
         args += [f"%{q}%"] * 2
-    where.append(HIDE_COMMUNITY)
     where.append(HIDE_PURE_GITHUB)
     where.append(HIDE_PURE_ARXIV)
     if window == "today":
@@ -239,22 +232,6 @@ def projects() -> dict[str, Any]:
               AND s.updated_at>=?
               ORDER BY s.heat DESC LIMIT 8""",
             ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
-        ).fetchall()
-        return {"stories": [_story(r) for r in rows]}
-    finally:
-        conn.close()
-
-
-@app.get("/api/community")
-def community() -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        rows = conn.execute(
-            LIST_SQL + """ WHERE s.source_count=1 AND EXISTS (
-              SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'zhihu%')
-              AND s.updated_at>=?
-              ORDER BY s.updated_at DESC LIMIT 6""",
-            ((datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"),),
         ).fetchall()
         return {"stories": [_story(r) for r in rows]}
     finally:
@@ -459,7 +436,7 @@ def world() -> dict[str, Any]:
                FROM stories s
                JOIN items i ON i.story_id=s.id
                JOIN sources src ON src.key=i.source_key
-               WHERE s.source_count>=2 AND """ + HIDE_COMMUNITY + " AND " + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV + """
+               WHERE s.source_count>=2 AND """ + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV + """
                GROUP BY s.id HAVING COUNT(DISTINCT src.country)>=2
                ORDER BY COUNT(DISTINCT src.country) DESC, s.heat DESC LIMIT 12"""
         ).fetchall()

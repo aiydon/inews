@@ -101,19 +101,16 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
                     fresh = True
             if not fresh:
                 continue
-            non_community = conn.execute(
-                """SELECT 1 FROM items i WHERE i.story_id=? AND i.source_key NOT LIKE 'zhihu%' LIMIT 1""",
-                (r["id"],),
-            ).fetchone()
-            pure_community = non_community is None
             pure_github = conn.execute(
                 "SELECT 1 FROM items i WHERE i.story_id=? AND i.source_key='github' LIMIT 1", (r["id"],)
-            ).fetchone() is not None and non_community is None
-            if (pure_github or pure_community) and (r["source_count"] or 0) < 2:
+            ).fetchone() is not None and conn.execute(
+                """SELECT 1 FROM items i WHERE i.story_id=? AND i.source_key!='github' LIMIT 1""",
+                (r["id"],),
+            ).fetchone() is None
+            if pure_github and (r["source_count"] or 0) < 2:
                 continue
             # A solo official post can verify its own announcement. Solo
-            # media/community/repository items still cannot satisfy the
-            # cross-source rule, so they are skipped.
+            # media/repository items still cannot satisfy the cross-source rule, so they are skipped.
             if (r["source_count"] or 0) < 2 and not _has_solo_official(conn, r["id"]):
                 continue
             if r["status"] == "unverified" or (r["n"] >= 2 and not verified_at):

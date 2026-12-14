@@ -39,8 +39,6 @@ CYCLE_INTERVAL_MIN = int(os.getenv("CYCLE_INTERVAL_MIN", "30"))
 MAX_VERIFY_PER_CYCLE = int(os.getenv("MAX_VERIFY_PER_CYCLE", "12"))
 MAX_REPOS_PER_CYCLE = int(os.getenv("MAX_REPOS_PER_CYCLE", "3"))
 PORT = int(os.getenv("PORT", "8791"))
-BRIDGE_URL = os.getenv("BRIDGE_URL", "http://127.0.0.1:10086")
-BRIDGE_SESSION = os.getenv("BRIDGE_SESSION", "inews")
 
 # CNY per 1M tokens, from the model catalog (deepseek-flash).
 PRICE_INPUT = 0.3

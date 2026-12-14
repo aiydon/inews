@@ -250,7 +250,7 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "文化": ("影视", "音乐", "艺术", "游戏", "出版"),
 }
 
-# kind: rss | hackernews | arxiv | github | zhihu_hot | zhihu_search
+# kind: rss | html_links | markdown_updates | hackernews | arxiv | github
 SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "qbitai", "name": "量子位", "kind": "rss", "url": "https://www.qbitai.com/feed",
@@ -322,15 +322,6 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "github", "name": "GitHub 热门 AI 项目", "kind": "github", "url": "",
         "home": "https://github.com/trending", "lang": "en", "is_primary": 1, "weight": 0.8,
-    },
-    {
-        "key": "zhihu_hot", "name": "知乎热榜", "kind": "zhihu_hot", "url": "",
-        "home": "https://www.zhihu.com/hot", "lang": "zh", "is_primary": 0, "weight": 0.45, "filter": 1,
-    },
-    {
-        "key": "zhihu_topic", "name": "知乎 AI 话题", "kind": "zhihu_topic", "url": "",
-        "home": "https://www.zhihu.com/topic/19551275/hot", "lang": "zh", "is_primary": 0,
-        "weight": 0.45, "filter": 1,
     },
     {
         "key": "techcrunch_ai", "name": "TechCrunch · AI", "kind": "rss",
@@ -475,7 +466,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
 # Country centroid markers are maintained in server/geo.py.
 SOURCE_COUNTRY = {
     "qbitai": "CN", "aihot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
-    "ifanr": "CN", "zhihu_hot": "CN", "zhihu_topic": "CN",
+    "ifanr": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",
     "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US", "phys_ai": "US",
@@ -488,6 +479,50 @@ SOURCE_COUNTRY = {
     "kimi_blog": "CN", "minimax_blog": "CN", "zhidx": "CN",
     "deepseek_updates": "CN",
 }
+
+
+def _purge_legacy_zhihu(conn: sqlite3.Connection) -> None:
+    """Remove the retired browser-scraped Zhihu sources and their stale data."""
+    conn.execute("DELETE FROM sources WHERE key LIKE 'zhihu%'")
+    removed = conn.execute(
+        "SELECT id, story_id FROM items WHERE source_key LIKE 'zhihu%'"
+    ).fetchall()
+    if not removed:
+        return
+    item_ids = [r["id"] for r in removed]
+    story_ids = sorted({r["story_id"] for r in removed if r["story_id"] is not None})
+    marks = ",".join("?" for _ in item_ids)
+    conn.execute(f"DELETE FROM evidence WHERE item_id IN ({marks})", item_ids)
+    conn.execute(f"DELETE FROM items WHERE id IN ({marks})", item_ids)
+    for sid in story_ids:
+        remaining = conn.execute(
+            """SELECT title, excerpt, url FROM items WHERE story_id=?
+               ORDER BY is_primary DESC, published_at DESC, id LIMIT 1""",
+            (sid,),
+        ).fetchone()
+        if remaining is None:
+            claim_ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM claims WHERE story_id=?", (sid,)
+            )]
+            if claim_ids:
+                cmarks = ",".join("?" for _ in claim_ids)
+                conn.execute(f"DELETE FROM evidence WHERE claim_id IN ({cmarks})", claim_ids)
+            conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
+            conn.execute("DELETE FROM repo_checks WHERE story_id=?", (sid,))
+            conn.execute("DELETE FROM stories WHERE id=?", (sid,))
+            continue
+        conn.execute(
+            "DELETE FROM evidence WHERE claim_id IN (SELECT id FROM claims WHERE story_id=?)", (sid,)
+        )
+        conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
+        conn.execute(
+            """UPDATE stories SET title=?, summary=?, status='unverified', confidence=20,
+               verified_at=NULL, primary_url=?,
+               source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+               item_count=(SELECT COUNT(*) FROM items WHERE story_id=?)
+               WHERE id=?""",
+            (remaining["title"], remaining["excerpt"] or "", remaining["url"], sid, sid, sid),
+        )
 
 
 def seed(conn: sqlite3.Connection) -> None:
@@ -540,6 +575,7 @@ def seed(conn: sqlite3.Connection) -> None:
             (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
              SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, s["key"]),
         )
+    _purge_legacy_zhihu(conn)
     conn.commit()
 
 

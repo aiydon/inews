@@ -9,8 +9,6 @@ const KIND_LABEL: Record<string, string> = {
   hackernews: "Hacker News",
   arxiv: "arXiv",
   github: "GitHub",
-  zhihu_hot: "知乎热榜",
-  zhihu_search: "知乎搜索",
 };
 
 export default function Sources() {

@@ -391,159 +391,6 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     return out
 
 
-# ---------------- Zhihu through kimi-webbridge ----------------
-
-class BridgeError(RuntimeError):
-    pass
-
-
-_BRIDGE_LOCK = asyncio.Lock()
-BRIDGE_ARTICLE_HOSTS = {
-    "qbitai.com", "ithome.com", "leiphone.com", "infoq.cn", "tmtpost.com", "ifanr.com", "zhihu.com",
-}
-
-
-async def bridge(action: str, args: dict[str, Any]) -> Any:
-    body = {"action": action, "args": args, "session": config.BRIDGE_SESSION}
-    async with httpx.AsyncClient(timeout=90) as client:
-        r = await client.post(f"{config.BRIDGE_URL}/command", json=body)
-        r.raise_for_status()
-        data = r.json()
-    if not data.get("ok"):
-        raise BridgeError(str(data.get("error"))[:400])
-    return data.get("data")
-
-
-async def bridge_eval(code: str) -> str:
-    data = await bridge("evaluate", {"code": code})
-    return data.get("value") or ""
-
-
-async def fetch_zhihu_hot(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-    async with _BRIDGE_LOCK:
-        return await _fetch_zhihu_hot_inner()
-
-
-async def _fetch_zhihu_hot_inner() -> list[dict[str, Any]]:
-    try:
-        await bridge("navigate", {
-            "url": "https://www.zhihu.com/hot", "newTab": False, "group_title": "inews 采集",
-        })
-    except BridgeError:
-        await bridge("navigate", {"url": "https://www.zhihu.com/hot", "newTab": True,
-                                  "group_title": "inews 采集"})
-    try:
-        await bridge("wait", {"selector": ".HotItem", "timeout_ms": 9000})
-    except BridgeError:
-        await asyncio.sleep(2.2)
-    code = """(() => {
-      const items = [...document.querySelectorAll('.HotItem')].map(el => {
-        const a = el.querySelector('a');
-        const title = el.querySelector('.HotItem-title')?.innerText || '';
-        const excerpt = el.querySelector('.HotItem-excerpt')?.innerText || '';
-        return {title, excerpt, url: a ? a.href : ''};
-      });
-      return JSON.stringify(items.filter(x => x.title && x.url));
-    })()"""
-    raw = json.loads(await bridge_eval(code) or "[]")
-    out = []
-    for x in raw[:50]:
-        if not is_relevant(f"{x['title']} {x.get('excerpt', '')}"):
-            continue
-        out.append({
-            "url": x["url"].split("?")[0], "title": x["title"],
-            "excerpt": x.get("excerpt", ""), "content": x.get("excerpt", ""),
-            "published_at": db.now(),
-        })
-    return out
-
-
-async def fetch_zhihu_topic(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-    async with _BRIDGE_LOCK:
-        return await _fetch_zhihu_topic_inner()
-
-
-async def _fetch_zhihu_topic_inner() -> list[dict[str, Any]]:
-    url = "https://www.zhihu.com/topic/19551275/hot"
-    try:
-        await bridge("navigate", {"url": url, "newTab": False, "group_title": "inews 采集"})
-    except BridgeError:
-        await bridge("navigate", {"url": url, "newTab": True, "group_title": "inews 采集"})
-    try:
-        await bridge("wait", {"selector": ".ContentItem", "timeout_ms": 9000})
-    except BridgeError:
-        await asyncio.sleep(2.5)
-    code = """(() => {
-      const cards = [...document.querySelectorAll('.ContentItem')].filter(c => !c.classList.contains('TopicMetaCard-item'));
-      return JSON.stringify(cards.slice(0, 30).map(c => {
-        const a = c.querySelector('.ContentItem-title a') || c.querySelector('a');
-        const t = c.querySelector('.ContentItem-title')?.innerText || c.innerText.split('\\n')[0] || '';
-        return {title: t.trim(), url: a ? a.href : '', excerpt: (c.innerText || '').slice(0, 500)};
-      }));
-    })()"""
-    raw = json.loads(await bridge_eval(code) or "[]")
-    out = []
-    seen = set()
-    for x in raw:
-        title = x.get("title", "").strip()
-        link = x.get("url", "")
-        if not title or not link or title in seen:
-            continue
-        if not is_relevant(f"{title} {x.get('excerpt', '')[:200]}"):
-            continue
-        seen.add(title)
-        out.append({
-            "url": link.split("?")[0], "title": title[:300],
-            "excerpt": x.get("excerpt", ""), "content": x.get("excerpt", ""),
-            "published_at": db.now(),
-        })
-    return out[:20]
-
-
-async def fetch_zhihu_search(client: httpx.AsyncClient, conn) -> list[dict[str, Any]]:
-    kws = [r["term"] for r in conn.execute(
-        "SELECT term FROM keywords WHERE enabled=1 ORDER BY id LIMIT 3")]
-    if not kws:
-        return []
-    out = []
-    for term in kws[:2]:
-        from urllib.parse import quote
-        url = f"https://www.zhihu.com/search?type=content&q={quote(term)}"
-        try:
-            await bridge("navigate", {"url": url, "newTab": False})
-        except BridgeError:
-            await bridge("navigate", {"url": url, "newTab": True})
-        await asyncio.sleep(2.5)
-        code = """(() => {
-          const cards = [...document.querySelectorAll('.SearchResult-Card, .Card')];
-          const items = cards.map(c => {
-            const a = c.querySelector('a');
-            return {text: (c.innerText || '').slice(0, 600), url: a ? a.href : ''};
-          });
-          return JSON.stringify(items);
-        })()"""
-        try:
-            raw = json.loads(await bridge_eval(code) or "[]")
-        except Exception:
-            continue
-        for x in raw[:15]:
-            text = x.get("text", "").strip()
-            link = x.get("url", "")
-            if not text or "搜索结果" in text or not link:
-                continue
-            if not is_relevant(text):
-                continue
-            lines = [ln for ln in text.split("\n") if ln.strip()]
-            title = max(lines[:3], key=len) if lines else term
-            out.append({
-                "url": link.split("?")[0], "title": title[:300],
-                "excerpt": " ".join(lines)[:800], "content": " ".join(lines)[:4000],
-                "published_at": db.now(),
-            })
-        await asyncio.sleep(1.5)
-    return out
-
-
 # ---------------- orchestration ----------------
 
 async def ingest_all() -> dict[str, Any]:
@@ -575,12 +422,6 @@ async def ingest_all() -> dict[str, Any]:
                         rows = await fetch_arxiv(client)
                     elif kind == "github":
                         rows = await fetch_github(client)
-                    elif kind == "zhihu_hot":
-                        rows = await fetch_zhihu_hot(client)
-                    elif kind == "zhihu_topic":
-                        rows = await fetch_zhihu_topic(client)
-                    elif kind == "zhihu_search":
-                        rows = await fetch_zhihu_search(client, conn)
                     else:
                         rows = []
                 new = 0
@@ -613,23 +454,12 @@ async def ingest_all() -> dict[str, Any]:
     return stats
 
 
-async def bridge_read_page(url: str, max_chars: int = 12000) -> str:
-    async with _BRIDGE_LOCK:
-        try:
-            await bridge("navigate", {"url": url, "newTab": False})
-            await asyncio.sleep(1.8)
-            data = await bridge("read_page", {"max_chars": max_chars})
-            return (data.get("text") or "").strip()
-        except Exception:
-            return ""
-
-
 async def enrich_content(item: dict[str, Any], conn=None) -> str:
     """Fetch and extract main article text; returns cached content when present."""
     if item.get("content") and len(item["content"]) > 400:
         return item["content"]
     url = item.get("canonical_url") or item.get("url")
-    if not url or "zhihu.com" in url or "github.com" in url or "arxiv.org" in url:
+    if not url or "github.com" in url or "arxiv.org" in url:
         return item.get("content") or item.get("excerpt") or ""
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=25,
@@ -643,10 +473,6 @@ async def enrich_content(item: dict[str, Any], conn=None) -> str:
         text = re.sub(r"\s+", " ", text).strip()
     except Exception:
         text = ""
-    if len(text) < 300 and any(h in url for h in BRIDGE_ARTICLE_HOSTS):
-        bridge_text = await bridge_read_page(url)
-        if len(bridge_text) > len(text):
-            text = re.sub(r"[ \t]+", " ", bridge_text).strip()
     if conn is not None and text:
         conn.execute("UPDATE items SET content=? WHERE id=?", (text[:20000], item["id"]))
         conn.commit()
