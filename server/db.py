@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS stories (
   keywords_json TEXT DEFAULT '[]',
   fingerprint TEXT,
   first_seen TEXT NOT NULL,
+  first_published_at TEXT DEFAULT '',
   updated_at TEXT NOT NULL,
   verified_at TEXT
 );
@@ -519,7 +520,10 @@ def _purge_legacy_zhihu(conn: sqlite3.Connection) -> None:
             """UPDATE stories SET title=?, summary=?, status='unverified', confidence=20,
                verified_at=NULL, primary_url=?,
                source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
-               item_count=(SELECT COUNT(*) FROM items WHERE story_id=?)
+               item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+               first_published_at=COALESCE(
+                 (SELECT MIN(COALESCE(NULLIF(i.published_at,''), stories.first_seen))
+                  FROM items i WHERE i.story_id=stories.id), first_seen)
                WHERE id=?""",
             (remaining["title"], remaining["excerpt"] or "", remaining["url"], sid, sid, sid),
         )
@@ -538,6 +542,18 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE keywords ADD COLUMN parent TEXT DEFAULT ''")
     if "tier" not in kcols:
         conn.execute("ALTER TABLE keywords ADD COLUMN tier TEXT DEFAULT 'derived'")
+    scols = {r[1] for r in conn.execute("PRAGMA table_info(stories)")}
+    if "first_published_at" not in scols:
+        conn.execute("ALTER TABLE stories ADD COLUMN first_published_at TEXT DEFAULT ''")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stories_first_published ON stories(first_published_at)"
+    )
+    conn.execute(
+        """UPDATE stories SET first_published_at=COALESCE(
+             (SELECT MIN(COALESCE(NULLIF(i.published_at,''), stories.first_seen))
+              FROM items i WHERE i.story_id=stories.id), first_seen)
+           WHERE COALESCE(first_published_at,'')=''"""
+    )
     ts = now()
     conn.executemany(
         "INSERT OR IGNORE INTO keywords(term, note, created_at) VALUES (?,?,?)",

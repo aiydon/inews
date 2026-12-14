@@ -69,7 +69,7 @@ export function StoryCard({ story }: { story: Story }) {
           <StatusBadge status={story.status} small solo={story.source_count <= 1} />
           <span className="cat">{story.category}</span>
           <span className="sep">/</span>
-          <span className="time">{timeAgo(story.updated_at)}</span>
+          <span className="time" title="事件最初出现时间">{timeAgo(story.first_published_at || story.first_seen)}</span>
           <WashFlag risk={story.wash_risk} detail={story.wash_detail} />
         </div>
         <Link to={`/story/${story.id}`} className="card-title">

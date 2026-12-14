@@ -19,7 +19,7 @@ function OverviewRow({ story }: { story: StoryT }) {
         <b>{story.title}</b>
         <p>{story.summary}</p>
         <span>
-          {story.source_count} 个来源 · {timeAgo(story.updated_at)}
+          {story.source_count} 个来源 · {timeAgo(story.first_published_at || story.first_seen)}
           {story.keywords.slice(0, 3).map((k) => ` · ${k}`)}
         </span>
       </div>

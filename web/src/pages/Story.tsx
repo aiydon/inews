@@ -106,6 +106,8 @@ export default function Story({ id }: { id: number }) {
   const domains = uniqueSources.length;
 
   const timeline = [
+    ...(s.first_published_at && s.first_published_at !== s.first_seen
+      ? [{ t: s.first_published_at, label: "事件最早出现" }] : []),
     { t: s.first_seen, label: "首次进入聚合" },
     ...s.items.slice(0, 4).map((i) => ({ t: i.published_at, label: `${i.source_name} 发布` })),
     ...(s.verified_at ? [{ t: s.verified_at, label: "完成本轮核查" }] : []),
@@ -125,7 +127,7 @@ export default function Story({ id }: { id: number }) {
             <StatusBadge status={s.status} solo={solo} />
             <span className="cat">{s.category}</span>
             <WashFlag risk={s.wash_risk} detail={s.wash_detail} />
-            <span className="time">{timeAgo(s.updated_at)}更新</span>
+            <span className="time" title="合并前的最早发布时间">最初出现 {timeAgo(s.first_published_at || s.first_seen)}</span>
           </div>
           <h1>{s.title}</h1>
           {s.summary && <p className="story-dek">{s.summary}</p>}

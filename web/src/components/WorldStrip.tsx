@@ -22,7 +22,7 @@ type WorldStory = {
   confidence: number;
   source_count: number;
   heat: number;
-  updated_at: string;
+  first_published_at: string;
   countries: string[];
 };
 
@@ -265,7 +265,7 @@ export default function WorldStrip({
                     status={s.status as "verified" | "mostly" | "disputed" | "unverified"}
                     solo={s.source_count <= 1}
                   />
-                  <em>{s.countries.join(" / ")} · {timeAgo(s.updated_at)}</em>
+                  <em>{s.countries.join(" / ")} · {timeAgo(s.first_published_at)}</em>
                 </Link>
               ))}
             </div>

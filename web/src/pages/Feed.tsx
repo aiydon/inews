@@ -25,7 +25,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const [keyword, setKeyword] = useState(() => new URLSearchParams(window.location.search).get("keyword") || "");
   const [country, setCountry] = useState(() => new URLSearchParams(window.location.search).get("country") || "");
   const [debounced, setDebounced] = useState("");
-  const [sort, setSort] = useState("verified");
+  const [sort, setSort] = useState("recent");
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
@@ -103,8 +103,8 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             ))}
           </select>
           <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="排序">
+            <option value="recent">最新出现</option>
             <option value="verified">可信优先</option>
-            <option value="recent">最新</option>
             <option value="heat">热度</option>
             <option value="disputed">争议优先</option>
           </select>
@@ -128,7 +128,17 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
 
       <div className="feed-head" id="feed-events">
         <SectionTitle k={`${data?.total ?? 0} EVENTS`}>经整理的事件</SectionTitle>
-        <div className="feed-note">{country ? `只看 ${country} 信源` : "同题归并 · 按可信度排序"}</div>
+        <div className="feed-note">
+          {country
+            ? `只看 ${country} 信源`
+            : sort === "recent"
+              ? "同题归并 · 按最初出现时间排序"
+              : sort === "verified"
+                ? "同题归并 · 按可信度排序"
+                : sort === "heat"
+                  ? "同题归并 · 按热度排序"
+                  : "同题归并 · 按争议度排序"}
+        </div>
       </div>
 
       {error && <div className="banner error">{error}</div>}

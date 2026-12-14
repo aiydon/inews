@@ -132,6 +132,7 @@ def run_clustering() -> dict[str, int]:
         for it in rows:
             title = it["title"]
             toks = tokens(title)
+            published = it["published_at"] or db.now()
             best: dict[str, Any] | None = None
             best_score = 0.0
             best_shared = 0
@@ -149,8 +150,10 @@ def run_clustering() -> dict[str, int]:
                 conn.execute(
                     """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
                        source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
-                       updated_at=? WHERE id=?""",
-                    (sid, sid, db.now(), sid),
+                       updated_at=?,
+                       first_published_at=MIN(COALESCE(NULLIF(first_published_at,''), ?), ?)
+                       WHERE id=?""",
+                    (sid, sid, db.now(), published, published, sid),
                 )
             else:
                 now = db.now()
@@ -163,11 +166,12 @@ def run_clustering() -> dict[str, int]:
                        source_topics.get(it["source_key"], "其他"))
                 cur = conn.execute(
                     """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,
-                       item_count,primary_url,keywords_json,fingerprint,first_seen,updated_at)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       item_count,primary_url,keywords_json,fingerprint,first_seen,
+                       first_published_at,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (title, it["excerpt"] or "", cat, "unverified", 20, 0, 1, 1,
                      it["canonical_url"], json.dumps(kws, ensure_ascii=False),
-                     it["fingerprint"], now, now),
+                     it["fingerprint"], now, published, now),
                 )
                 sid = int(cur.lastrowid)
                 conn.execute("UPDATE items SET story_id=? WHERE id=?", (sid, it["id"]))
@@ -176,19 +180,23 @@ def run_clustering() -> dict[str, int]:
                               "tokens": toks})
                 stats["new_stories"] += 1
         # refresh counters and heat
-        for s in conn.execute("SELECT id FROM stories WHERE updated_at>=?", (cutoff,)).fetchall():
+        for s in conn.execute(
+            "SELECT id, first_seen FROM stories WHERE updated_at>=?", (cutoff,)
+        ).fetchall():
             sid = s["id"]
             stat = conn.execute(
                 """SELECT COUNT(*) n, COUNT(DISTINCT source_key) sc, MAX(published_at) latest,
+                          MIN(COALESCE(NULLIF(published_at,''), ?)) earliest,
                           MAX(is_primary) is_prim, SUM(LENGTH(content))/NULLIF(COUNT(*),0) avg_len
-                   FROM items WHERE story_id=?""", (sid,)
+                   FROM items WHERE story_id=?""", (s["first_seen"], sid)
             ).fetchone()
             if not stat or not stat["n"]:
                 continue
             heat = story_heat(stat["sc"], stat["n"], stat["latest"] or db.now(), bool(stat["is_prim"]))
             conn.execute(
-                "UPDATE stories SET item_count=?,source_count=?,heat=? WHERE id=?",
-                (stat["n"], stat["sc"], heat, sid),
+                """UPDATE stories SET item_count=?,source_count=?,heat=?,
+                   first_published_at=? WHERE id=?""",
+                (stat["n"], stat["sc"], heat, stat["earliest"] or s["first_seen"], sid),
             )
         conn.commit()
     finally:
@@ -243,8 +251,13 @@ def merge_similar_stories() -> dict[str, int]:
                     conn.execute(
                         """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
                            source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
-                           updated_at=? WHERE id=?""",
-                        (target["id"], target["id"], db.now(), target["id"]),
+                           updated_at=?,
+                           first_published_at=COALESCE(
+                             (SELECT MIN(COALESCE(NULLIF(i.published_at,''), ?))
+                              FROM items i WHERE i.story_id=?), first_published_at)
+                           WHERE id=?""",
+                        (target["id"], target["id"], db.now(), target["first_seen"],
+                         target["id"], target["id"]),
                     )
                     dead.add(other["id"])
                     merged += 1
@@ -284,8 +297,13 @@ def _merge_ids(conn, ids: list[int]) -> int:
         """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
            source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
            status='unverified',confidence=12,verified_at=NULL,wash_risk='unknown',
-           wash_detail='',updated_at=? WHERE id=?""",
-        (target["id"], target["id"], db.now(), target["id"]),
+           wash_detail='',updated_at=?,
+           first_published_at=COALESCE(
+             (SELECT MIN(COALESCE(NULLIF(i.published_at,''), ?))
+              FROM items i WHERE i.story_id=?), first_published_at)
+           WHERE id=?""",
+        (target["id"], target["id"], db.now(), target["first_seen"],
+         target["id"], target["id"]),
     )
     conn.commit()
     return merged

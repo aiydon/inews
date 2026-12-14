@@ -18,6 +18,7 @@ export type Story = {
   keywords: string[];
   source_names: string[];
   first_seen: string;
+  first_published_at: string;
   updated_at: string;
   verified_at: string | null;
   primary_url: string;

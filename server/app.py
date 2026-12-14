@@ -45,6 +45,8 @@ HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
   SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='github'
 )) """
 
+FIRST_TIME = "COALESCE(NULLIF(s.first_published_at,''), s.first_seen)"
+
 LIST_SQL = """
 SELECT s.*,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id) claim_count,
@@ -62,9 +64,9 @@ def bootstrap() -> dict[str, Any]:
     conn = db.connect()
     try:
         stories = conn.execute(
-            LIST_SQL + """ WHERE s.updated_at>=? AND """ + HIDE_PURE_GITHUB + """ AND """ + HIDE_PURE_ARXIV + """
+            LIST_SQL + f""" WHERE {FIRST_TIME}>=? AND """ + HIDE_PURE_GITHUB + """ AND """ + HIDE_PURE_ARXIV + f"""
               ORDER BY CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
-                       WHEN 'disputed' THEN 2 ELSE 3 END, s.heat DESC, s.updated_at DESC LIMIT 40""",
+                       WHEN 'disputed' THEN 2 ELSE 3 END, {FIRST_TIME} DESC, s.heat DESC LIMIT 40""",
             ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
         ).fetchall()
         return {
@@ -96,7 +98,7 @@ def _stats(conn) -> dict[str, Any]:
         "claims": one("SELECT COUNT(*) FROM claims"),
         "claims_supported": one("SELECT COUNT(*) FROM claims WHERE status='supported'"),
         "claims_contradicted": one("SELECT COUNT(*) FROM claims WHERE status='contradicted'"),
-        "new_24h": one("SELECT COUNT(*) FROM stories WHERE first_seen>=?", today),
+        "new_24h": one(f"SELECT COUNT(*) FROM stories s WHERE {FIRST_TIME}>=?", today),
         "verified_24h": one("SELECT COUNT(*) FROM stories WHERE status='verified' AND verified_at>=?", today),
         "verified_week": one("SELECT COUNT(*) FROM stories WHERE verified_at>=?", week),
         "repos_checked": one("SELECT COUNT(*) FROM repo_checks"),
@@ -171,7 +173,7 @@ def stories(
     country: str | None = None,
     q: str | None = None,
     window: str = "week",
-    sort: str = "verified",
+    sort: str = "recent",
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
@@ -198,18 +200,21 @@ def stories(
     where.append(HIDE_PURE_GITHUB)
     where.append(HIDE_PURE_ARXIV)
     if window == "today":
-        where.append("s.updated_at>=?")
+        where.append(f"{FIRST_TIME}>=?")
         args.append((datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds"))
     elif window == "3d":
-        where.append("s.updated_at>=?")
+        where.append(f"{FIRST_TIME}>=?")
         args.append((datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"))
+    elif window == "week":
+        where.append(f"{FIRST_TIME}>=?")
+        args.append((datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds"))
     orders = {
-        "verified": "CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1 WHEN 'disputed' THEN 2 ELSE 3 END, s.heat DESC",
-        "recent": "s.updated_at DESC",
-        "heat": "s.heat DESC",
-        "disputed": "CASE s.status WHEN 'disputed' THEN 0 ELSE 1 END, s.heat DESC",
+        "verified": f"CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1 WHEN 'disputed' THEN 2 ELSE 3 END, {FIRST_TIME} DESC, s.heat DESC",
+        "recent": f"{FIRST_TIME} DESC, s.id DESC",
+        "heat": f"s.heat DESC, {FIRST_TIME} DESC",
+        "disputed": f"CASE s.status WHEN 'disputed' THEN 0 ELSE 1 END, {FIRST_TIME} DESC, s.heat DESC",
     }
-    order = orders.get(sort, orders["verified"])
+    order = orders.get(sort, orders["recent"])
     conn = db.connect()
     try:
         rows = conn.execute(
@@ -432,13 +437,13 @@ def world() -> dict[str, Any]:
         ).fetchall()
         story_rows = conn.execute(
             """SELECT s.id, s.title, s.status, s.confidence, s.source_count, s.heat,
-                      s.updated_at, GROUP_CONCAT(DISTINCT src.country) codes
+                      s.first_published_at, GROUP_CONCAT(DISTINCT src.country) codes
                FROM stories s
                JOIN items i ON i.story_id=s.id
                JOIN sources src ON src.key=i.source_key
-               WHERE s.source_count>=2 AND """ + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV + """
+               WHERE s.source_count>=2 AND """ + HIDE_PURE_GITHUB + " AND " + HIDE_PURE_ARXIV + f"""
                GROUP BY s.id HAVING COUNT(DISTINCT src.country)>=2
-               ORDER BY COUNT(DISTINCT src.country) DESC, s.heat DESC LIMIT 12"""
+               ORDER BY {FIRST_TIME} DESC, COUNT(DISTINCT src.country) DESC, s.heat DESC LIMIT 12"""
         ).fetchall()
         stories = []
         for r in story_rows:
