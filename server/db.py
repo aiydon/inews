@@ -257,6 +257,14 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://www.qbitai.com", "lang": "zh", "is_primary": 0, "weight": 0.8,
     },
     {
+        "key": "aihot", "name": "AIHOT · 精选", "kind": "rss",
+        # aihot.news/feed.xml is not reachable from every network; the legacy
+        # host serves the same feed and redirects readers to aihot.news.
+        "url": "https://aihot.virxact.com/feed.xml",
+        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.65,
+        "max_items": 40,
+    },
+    {
         "key": "theverge_ai", "name": "The Verge · AI", "kind": "rss",
         "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
         "home": "https://www.theverge.com/ai-artificial-intelligence", "lang": "en", "is_primary": 0, "weight": 0.8,
@@ -466,7 +474,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
 
 # Country centroid markers are maintained in server/geo.py.
 SOURCE_COUNTRY = {
-    "qbitai": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
+    "qbitai": "CN", "aihot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
     "ifanr": "CN", "zhihu_hot": "CN", "zhihu_topic": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",

@@ -216,7 +216,7 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
-    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT}, follow_redirects=True)
     r.raise_for_status()
     return _feed_entries(r.content, source)
 

@@ -41,7 +41,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 ```mermaid
 flowchart LR
-  A[44 个信源并发采集] --> B[URL/标题去重]
+  A[45 个信源并发采集] --> B[URL/标题去重]
   B --> C[加权 Jaccard + 实体聚类]
   C --> D[取每事件最强 4 个来源]
   D --> E[抓正文 trafilatura]
@@ -75,7 +75,7 @@ flowchart LR
 | --- | --- |
 | 美国 | OpenAI、Google、NVIDIA、AWS、Hugging Face（hf-mirror）、The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Hacker News、arXiv、GitHub |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、知乎热榜 / AI 话题 |
+| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、知乎热榜 / AI 话题 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
 | 政治 | NPR 政治、Politico 政治、环球时报 |
@@ -83,7 +83,7 @@ flowchart LR
 | 文化 | NPR 文化、Variety 娱乐 |
 | 浏览器采集 | 知乎通过 **kimi-webbridge** 操控本机 Chrome，复用已登录会话 |
 
-补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek 的一手发布页（无 RSS 时用官方索引/更新日志解析），保留量子位、IT之家、智东西等中文媒体做交叉佐证；X 因无稳定公开接口暂未接入。
+补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek 的一手发布页（无 RSS 时用官方索引/更新日志解析），保留量子位、IT之家、智东西等中文媒体做交叉佐证；AIHOT 精选接入其 RSS（旧域名转发到 aihot.news），补足 X 早期信号；X 本身因无稳定公开接口未直接接入。
 
 知乎采集使用本机 daemon `http://127.0.0.1:10086`，固定 session `inews`，复用同一个标签页，不读取账号私密内容。
 
