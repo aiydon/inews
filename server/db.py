@@ -308,6 +308,26 @@ SEED_KEYWORDS = [
     ("广东", "区域"),
     ("广州", "区域"),
     ("深圳", "区域"),
+    ("湖北", "区域"),
+    ("武汉", "区域"),
+    ("吉林", "区域"),
+    ("长春", "区域"),
+    ("成都", "区域"),
+    ("重庆", "区域"),
+    ("西安", "区域"),
+    ("杭州", "区域"),
+    ("南京", "区域"),
+    ("苏州", "区域"),
+    ("天津", "区域"),
+    ("郑州", "区域"),
+    ("合肥", "区域"),
+    ("长沙", "区域"),
+    ("青岛", "区域"),
+    ("沈阳", "区域"),
+    ("大连", "区域"),
+    ("厦门", "区域"),
+    ("哈尔滨", "区域"),
+    ("昆明", "区域"),
     ("国防", "军事"),
     ("军队", "军事"),
     ("军工", "军事"),
@@ -342,7 +362,12 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人", "计算机"),
     "科学": ("物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑"),
     "社会": ("教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全"),
-    "区域": ("山东", "济南", "北京", "上海", "广东", "广州", "深圳"),
+    "区域": (
+        "山东", "济南", "北京", "上海", "广东", "广州", "深圳",
+        "湖北", "武汉", "吉林", "长春", "成都", "重庆", "西安",
+        "杭州", "南京", "苏州", "天津", "郑州", "合肥", "长沙",
+        "青岛", "沈阳", "大连", "厦门", "哈尔滨", "昆明",
+    ),
     "军事": ("国防", "军队", "军工", "武器装备", "国防预算", "国际冲突", "核武器", "军事演习", "军售"),
 }
 
@@ -694,6 +719,12 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "weight": 0.55, "topic": "区域", "max_items": 12,
     },
     {
+        "key": "gnews_central", "name": "地区观察 · 湖北/武汉/吉林/长春", "kind": "rss",
+        "url": "https://news.google.com/rss/search?q=%E6%B9%96%E5%8C%97%20OR%20%E6%AD%A6%E6%B1%89%20OR%20%E5%90%89%E6%9E%97%20OR%20%E9%95%BF%E6%98%A5%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+        "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
+        "weight": 0.55, "topic": "区域", "max_items": 15,
+    },
+    {
         "key": "thepaper", "name": "澎湃新闻", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/thepaper/channel/25950",
         "home": "https://www.thepaper.cn/", "lang": "zh", "is_primary": 0,
@@ -747,56 +778,9 @@ SOURCE_COUNTRY = {
     "zhihu_rss_hot": "CN", "github_blog": "US", "github_changelog": "US",
     "arxiv_cs": "US", "arxiv_math": "US", "arxiv_stat": "US",
     "gnews_shandong": "CN", "gnews_beijing": "CN", "gnews_shanghai": "CN",
-    "gnews_south": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
+    "gnews_south": "CN", "gnews_central": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
     "twz": "US", "defensenews": "US",
 }
-
-
-def _purge_legacy_zhihu(conn: sqlite3.Connection) -> None:
-    """Remove the retired browser-scraped Zhihu sources and their stale data."""
-    conn.execute("DELETE FROM sources WHERE key IN ('zhihu_hot','zhihu_topic')")
-    removed = conn.execute(
-        "SELECT id, story_id FROM items WHERE source_key IN ('zhihu_hot','zhihu_topic')"
-    ).fetchall()
-    if not removed:
-        return
-    item_ids = [r["id"] for r in removed]
-    story_ids = sorted({r["story_id"] for r in removed if r["story_id"] is not None})
-    marks = ",".join("?" for _ in item_ids)
-    conn.execute(f"DELETE FROM evidence WHERE item_id IN ({marks})", item_ids)
-    conn.execute(f"DELETE FROM items WHERE id IN ({marks})", item_ids)
-    for sid in story_ids:
-        remaining = conn.execute(
-            """SELECT title, excerpt, url FROM items WHERE story_id=?
-               ORDER BY is_primary DESC, published_at DESC, id LIMIT 1""",
-            (sid,),
-        ).fetchone()
-        if remaining is None:
-            claim_ids = [r["id"] for r in conn.execute(
-                "SELECT id FROM claims WHERE story_id=?", (sid,)
-            )]
-            if claim_ids:
-                cmarks = ",".join("?" for _ in claim_ids)
-                conn.execute(f"DELETE FROM evidence WHERE claim_id IN ({cmarks})", claim_ids)
-            conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
-            conn.execute("DELETE FROM repo_checks WHERE story_id=?", (sid,))
-            conn.execute("DELETE FROM stories WHERE id=?", (sid,))
-            continue
-        conn.execute(
-            "DELETE FROM evidence WHERE claim_id IN (SELECT id FROM claims WHERE story_id=?)", (sid,)
-        )
-        conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
-        conn.execute(
-            """UPDATE stories SET title=?, summary=?, status='unverified', confidence=20,
-               verified_at=NULL, primary_url=?,
-               source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
-               item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
-               first_published_at=COALESCE(
-                 (SELECT MIN(COALESCE(NULLIF(i.published_at,''), stories.first_seen))
-                  FROM items i WHERE i.story_id=stories.id), first_seen)
-               WHERE id=?""",
-            (remaining["title"], remaining["excerpt"] or "", remaining["url"], sid, sid, sid),
-        )
 
 
 def _retag_story_keywords(conn: sqlite3.Connection) -> None:
@@ -896,8 +880,7 @@ def seed(conn: sqlite3.Connection) -> None:
         [(t, n, ts) for t, n in SEED_KEYWORDS],
     )
     conn.execute(
-        "UPDATE keywords SET note='顶层主题', parent='', tier='root' WHERE term IN (%s)"
-        % ",".join("?" * len(ROOT_TERMS)),
+        f"UPDATE keywords SET note='顶层主题', parent='', tier='root' WHERE term IN ({','.join('?' * len(ROOT_TERMS))})",
         ROOT_TERMS,
     )
     for root, children in KEYWORD_PARENTS.items():
@@ -927,7 +910,6 @@ def seed(conn: sqlite3.Connection) -> None:
             (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
              SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, s["key"]),
         )
-    _purge_legacy_zhihu(conn)
     _retag_story_keywords(conn)
     conn.commit()
 

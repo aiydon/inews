@@ -8,8 +8,6 @@ from . import config, db, pipeline
 
 
 def _should_run(conn) -> bool:
-    if db.meta_get(conn, "run_requested") == "1":
-        return True
     last = db.meta_get(conn, "last_run_at")
     if not last:
         return True
@@ -30,7 +28,7 @@ async def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, _stop)
 
-    print(f"[worker] started, interval={config.CYCLE_INTERVAL_MIN}min budget=¥{config.BUDGET_CNY}", flush=True)
+    print(f"[worker] started, interval={config.CYCLE_INTERVAL_MIN}min stop=¥{config.BUDGET_STOP_CNY}", flush=True)
     while not stop.is_set():
         conn = db.connect()
         try:

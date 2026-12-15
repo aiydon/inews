@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Bootstrap, money, nextRunText, useApi } from "./api";
 import { Link } from "./components";
 import { ActivitySpark } from "./components/ActivityCharts";

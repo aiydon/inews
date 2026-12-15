@@ -145,7 +145,6 @@ async def run_cycle() -> dict:
                  json.dumps(stats, ensure_ascii=False)[:30000], run_id),
             )
             db.meta_set(conn, "last_run_at", db.now())
-            db.meta_set(conn, "run_requested", "0")
             db.meta_set(conn, "last_status", status)
             db.meta_set(conn, "last_cost", f"{cost_after - cost_before:.5f}")
             conn.commit()

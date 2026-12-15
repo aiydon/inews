@@ -164,15 +164,11 @@ export type Source = {
 
 export type Budget = {
   spent: number;
-  budget: number;
-  stop_at: number;
-  remaining: number;
   today: number;
   calls: number;
   input_tokens: number;
   output_tokens: number;
   cache_read: number;
-  pct: number;
   prices: { input: number; output: number; cache_read: number };
   model: string;
 };

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { navigate } from "../components";
 
 export type ActivityDay = { day: string; total: number; verified: number };

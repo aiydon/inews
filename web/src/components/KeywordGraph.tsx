@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { KeywordGraph, KeywordGraphNode } from "../api";
 // @ts-ignore — Bun inlines the stylesheet as text, keeping the bundle self-contained.
 import graphStyles from "../keyword-graph.css" with { type: "text" };

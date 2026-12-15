@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Bootstrap, Story as StoryT, useApi } from "../api";
 import { Empty, Loading, SectionTitle, StoryCard } from "../components";
 
@@ -17,6 +17,11 @@ const STATUSES = [
   { key: "unverified", label: "待核实" },
 ];
 
+function initialScore(name: string): number {
+  const n = Number(new URLSearchParams(window.location.search).get(name));
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
+}
+
 export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const [status, setStatus] = useState("");
   const [windowKey, setWindowKey] = useState("week");
@@ -24,6 +29,8 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
   const [keyword, setKeyword] = useState(() => new URLSearchParams(window.location.search).get("keyword") || "");
   const [country, setCountry] = useState(() => new URLSearchParams(window.location.search).get("country") || "");
+  const [minImportance, setMinImportance] = useState(() => initialScore("min_importance"));
+  const [minConfidence, setMinConfidence] = useState(() => initialScore("min_confidence"));
   const [debounced, setDebounced] = useState("");
   const [sort, setSort] = useState("recent");
 
@@ -40,10 +47,12 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     if (debounced) p.set("q", debounced);
     if (keyword) p.set("keyword", keyword);
     if (country) p.set("country", country);
+    if (minImportance > 0) p.set("min_importance", String(minImportance));
+    if (minConfidence > 0) p.set("min_confidence", String(minConfidence));
     p.set("sort", sort);
     p.set("limit", "40");
     return `/api/stories?${p.toString()}`;
-  }, [status, windowKey, category, debounced, keyword, country, sort]);
+  }, [status, windowKey, category, debounced, keyword, country, minImportance, minConfidence, sort]);
 
   const { data, error } = useApi<{ stories: StoryT[]; total: number }>(path, 30000);
 
@@ -55,8 +64,12 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     else u.searchParams.delete("keyword");
     if (country) u.searchParams.set("country", country);
     else u.searchParams.delete("country");
+    if (minImportance > 0) u.searchParams.set("min_importance", String(minImportance));
+    else u.searchParams.delete("min_importance");
+    if (minConfidence > 0) u.searchParams.set("min_confidence", String(minConfidence));
+    else u.searchParams.delete("min_confidence");
     window.history.replaceState({}, "", u);
-  }, [q, keyword, country]);
+  }, [q, keyword, country, minImportance, minConfidence]);
 
   return (
     <div className="feed-page">
@@ -114,11 +127,44 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         </div>
       </div>
 
-      {(keyword || country) && (
+      <div className="threshold-bar" aria-label="数值阈值筛选">
+        <label className="threshold-control">
+          <span>重要度 <b>{minImportance > 0 ? `≥ ${minImportance}` : "不限"}</b></span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={minImportance}
+            onChange={(e) => setMinImportance(Number(e.target.value))}
+            aria-label="最低重要度"
+          />
+        </label>
+        <label className="threshold-control">
+          <span>可信度 <b>{minConfidence > 0 ? `≥ ${minConfidence}` : "不限"}</b></span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={minConfidence}
+            onChange={(e) => setMinConfidence(Number(e.target.value))}
+            aria-label="最低可信度"
+          />
+        </label>
+      </div>
+
+      {(keyword || country || minImportance > 0 || minConfidence > 0) && (
         <div className="active-filter-row">
           <span>当前筛选</span>
           {keyword && <button onClick={() => setKeyword("")}>关键词 · {keyword} ×</button>}
           {country && <button onClick={() => setCountry("")}>国家 · {country} ×</button>}
+          {minImportance > 0 && (
+            <button onClick={() => setMinImportance(0)}>重要度 ≥ {minImportance} ×</button>
+          )}
+          {minConfidence > 0 && (
+            <button onClick={() => setMinConfidence(0)}>可信度 ≥ {minConfidence} ×</button>
+          )}
         </div>
       )}
 

@@ -7,7 +7,6 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
 from . import config, db, geo
 
@@ -175,12 +174,9 @@ def _budget(conn) -> dict[str, Any]:
         "COALESCE(SUM(cache_read),0) c FROM llm_calls"
     ).fetchone()
     return {
-        "spent": round(spent, 4), "budget": config.BUDGET_CNY,
-        "stop_at": config.BUDGET_STOP_CNY,
-        "remaining": round(max(0, config.BUDGET_CNY - spent), 4),
+        "spent": round(spent, 4),
         "today": round(today_cost, 4), "calls": n,
         "input_tokens": tokens["i"], "output_tokens": tokens["o"], "cache_read": tokens["c"],
-        "pct": round(min(100, spent / config.BUDGET_CNY * 100), 1) if config.BUDGET_CNY else 0,
         "prices": {"input": config.PRICE_INPUT, "output": config.PRICE_OUTPUT,
                    "cache_read": config.PRICE_CACHE_READ},
         "model": config.LLM_MODEL,
@@ -226,6 +222,8 @@ def stories(
     keyword: str | None = None,
     country: str | None = None,
     q: str | None = None,
+    min_confidence: int = Query(0, ge=0, le=100),
+    min_importance: int = Query(0, ge=0, le=100),
     window: str = "week",
     sort: str = "recent",
     limit: int = Query(30, ge=1, le=100),
@@ -254,6 +252,12 @@ def stories(
             " OR COALESCE(s.summary_zh,'') LIKE ?)"
         )
         args += [f"%{q}%"] * 4
+    if min_confidence > 0:
+        where.append("s.confidence >= ?")
+        args.append(min_confidence)
+    if min_importance > 0:
+        where.append(f"({IMPORTANCE_SQL}) >= ?")
+        args.append(min_importance)
     where.append(HIDE_PURE_GITHUB)
     if not category and not keyword and not q:
         where.append(HIDE_PURE_ARXIV)
@@ -342,17 +346,6 @@ def story_detail(sid: int) -> dict[str, Any]:
         conn.close()
 
 
-@app.post("/api/stories/{sid}/recheck")
-def recheck(sid: int) -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        conn.execute("UPDATE stories SET verified_at=NULL,status='unverified' WHERE id=?", (sid,))
-        db.meta_set(conn, "run_requested", "1")
-        return {"ok": True}
-    finally:
-        conn.close()
-
-
 @app.get("/api/cost")
 def cost() -> dict[str, Any]:
     conn = db.connect()
@@ -380,92 +373,6 @@ def cost() -> dict[str, Any]:
                     """SELECT s.id,s.title,s.status,s.cost_cny,
                        (SELECT COUNT(*) FROM llm_calls l WHERE l.story_id=s.id) calls
                        FROM stories s WHERE s.cost_cny>0 ORDER BY s.cost_cny DESC LIMIT 20""")]}
-    finally:
-        conn.close()
-
-
-@app.get("/api/runs")
-def runs() -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        out = []
-        for r in conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 30"):
-            d = dict(r)
-            detail = _j(d.pop("detail_json", "{}"), {})
-            d["sources"] = detail.get("ingest", {}).get("sources", {})
-            d["errors"] = detail.get("ingest", {}).get("errors", [])
-            out.append(d)
-        return {"runs": out}
-    finally:
-        conn.close()
-
-
-@app.post("/api/run")
-def trigger_run() -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        db.meta_set(conn, "run_requested", "1")
-        return {"ok": True, "worker_live": _worker_live()}
-    finally:
-        conn.close()
-
-
-class KeywordIn(BaseModel):
-    term: str = Field(min_length=1, max_length=40)
-    note: str = ""
-
-
-@app.get("/api/keywords")
-def keywords() -> list[dict[str, Any]]:
-    conn = db.connect()
-    try:
-        return [dict(r) for r in conn.execute(
-            """SELECT k.*, (SELECT COUNT(*) FROM stories s WHERE s.keywords_json LIKE '%"'||k.term||'"%') hits
-               FROM keywords k ORDER BY k.enabled DESC, k.id""")]
-    finally:
-        conn.close()
-
-
-@app.post("/api/keywords")
-def add_keyword(body: KeywordIn) -> dict[str, Any]:
-    term = body.term.strip()
-    if not term:
-        raise HTTPException(400, "empty term")
-    conn = db.connect()
-    try:
-        try:
-            cur = conn.execute(
-                "INSERT INTO keywords(term,note,created_at,enabled) VALUES(?,?,?,1)",
-                (term, body.note[:120], db.now()))
-        except Exception:
-            raise HTTPException(409, "keyword exists") from None
-        conn.commit()
-        return {"ok": True, "id": cur.lastrowid}
-    finally:
-        conn.close()
-
-
-@app.patch("/api/keywords/{kid}")
-def update_keyword(kid: int, body: dict[str, Any]) -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        if "enabled" in body:
-            conn.execute("UPDATE keywords SET enabled=? WHERE id=?", (1 if body["enabled"] else 0, kid))
-        if "note" in body:
-            conn.execute("UPDATE keywords SET note=? WHERE id=?", (str(body["note"])[:120], kid))
-        conn.commit()
-        return {"ok": True}
-    finally:
-        conn.close()
-
-
-@app.delete("/api/keywords/{kid}")
-def del_keyword(kid: int) -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        conn.execute("DELETE FROM keywords WHERE id=?", (kid,))
-        conn.commit()
-        return {"ok": True}
     finally:
         conn.close()
 
@@ -537,18 +444,6 @@ def sources() -> list[dict[str, Any]]:
             d["country_name"] = geo.COUNTRIES.get(d.get("country", ""), {}).get("name", d.get("country", ""))
             out.append(d)
         return out
-    finally:
-        conn.close()
-
-
-@app.patch("/api/sources/{key}")
-def toggle_source(key: str, body: dict[str, Any]) -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        conn.execute("UPDATE sources SET enabled=? WHERE key=?",
-                     (1 if body.get("enabled") else 0, key))
-        conn.commit()
-        return {"ok": True}
     finally:
         conn.close()
 
@@ -752,22 +647,6 @@ def keyword_graph() -> dict[str, Any]:
         "stats": {"terms": len(nodes), "roots": len(ROOT_TERMS),
                   "stories": story_count, "links": len(edges)},
     }
-
-
-@app.get("/api/search")
-def search(q: str = Query(min_length=1), limit: int = 20) -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        rows = conn.execute(
-            LIST_SQL + """ WHERE s.title LIKE ? OR s.summary LIKE ?
-              OR COALESCE(s.title_zh,'') LIKE ? OR COALESCE(s.summary_zh,'') LIKE ?
-              OR EXISTS (SELECT 1 FROM claims c WHERE c.story_id=s.id AND c.text LIKE ?)
-              ORDER BY s.heat DESC LIMIT ?""",
-            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", limit),
-        ).fetchall()
-        return {"stories": [_story(r) for r in rows]}
-    finally:
-        conn.close()
 
 
 # ---- static SPA ----

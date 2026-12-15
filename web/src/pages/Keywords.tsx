@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { KeywordGraph, getJSON } from "../api";
 import { Link, Loading, SectionTitle } from "../components";
 import KeywordGraphView from "../components/KeywordGraph";
