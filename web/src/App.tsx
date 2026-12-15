@@ -143,6 +143,7 @@ export default function App() {
           <ThemeToggle theme={theme} onToggle={() => setTheme(theme === "dark" ? "light" : "dark")} />
         </div>
         <SideNav active={active} />
+        <div className="side-bottom">
         {b && (
           <div className="side-brief">
             <div className="side-brief-head">
@@ -193,6 +194,7 @@ export default function App() {
             <span>已用 {b ? money(b.budget.spent) : "暂无"}</span>
             <span>查看明细</span>
           </Link>
+        </div>
         </div>
       </aside>
 

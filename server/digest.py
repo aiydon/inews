@@ -19,7 +19,7 @@ CATEGORY_TOPIC = {
     "硬件算力": "AI",
     "公司商业": "经济",
     "政策监管": "政治",
-    "开源项目": "科技",
+    "开源项目": "开源项目",
     "研究论文": "科学",
     "观点分析": "其他",
 }
@@ -113,7 +113,7 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             FROM stories s
             WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
               AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)<?
-              AND s.status IN ('verified','mostly')
+              AND (s.status IN ('verified','mostly') OR s.category='开源项目')
               AND {HIDE_PURE_ARXIV}
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
                      importance DESC,
@@ -125,12 +125,12 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             f"""SELECT COUNT(*) FROM stories s
             WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
               AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)<?
-              AND s.status IN ('verified','mostly') AND {HIDE_PURE_ARXIV}""",
+              AND (s.status IN ('verified','mostly') OR s.category='开源项目') AND {HIDE_PURE_ARXIV}""",
             (start_iso, end_iso),
         ).fetchone()[0]
 
-        max_total = 18 if period == "daily" else 32
-        per_topic = 5 if period == "daily" else 8
+        max_total = 32 if period == "daily" else 56
+        per_topic = 8 if period == "daily" else 12
         selected: list[dict[str, Any]] = []
         topic_counts: dict[str, int] = {}
         for r in rows:
@@ -167,6 +167,46 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             topic_counts[topic] = topic_counts.get(topic, 0) + 1
             if len(selected) >= max_total:
                 break
+        hot_rows = conn.execute(
+            """SELECT h.* FROM hot_items h
+               JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
+                 ON h.platform=m.platform AND h.last_seen=m.ls
+               WHERE h.last_seen>=? AND h.last_seen<? AND h.rank<=5
+               ORDER BY CASE h.platform
+                   WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
+                   WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
+                   WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.id
+               LIMIT 40""",
+            (start_iso, end_iso),
+        ).fetchall()
+        hot_by_platform: dict[str, int] = {}
+        hot_entries: list[dict[str, Any]] = []
+        for h in hot_rows:
+            platform = str(h["platform"])
+            if hot_by_platform.get(platform, 0) >= 2:
+                continue
+            hot_by_platform[platform] = hot_by_platform.get(platform, 0) + 1
+            hot_entries.append({
+                "id": 1_000_000_000 + int(h["id"]),
+                "title": str(h["title"] or ""),
+                "summary": f"{h['platform_name']} 第 {h['rank']} 位",
+                "topic": "热榜",
+                "category": "热榜",
+                "status": "hot",
+                "confidence": 0,
+                "importance": round(max(5.0, 25.0 - float(h["rank"])), 1),
+                "source_count": 1,
+                "published_at": h["last_seen"],
+                "url": h["url"] or "",
+                "primary_url": h["url"] or "",
+                "source_names": [str(h["platform_name"] or "热榜")],
+                "keywords": [],
+                "claims": [],
+                "external": True,
+            })
+            if len(hot_entries) >= 12:
+                break
+        selected.extend(hot_entries)
     finally:
         conn.close()
 

@@ -418,22 +418,6 @@ def agent_prompt_view(request: Request) -> PlainTextResponse:
     )
 
 
-@app.get("/api/projects")
-def projects() -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        rows = conn.execute(
-            LIST_SQL + """ WHERE s.source_count=1 AND EXISTS (
-              SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github')
-              AND s.updated_at>=?
-              ORDER BY s.heat DESC LIMIT 8""",
-            ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
-        ).fetchall()
-        return {"stories": [_story(r) for r in rows]}
-    finally:
-        conn.close()
-
-
 @app.get("/api/stories/{sid}")
 def story_detail(sid: int) -> dict[str, Any]:
     conn = db.connect()

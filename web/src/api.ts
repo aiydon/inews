@@ -316,6 +316,7 @@ export type DigestStory = {
   source_names: string[];
   keywords: string[];
   claims: string[];
+  external?: boolean;
 };
 
 export type DigestSection = {
@@ -340,8 +341,6 @@ export type DigestData = {
   sections: DigestSection[];
   keywords: { term: string; weight: number; count: number }[];
   api_url: string;
-  prompt_url: string;
-  prompt: string;
 };
 
 export type Bootstrap = {

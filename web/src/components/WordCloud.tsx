@@ -93,7 +93,7 @@ export default function WordCloudPanel() {
   const { data, error } = useApi<WordCloudData>(`/api/wordcloud?hours=${hours}`, 60000);
   const ready = data && data.hours === hours ? data : null;
   const width = compact ? 440 : 920;
-  const height = compact ? 600 : 420;
+  const height = compact ? 600 : 610;
   const placed = useMemo(
     () => (ready ? layoutWords(ready.terms, width, height, compact) : []),
     [ready, width, height, compact],

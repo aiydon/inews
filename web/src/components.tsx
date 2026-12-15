@@ -7,6 +7,7 @@ export const STATUS_LABEL: Record<string, string> = {
   mostly: "基本可信",
   disputed: "存在冲突",
   unverified: "未充分核实",
+  hot: "热榜",
 };
 
 export function StatusBadge({ status, small, solo }: { status: string; small?: boolean; solo?: boolean }) {

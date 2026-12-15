@@ -9,6 +9,8 @@ import {
 } from "../api";
 import { Empty, Loading, SectionTitle, StoryCard } from "../components";
 
+const PAGE_SIZE = 20;
+
 const WINDOWS = [
   { key: "today", label: "24 小时" },
   { key: "3d", label: "3 天" },
@@ -85,6 +87,11 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const [minConfidence, setMinConfidence] = useState(() => initialScore("min_confidence"));
   const [debounced, setDebounced] = useState("");
   const [sort, setSort] = useState("recent");
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+  }, [status, windowKey, category, keyword, country, minImportance, minConfidence, sort]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
@@ -102,11 +109,21 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     if (minImportance > 0) p.set("min_importance", String(minImportance));
     if (minConfidence > 0) p.set("min_confidence", String(minConfidence));
     p.set("sort", sort);
-    p.set("limit", category === "热榜" ? "200" : "40");
+    p.set("limit", String(PAGE_SIZE));
+    p.set("offset", String((page - 1) * PAGE_SIZE));
     return `/api/feed?${p.toString()}`;
-  }, [status, windowKey, category, debounced, keyword, country, minImportance, minConfidence, sort]);
+  }, [status, windowKey, category, debounced, keyword, country, minImportance, minConfidence, sort, page]);
 
   const { data, error } = useApi<FeedResponse>(path, 30000);
+  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  useEffect(() => {
+    if (data && page > totalPages) setPage(1);
+  }, [data, page, totalPages]);
+
+  function goPage(next: number) {
+    setPage(Math.min(totalPages, Math.max(1, next)));
+    document.getElementById("feed-events")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   const statusLabel = STATUSES.find((item) => item.key === status)?.label;
   const listTitle = status ? statusLabel || "全部内容" : category || "全部内容";
   const categories = useMemo(() => {
@@ -243,6 +260,17 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           ),
         )}
       </div>
+      {data && data.total > PAGE_SIZE && (
+        <nav className="pagination" aria-label="分页">
+          <button type="button" disabled={page <= 1} onClick={() => goPage(page - 1)}>
+            上一页
+          </button>
+          <span>第 {page} / {totalPages} 页</span>
+          <button type="button" disabled={page >= totalPages} onClick={() => goPage(page + 1)}>
+            下一页
+          </button>
+        </nav>
+      )}
     </div>
   );
 }

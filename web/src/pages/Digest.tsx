@@ -33,9 +33,15 @@ function DigestCard({ story }: { story: DigestStory }) {
           {story.source_count} 源 · 重要度 {Math.round(story.importance)}
         </span>
       </div>
-      <Link to={story.url} className="digest-title">
-        {story.title}
-      </Link>
+      {story.external ? (
+        <a href={story.url} target="_blank" rel="noreferrer" className="digest-title">
+          {story.title}
+        </a>
+      ) : (
+        <Link to={story.url} className="digest-title">
+          {story.title}
+        </Link>
+      )}
       {story.summary && <p className="digest-summary">{story.summary}</p>}
       {story.claims.length > 0 && (
         <ul className="digest-claims">
@@ -46,7 +52,11 @@ function DigestCard({ story }: { story: DigestStory }) {
       )}
       <div className="digest-story-foot">
         <span>{story.source_names.slice(0, 4).join(" · ")}</span>
-        <Link to={story.url}>查看证据</Link>
+        {story.external ? (
+          <a href={story.url} target="_blank" rel="noreferrer">打开来源</a>
+        ) : (
+          <Link to={story.url}>查看证据</Link>
+        )}
       </div>
     </article>
   );
@@ -55,23 +65,23 @@ function DigestCard({ story }: { story: DigestStory }) {
 export default function Digest() {
   const [period, setPeriod] = useState<"daily" | "weekly">("daily");
   const [date, setDate] = useState(localToday);
-  const [topic, setTopic] = useState("全部");
+  const [topic, setTopic] = useState("AI");
   const { data, error } = useApi<DigestData>(
     `/api/digest?period=${period}&date=${date}`,
     60000,
   );
   const ready = data && data.period === period && data.date === date ? data : null;
-  const activeTopic =
-    ready && ready.sections.some((s) => s.topic === topic) ? topic : "全部";
-  const visibleSections = ready
-    ? activeTopic === "全部"
-      ? ready.sections
-      : ready.sections.filter((s) => s.topic === activeTopic)
+  const sections = ready
+    ? [...ready.sections].sort((a, b) => Number(b.topic === "AI") - Number(a.topic === "AI"))
     : [];
+  const activeTopic = sections.some((s) => s.topic === topic)
+    ? topic
+    : (sections[0]?.topic ?? "AI");
+  const visibleSections = sections.filter((s) => s.topic === activeTopic);
 
   function changePeriod(next: "daily" | "weekly") {
     setPeriod(next);
-    setTopic("全部");
+    setTopic("AI");
   }
 
   return (
@@ -109,7 +119,7 @@ export default function Digest() {
             value={date}
             onChange={(e) => {
               setDate(e.target.value);
-              setTopic("全部");
+              setTopic("AI");
             }}
             aria-label="简报日期"
           />
@@ -132,16 +142,9 @@ export default function Digest() {
         )}
       </div>
 
-      {ready && ready.sections.length > 0 && (
+      {sections.length > 0 && (
         <div className="digest-topic-tabs" role="tablist" aria-label="简报分类">
-          <button
-            type="button"
-            className={activeTopic === "全部" ? "on" : ""}
-            onClick={() => setTopic("全部")}
-          >
-            全部 <em>{ready.story_count}</em>
-          </button>
-          {ready.sections.map((section) => (
+          {sections.map((section) => (
             <button
               key={section.topic}
               type="button"
