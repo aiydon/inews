@@ -42,7 +42,7 @@ export default function Keywords() {
     <div className="page keywords-page kwg-page">
       <div className="page-head compact single">
         <div>
-          <div className="hero-kicker">WATCHLIST</div>
+          <div className="hero-kicker">关注图谱</div>
           <h1>关键词图谱</h1>
         </div>
       </div>
@@ -58,7 +58,7 @@ export default function Keywords() {
 
       {!graph && !msg && (
         <section className="panel">
-          <SectionTitle k="LOADING">读取图谱</SectionTitle>
+          <SectionTitle k="加载中">读取图谱</SectionTitle>
           <Loading label="读取关键词图谱" />
         </section>
       )}
@@ -67,7 +67,7 @@ export default function Keywords() {
       {graph && (
         <div className="kwg-layout">
           <section className="panel kwg-panel">
-            <SectionTitle k="TOPOLOGY">关键词网络</SectionTitle>
+            <SectionTitle k="网络结构">关键词网络</SectionTitle>
             <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
           </section>
 

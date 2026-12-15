@@ -152,7 +152,7 @@ export default function Story({ id }: { id: number }) {
           {showOriginal && hasOriginal && (
             <div className="story-original">
               <div className="story-original-head">
-                <span className="k">ORIGINAL</span>
+                <span className="k">原文</span>
                 <span>机器翻译 · 原文对照</span>
               </div>
               {hasTitleOriginal && <p className="original-title">{s.title}</p>}
@@ -169,7 +169,7 @@ export default function Story({ id }: { id: number }) {
         </div>
         <div className="verdict-card">
           <div className="verdict-top">
-            <span className="mono k">VERDICT</span>
+            <span className="mono k">核查结论</span>
           </div>
           <div className="verdict-score">
             <b>{s.confidence}</b>
@@ -311,7 +311,7 @@ export default function Story({ id }: { id: number }) {
                   )}
                   {!!r.result?.red_flags?.length && (
                     <div className="redflags">
-                      <span className="mono k">RED FLAGS</span>
+                      <span className="mono k">风险点</span>
                       {r.result.red_flags.map((f, i) => (
                         <p key={i}>! {f}</p>
                       ))}
@@ -348,7 +348,7 @@ export default function Story({ id }: { id: number }) {
         <aside className="story-side">
           <details className="side-block why-block">
             <summary>
-              <span className="mono k">WHY</span>
+              <span className="mono k">规则</span>
               <span>判定规则</span>
             </summary>
             <div className="why">
@@ -359,7 +359,7 @@ export default function Story({ id }: { id: number }) {
             </div>
             {s.wash_detail && (
               <div className={`wash-note wr-${s.wash_risk}`}>
-                <span className="mono k">WASH CHECK</span>
+                <span className="mono k">洗稿检查</span>
                 <p>{s.wash_detail}</p>
               </div>
             )}
@@ -367,7 +367,7 @@ export default function Story({ id }: { id: number }) {
 
           <div className="side-block">
             <div className="side-head">
-              <span className="mono k">TIMELINE</span>
+              <span className="mono k">时间线</span>
             </div>
             <ul className="timeline">
               {timeline.map((t, i) => (
@@ -383,7 +383,7 @@ export default function Story({ id }: { id: number }) {
           {s.related.length > 0 && (
             <div className="side-block">
               <div className="side-head">
-                <span className="mono k">RELATED</span>
+                <span className="mono k">相关事件</span>
               </div>
               <ul className="related">
                 {s.related.map((r) => (

@@ -53,6 +53,7 @@ SOLO_OFFICIAL_KEYS = frozenset({
     "aws_ml",
     "huggingface",
     "sustech_news",
+    "sustech_math",
 })
 
 

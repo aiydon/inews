@@ -143,7 +143,7 @@ export default function App() {
         {b && (
           <div className="side-brief">
             <div className="side-brief-head">
-              <span>LIVE PULSE</span>
+              <span>实时脉搏</span>
               <i className={`side-pulse-dot ${b.worker_live ? "on" : "off"}`} />
             </div>
             <div className="side-pulse-grid">
@@ -180,7 +180,7 @@ export default function App() {
               <i />
               {b?.worker_live ? "守护中" : "未运行"}
             </span>
-            <span className="mono dim">LOOP #{b?.last_run?.id ?? "—"}</span>
+            <span className="mono dim">第 {b?.last_run?.id ?? "—"} 轮</span>
           </div>
           <div className="side-next">
             <span>下一轮</span>

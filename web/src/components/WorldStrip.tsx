@@ -86,7 +86,7 @@ export default function WorldStrip({
     return (
       <section className="world-strip world-strip-loading">
         <div className="world-strip-head">
-          <span className="mono k">GLOBAL COVERAGE</span>
+          <span className="mono k">全球覆盖</span>
           <span className="dim">正在读取全球信源…</span>
         </div>
       </section>
@@ -253,7 +253,7 @@ export default function WorldStrip({
           </div>
           {data.stories.length > 0 && (
             <div className="world-strip-stories">
-              <span className="mono k">GLOBAL STORIES</span>
+              <span className="mono k">全球报道</span>
               {data.stories.slice(0, 3).map((s) => (
                 <Link key={s.id} to={`/story/${s.id}`} className="world-strip-story">
                   <span>{s.title_zh || s.title}</span>

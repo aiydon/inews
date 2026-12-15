@@ -45,6 +45,7 @@ HTML_LINK_PATHS = {
     "minimax_blog": ("/blog/", "/news/"),
     "zhidx": ("/p/",),
     "sustech_news": ("/html/",),
+    "sustech_math": ("/news/",),
 }
 
 # Public RSSHub instances can be rate-limited or down; try these in order.

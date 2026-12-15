@@ -62,7 +62,7 @@ export default function Cost() {
 
       <section className="budget-hero">
         <div className="budget-big">
-          <span className="mono k">SPENT</span>
+          <span className="mono k">累计花费</span>
           <div className="big-number">
             <span>¥</span>
             {b.spent.toFixed(2)}
@@ -121,7 +121,7 @@ export default function Cost() {
         <div className="cost-tab-body">
           <div className="cost-grid">
             <section className="panel">
-              <SectionTitle k="LAST 14 DAYS">每日花费</SectionTitle>
+              <SectionTitle k="近 14 日">每日花费</SectionTitle>
               <div className="spark-wrap">
                 <Sparkline data={data.daily} height={110} />
               </div>
@@ -131,7 +131,7 @@ export default function Cost() {
               </div>
             </section>
             <section className="panel">
-              <SectionTitle k="BY ENGINE">引擎分布</SectionTitle>
+              <SectionTitle k="按引擎">引擎分布</SectionTitle>
               <div className="engine-list">
                 {data.engines.length === 0 && <p className="dim">暂无调用。</p>}
                 {data.engines.map((e) => (
@@ -159,7 +159,7 @@ export default function Cost() {
       {tab === "purpose" && (
         <div className="cost-tab-body">
           <section className="panel">
-            <SectionTitle k="BY PURPOSE">用途拆分</SectionTitle>
+            <SectionTitle k="按用途">用途拆分</SectionTitle>
             <div className="table-scroll">
               <table className="table">
                 <thead>
@@ -204,7 +204,7 @@ export default function Cost() {
       {tab === "stories" && (
         <div className="cost-tab-body">
           <section className="panel">
-            <SectionTitle k="PER STORY">事件成本 Top 20</SectionTitle>
+            <SectionTitle k="按事件">事件成本 Top 20</SectionTitle>
             <ul className="cost-stories">
               {data.stories.map((s) => (
                 <li key={s.id}>
@@ -223,7 +223,7 @@ export default function Cost() {
       {tab === "runs" && (
         <div className="cost-tab-body">
           <section className="panel">
-            <SectionTitle k="RECENT RUNS">最近采集循环</SectionTitle>
+            <SectionTitle k="最近循环">最近采集循环</SectionTitle>
             <div className="table-scroll">
               <table className="table compact">
                 <thead>
@@ -259,7 +259,7 @@ export default function Cost() {
       {tab === "calls" && (
         <div className="cost-tab-body">
           <section className="panel">
-            <SectionTitle k="CALL LOG">调用流水（最近 60 条）</SectionTitle>
+            <SectionTitle k="调用流水">调用流水（最近 60 条）</SectionTitle>
             <div className="table-scroll">
               <table className="table compact mono-table">
                 <thead>

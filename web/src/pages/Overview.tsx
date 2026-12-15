@@ -17,8 +17,8 @@ type Tab = "world" | "verified" | "projects" | "pulse";
 const TABS: { key: Tab; label: string }[] = [
   { key: "world", label: "全球" },
   { key: "verified", label: "已核实" },
-  { key: "projects", label: "项目" },
-  { key: "pulse", label: "脉搏" },
+  { key: "projects", label: "开源项目" },
+  { key: "pulse", label: "趋势" },
 ];
 
 function OverviewRow({ story }: { story: StoryT }) {
@@ -61,11 +61,19 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
     <div className="overview-page">
       <header className="overview-head compact">
         <div>
-          <div className="hero-kicker">TODAY · DAILY BRIEF</div>
+          <div className="hero-kicker">今日简报</div>
           <h1>先看证据，再看新闻。</h1>
+          <p className="overview-intro">聚合多源报道，逐条核对原文证据，保留中英文原文对照。</p>
+          <div className="overview-focus" aria-label="重点关注">
+            <span className="focus-label">关注</span>
+            <Link to="/feed?keyword=南科大">南科大</Link>
+            <Link to="/feed?keyword=数学系">数学系</Link>
+            <Link to="/feed?keyword=数学">数学</Link>
+            <Link to="/feed?keyword=AI">AI</Link>
+          </div>
         </div>
         <div className="next-run">
-          <span className="mono k">NEXT LOOP</span>
+          <span className="mono k">下一轮</span>
           <b>{next.time}</b>
           <em>{next.hint}</em>
         </div>
@@ -96,7 +104,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
             <div className="signal-feature-top">
               <span className="signal-kicker">
                 <i className={`signal-dot status-${feature.status}`} />
-                TOP SIGNAL
+                今日焦点
               </span>
               <span className="signal-cat">{feature.category}</span>
               <span className="signal-time">{timeAgo(feature.first_published_at || feature.first_seen)}</span>
@@ -151,19 +159,19 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
 
       {tab === "pulse" && (
         <section className="overview-charts">
-          {!boot && <Loading label="读取脉搏数据" />}
+          {!boot && <Loading label="读取趋势数据" />}
           {boot && (
             <>
               <div className="chart-card">
                 <div className="chart-card-head">
-                  <span className="mono k">7 DAY PULSE</span>
+                  <span className="mono k">近 7 日</span>
                   <h2>采集与核实</h2>
                 </div>
                 <ActivitySpark data={boot.activity ?? []} />
               </div>
               <div className="chart-card">
                 <div className="chart-card-head">
-                  <span className="mono k">TOPICS</span>
+                  <span className="mono k">分类</span>
                   <h2>主题分布</h2>
                 </div>
                 <TopicDonut data={boot.topics ?? []} />
@@ -176,8 +184,8 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
       {tab === "verified" && (
         <section className="overview-panel">
           <div className="panel-head">
-            <span className="mono k">VERIFIED</span>
-            <h2>有证据的事件</h2>
+              <span className="mono k">已核实</span>
+              <h2>有证据的事件</h2>
           </div>
           {!boot && <Loading label="读取已核实事件" />}
           {boot && verified.length === 0 && <Empty title="还没有可展示的事件" sub="下一轮核查完成后会出现在这里。" />}
@@ -190,8 +198,8 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
       {tab === "projects" && (
         <section className="overview-panel">
           <div className="panel-head">
-            <span className="mono k">PROJECT RADAR</span>
-            <h2>GitHub 项目</h2>
+              <span className="mono k">开源项目</span>
+              <h2>GitHub 项目</h2>
           </div>
           {!projects.data && <Loading label="读取仓库雷达" />}
           {projects.data?.stories.length === 0 && <Empty title="暂无仓库事件" sub="包含 GitHub 链接的事件会进入这里。" />}

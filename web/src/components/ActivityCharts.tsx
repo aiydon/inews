@@ -31,7 +31,7 @@ export function ActivitySpark({
   return (
     <div className={`activity-spark ${compact ? "compact" : ""}`}>
       <div className="activity-head">
-        <span className="k">7 DAY PULSE</span>
+        <span className="k">近 7 日</span>
         <span>{current ? `${current.total} 事件 · ${current.verified} 已核实` : "—"}</span>
       </div>
       <div className="activity-bars" role="group" aria-label="近 7 日事件与核实数量">

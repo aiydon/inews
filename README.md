@@ -77,7 +77,7 @@ flowchart LR
 | --- | --- |
 | 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS） |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Science News、Quanta、Techmeme、Hacker News |
-| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、南方科技大学新闻网（HTML 索引，无 RSS） |
+| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
 | 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像） |
 | 中国 · 地区关注 | 地区观察 RSS：山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
@@ -91,7 +91,7 @@ flowchart LR
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
-补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。南方科技大学官网与新闻网未发现 RSS/Atom（`/feed/` 404、`?feed=rss2` 返回 HTML），改用新闻网 HTML 索引采集。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
+补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。南方科技大学官网与新闻网、数学系主页均未发现 RSS/Atom（`/feed/` 404、`?feed=rss2` 返回 HTML），改用新闻网与数学系新闻动态 HTML 索引采集。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
 
 ## 成本
 
@@ -108,7 +108,7 @@ flowchart LR
 
 关键词由后台维护，`/keywords` 只读展示为知识图谱；点击节点或右侧「继续联想」把信息流切到该词，属于纯前端筛选，不写库、不触发采集。
 
-图谱根主题：AI、数学、政治、经济、文化、科技、科学、社会、区域、军事。二级词覆盖 AI 技术/安全/产品、数学基础学科、政治制度与外交、经济金融与就业、文化内容形态、科技基础设施、科学学科、社会民生、地方区域（含山东/济南、北京、上海、广东/广州/深圳、湖北/武汉、吉林/长春及成都/重庆/西安/杭州/南京/苏州/天津/郑州/合肥/长沙/青岛/沈阳/大连/厦门/哈尔滨/昆明）和军事（国防/军队/军工/武器装备/国际冲突等）共 100+ 词条。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
+图谱根主题：AI、数学、政治、经济、文化、科技、科学、社会、区域、军事。二级词覆盖 AI 技术/安全/产品、数学基础学科（含数学系/南科大数学系/南方科技大学数学系）、政治制度与外交、经济金融与就业、文化内容形态、科技基础设施、科学学科、社会民生（含南方科技大学/南科大/SUSTech）、地方区域（含山东/济南、北京、上海、广东/广州/深圳、湖北/武汉、吉林/长春及成都/重庆/西安/杭州/南京/苏州/天津/郑州/合肥/长沙/青岛/沈阳/大连/厦门/哈尔滨/昆明）和军事（国防/军队/军工/武器装备/国际冲突等）共 100+ 词条。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
 
 右侧「继续联想」同时提供两类结果：**图谱**（与当前节点共现的已收录词，点击可在图谱中继续跳转）和**候选**（事件中高频出现但尚未收录的标签，点击可直接筛选信息流）。关键词集合变化时，会一次性把新增关键词回填到历史事件标签中。
 

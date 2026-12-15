@@ -239,8 +239,10 @@ SEED_KEYWORDS = [
     ("算子理论", "基础学科"),
     ("统计", "基础学科"),
     ("statistics", "基础学科"),
-    ("李景治", "学者"),
-    ("Li Jingzhi", "学者"),
+    ("数学系", "院系"),
+    ("南科大数学系", "院系"),
+    ("南方科技大学数学系", "院系"),
+    ("SUSTech Mathematics", "院系"),
     ("招聘就业", "职业"),
     ("招聘", "职业"),
     ("就业", "职业"),
@@ -357,7 +359,7 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "数学": (
         "反问题", "mathematics", "inverse problem", "统计学", "统计", "statistics",
         "数值计算", "优化理论", "偏微分方程", "概率论", "图论", "算子理论",
-        "李景治", "Li Jingzhi",
+        "数学系", "南科大数学系", "南方科技大学数学系", "SUSTech Mathematics",
     ),
     "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "公共治理"),
     "经济": (
@@ -746,6 +748,12 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "weight": 0.75, "topic": "其他", "max_items": 12,
     },
     {
+        "key": "sustech_math", "name": "南方科技大学数学系 · 新闻动态", "kind": "html_links",
+        "url": "https://math.sustech.edu.cn/news/",
+        "home": "https://math.sustech.edu.cn/", "lang": "zh", "is_primary": 1,
+        "weight": 0.8, "topic": "数学", "max_items": 15,
+    },
+    {
         "key": "kr36", "name": "36氪", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/36kr/newsflashes",
         "home": "https://36kr.com/", "lang": "zh", "is_primary": 0,
@@ -794,7 +802,7 @@ SOURCE_COUNTRY = {
     "arxiv_cs": "US", "arxiv_math": "US", "arxiv_stat": "US",
     "gnews_shandong": "CN", "gnews_beijing": "CN", "gnews_shanghai": "CN",
     "gnews_south": "CN", "gnews_central": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
-    "sustech_news": "CN",
+    "sustech_news": "CN", "sustech_math": "CN",
     "twz": "US", "defensenews": "US",
 }
 
@@ -895,6 +903,7 @@ def seed(conn: sqlite3.Connection) -> None:
         "INSERT OR IGNORE INTO keywords(term, note, created_at) VALUES (?,?,?)",
         [(t, n, ts) for t, n in SEED_KEYWORDS],
     )
+    conn.execute("DELETE FROM keywords WHERE term IN ('李景治','Li Jingzhi')")
     conn.execute(
         f"UPDATE keywords SET note='顶层主题', parent='', tier='root' WHERE term IN ({','.join('?' * len(ROOT_TERMS))})",
         ROOT_TERMS,
