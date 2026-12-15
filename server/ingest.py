@@ -578,6 +578,38 @@ async def fetch_aihot_hot(client: httpx.AsyncClient, source: dict[str, Any]) -> 
     return out
 
 
+_README_NAMES = ("README.md", "readme.md", "README.rst", "README", "README.zh-CN.md", "README_CN.md")
+_MD_CODE_RE = re.compile(r"```.*?```", re.S)
+_MD_HTML_RE = re.compile(r"<[^>]+>")
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_URL_RE = re.compile(r"https?://\S+")
+
+
+def _markdown_excerpt(text: str, limit: int = 700) -> str:
+    text = _MD_CODE_RE.sub(" ", text or "")
+    text = _MD_HTML_RE.sub(" ", text)
+    text = _MD_IMAGE_RE.sub(" ", text)
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _MD_URL_RE.sub(" ", text)
+    text = re.sub(r"(?m)^\s*(?:#{1,6}|[-*+>|]+)\s*", " ", text)
+    text = re.sub(r"[`*_~]+", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
+async def _repo_readme(client: httpx.AsyncClient, full_name: str) -> str:
+    for name in _README_NAMES:
+        url = f"https://raw.githubusercontent.com/{full_name}/HEAD/{name}"
+        try:
+            r = await client.get(url, headers={"User-Agent": config.USER_AGENT}, timeout=8.0)
+            if r.status_code == 200 and r.text.strip():
+                return r.text
+        except (httpx.TimeoutException, httpx.TransportError):
+            continue
+    return ""
+
+
 async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     week = (datetime.now(UTC) - timedelta(days=10)).strftime("%Y-%m-%d")
     q = f"created:>{week} (AI OR LLM OR agent OR model) in:name,description stars:>30"
@@ -585,23 +617,41 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     r = await client.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": config.USER_AGENT})
     if r.status_code != 200:
         raise RuntimeError(f"github search {r.status_code}")
-    out = []
-    for repo in r.json().get("items", []):
+    conn = db.connect()
+    try:
+        known = {row["canonical_url"] for row in conn.execute(
+            "SELECT canonical_url FROM items WHERE source_key='github'"
+        )}
+    finally:
+        conn.close()
+    sem = asyncio.Semaphore(4)
+
+    async def one(repo: dict[str, Any]) -> dict[str, Any] | None:
         name = repo.get("full_name", "")
         desc = repo.get("description") or ""
         if not name or not is_relevant(f"{name} {desc} {repo.get('topics', '')}"):
-            continue
-        out.append({
-            "url": repo["html_url"], "title": f"GitHub · {name}", "excerpt": desc,
-            "content": (
-                f"{desc}\nStars: {repo.get('stargazers_count')} · Forks: {repo.get('forks_count')} · "
-                f"Language: {repo.get('language')} · License: {(repo.get('license') or {}).get('spdx_id')}"
-            ),
+            return None
+        html_url = repo["html_url"]
+        readme = ""
+        if canonical_url(html_url) not in known:
+            async with sem:
+                readme = await _repo_readme(client, name)
+        excerpt = _markdown_excerpt(readme) or desc
+        meta = (
+            f"Stars: {repo.get('stargazers_count')} · Forks: {repo.get('forks_count')} · "
+            f"Language: {repo.get('language')} · License: {(repo.get('license') or {}).get('spdx_id')}"
+        )
+        body = _markdown_excerpt(readme, 4000)
+        return {
+            "url": html_url, "title": f"GitHub · {name}", "excerpt": excerpt,
+            "content": f"{body or desc}\n\n{desc}\n{meta}".strip(),
             "author": (repo.get("owner") or {}).get("login", ""),
             "published_at": parse_date(repo.get("created_at")),
             "external_id": name, "raw": json.dumps(repo, ensure_ascii=False)[:4000],
-        })
-    return out
+        }
+
+    rows = await asyncio.gather(*(one(repo) for repo in r.json().get("items", [])))
+    return [row for row in rows if row]
 
 
 # ---------------- orchestration ----------------

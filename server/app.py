@@ -297,14 +297,14 @@ def feed(
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     hot_only = category == "热榜"
-    include_hot = (
-        sort == "recent"
-        and not status
+    hot_allowed = (
+        not status
         and min_confidence == 0
         and min_importance == 0
         and not country
         and category in (None, "", "热榜")
     )
+    include_hot = hot_allowed and (hot_only or sort == "recent")
     story_payload: dict[str, Any] = {"stories": [], "total": 0}
     if not hot_only:
         story_payload = stories(
@@ -358,8 +358,40 @@ def feed(
             grouped.setdefault(item["platform"], []).append(item)
         for arr in grouped.values():
             hot_items.extend(arr if hot_only else arr[:1])
-    hot_entries = [{"kind": "hot", "item": item} for item in hot_items]
-    story_entries = [{"kind": "story", "story": s} for s in story_payload["stories"]]
+    hot_entries: list[dict[str, Any]] = []
+    for item in hot_items:
+        hot_entries.append({
+            "kind": "hot",
+            "id": item.get("id"),
+            "title": item.get("title") or "",
+            "summary": item.get("source") or "",
+            "category": "热榜",
+            "status": "hot",
+            "confidence": None,
+            "importance": None,
+            "published_at": item.get("last_seen"),
+            "url": item.get("url") or "",
+            "external": True,
+            "source_names": [item.get("platform_name") or "热榜"],
+            "hot": item,
+        })
+    story_entries: list[dict[str, Any]] = []
+    for s in story_payload["stories"]:
+        story_entries.append({
+            "kind": "story",
+            "id": s.get("id"),
+            "title": s.get("title_zh") or s.get("title") or "",
+            "summary": s.get("summary_zh") or s.get("summary") or "",
+            "category": s.get("category") or "",
+            "status": s.get("status") or "",
+            "confidence": s.get("confidence"),
+            "importance": s.get("importance"),
+            "published_at": s.get("first_published_at") or s.get("first_seen"),
+            "url": f"/story/{s.get('id')}",
+            "external": False,
+            "source_names": s.get("source_names") or [],
+            "story": s,
+        })
     entries = hot_entries + story_entries if include_hot else story_entries
     total = int(story_payload["total"]) + len(hot_items)
     return {
@@ -371,17 +403,19 @@ def feed(
 
 
 @app.get("/api/digest")
-def digest_view(period: str = "daily") -> dict[str, Any]:
+def digest_view(period: str = "daily", date: str | None = None) -> dict[str, Any]:
     try:
-        return digest.build_digest(period)
+        return digest.build_digest(period, date)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 
 
 @app.get("/api/digest/prompt")
-def digest_prompt(period: str = "daily") -> PlainTextResponse:
+def digest_prompt(period: str = "daily", date: str | None = None) -> PlainTextResponse:
     try:
-        return PlainTextResponse(digest.build_prompt(period), media_type="text/plain; charset=utf-8")
+        return PlainTextResponse(
+            digest.build_prompt(period, date), media_type="text/plain; charset=utf-8"
+        )
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 

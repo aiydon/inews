@@ -275,9 +275,23 @@ export type HotFeedItem = {
   times_seen: number;
 };
 
+export type FeedEntryCommon = {
+  id: number;
+  title: string;
+  summary: string;
+  category: string;
+  status: string;
+  confidence: number | null;
+  importance: number | null;
+  published_at: string | null;
+  url: string;
+  external: boolean;
+  source_names: string[];
+};
+
 export type FeedEntry =
-  | { kind: "story"; story: Story }
-  | { kind: "hot"; item: HotFeedItem };
+  | (FeedEntryCommon & { kind: "story"; story: Story })
+  | (FeedEntryCommon & { kind: "hot"; hot: HotFeedItem });
 
 export type FeedResponse = {
   items: FeedEntry[];
@@ -312,10 +326,14 @@ export type DigestSection = {
 
 export type DigestData = {
   period: "daily" | "weekly";
+  date: string;
   label: string;
+  range_label: string;
   window_hours: number;
   start: string;
   end: string;
+  start_date: string;
+  end_date: string;
   generated_at: string;
   story_count: number;
   eligible_count: number;

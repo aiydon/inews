@@ -2,8 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { geoDistance, geoGraticule10, geoInterpolate, geoNaturalEarth1, geoOrthographic, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import worldData from "world-atlas/countries-110m.json";
-import { timeAgo, useApi } from "../api";
-import { Link, StatusBadge } from "../components";
+import { useApi } from "../api";
 
 type CountryPoint = {
   code: string;
@@ -251,21 +250,6 @@ export default function WorldStrip({
               </button>
             ))}
           </div>
-          {data.stories.length > 0 && (
-            <div className="world-strip-stories">
-              <span className="mono k">全球报道</span>
-              {data.stories.slice(0, 3).map((s) => (
-                <Link key={s.id} to={`/story/${s.id}`} className="world-strip-story">
-                  <span>{s.title_zh || s.title}</span>
-                  <StatusBadge
-                    status={s.status as "verified" | "mostly" | "disputed" | "unverified"}
-                    solo={s.source_count <= 1}
-                  />
-                  <em>{s.countries.join(" / ")} · {timeAgo(s.first_published_at)}</em>
-                </Link>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </section>

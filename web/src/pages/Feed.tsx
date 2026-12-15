@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Bootstrap,
+  FeedEntry,
   FeedResponse,
-  HotFeedItem,
   num,
   timeAgo,
   useApi,
@@ -29,29 +29,43 @@ function initialScore(name: string): number {
   return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
 }
 
-function HotFeedRow({ item }: { item: HotFeedItem }) {
+function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
+  const item = entry.hot;
   const heatNumber = Number(item.heat);
   const heat = item.heat
     ? Number.isFinite(heatNumber)
       ? num(heatNumber)
       : item.heat
     : "";
-  const meta = [
-    item.source,
-    heat ? `热度 ${heat}` : "实时热榜",
-    item.times_seen > 1 ? `持续 ${item.times_seen} 次` : "",
-    item.heat ? timeAgo(item.last_seen) : "",
-  ].filter(Boolean).join(" · ");
   return (
-    <a className="feed-hot-row" href={item.url} target="_blank" rel="noreferrer">
-      <span className="feed-hot-platform">{item.platform_name}</span>
-      <span className="hot-rank">{String(item.rank).padStart(2, "0")}</span>
-      <div className="feed-hot-main">
-        <b>{item.title}</b>
-        <span>{meta}</span>
+    <article className="story-card feed-hot-card">
+      <div className="card-body">
+        <div className="card-top">
+          <span className="stamp status-hot stamp-sm">
+            <span className="dot" />
+            热榜
+          </span>
+          <span className="cat">{item.platform_name}</span>
+          <span className="sep">/</span>
+          <span className="time">{timeAgo(entry.published_at)}</span>
+          {item.times_seen > 1 && <span className="cat">持续 {item.times_seen} 次</span>}
+        </div>
+        <a className="card-title" href={entry.url} target="_blank" rel="noreferrer">
+          {entry.title}
+        </a>
+        {entry.summary && <p className="card-summary">{entry.summary}</p>}
+        <div className="card-meta">
+          <span className="sources">{entry.source_names.join(" · ")}</span>
+          {item.rank > 0 && <span className="meta-item">第 {item.rank} 位</span>}
+          {heat && (
+            <span className="meta-item">
+              热度 <b>{heat}</b>
+            </span>
+          )}
+          <span className="meta-item">外链 ↗</span>
+        </div>
       </div>
-      <span className="hot-arrow">↗</span>
-    </a>
+    </article>
   );
 }
 
@@ -218,7 +232,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           entry.kind === "story" ? (
             <StoryCard key={`story-${entry.story.id}`} story={entry.story} />
           ) : (
-            <HotFeedRow key={`hot-${entry.item.id}`} item={entry.item} />
+            <HotFeedRow key={`hot-${entry.hot.id}`} entry={entry} />
           ),
         )}
       </div>

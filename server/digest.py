@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from collections import Counter
+from datetime import UTC, datetime, time, timedelta
+from datetime import date as day_cls
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from . import db, wordcloud
+from . import db
 
 PERIODS = {
     "daily": ("每日", 24),
     "weekly": ("每周", 24 * 7),
 }
+TZ = ZoneInfo("Asia/Shanghai")
 CATEGORY_TOPIC = {
     "模型发布": "AI",
     "产品应用": "AI",
@@ -26,14 +30,15 @@ HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
 )) """
 
 PROMPT_TEMPLATE = """你是中文新闻短视频策划/编导。
-输入是本接口返回的 JSON digest(period={period}, label={label}),其中 sections 已按主题归类,每条包含标题、摘要、关键声明 claims、来源和链接。
+数据来源接口：GET {api_url}
+输入是接口返回的 JSON digest(period={period}, date={date}, range={range_label}),其中 sections 已按主题归类,每条包含标题、摘要、关键声明 claims、来源和链接。
 请把该时段新闻制作成一条 60-90 秒中文竖屏视频脚本。要求:
 1. 只使用 digest 中的事件和 claims;不要补充外部事实;不要把 unverified 内容说成确定事实。
 2. 按 sections 的主题归类,从每个主题挑选重要事件;总事件数 5-8 个,优先 verified 和重要度高的条目。
 3. 每条包含:主题、标题、1-2 句口播文案、画面建议、来源名称;数字、日期、公司名、模型名必须与输入一致。
 4. 开头 3 秒给出最强钩子,结尾用一句话总结;语言自然、口语化、适合 TTS;不要标题党。
 5. 输出严格 JSON,不要 Markdown 代码围栏或额外解释:
-{"title":"...","duration_sec":75,"hook":"...","segments":[{"topic":"...","headline":"...","voiceover":"...","visual":"...","sources":["..."],"story_ids":[1]}],"sources":[{"name":"...","url":"..."}]}
+{{"title":"...","duration_sec":75,"hook":"...","segments":[{{"topic":"...","headline":"...","voiceover":"...","visual":"...","sources":["..."],"story_ids":[1]}}],"sources":[{{"name":"...","url":"..."}}]}}
 6. 只能在 sources 中引用 digest 提供的来源,不要编造链接。"""
 
 
@@ -44,10 +49,50 @@ def normalize_period(period: str) -> str:
     return period
 
 
-def build_prompt(period: str = "daily") -> str:
+def _window(period: str, date: str | None = None) -> dict[str, Any]:
     period = normalize_period(period)
-    label, hours = PERIODS[period]
-    return PROMPT_TEMPLATE.replace("{period}", period).replace("{label}", label)
+    _, hours = PERIODS[period]
+    if date:
+        try:
+            anchor = day_cls.fromisoformat(date)
+        except ValueError as exc:
+            raise ValueError("date must be YYYY-MM-DD") from exc
+    else:
+        anchor = datetime.now(TZ).date()
+    if period == "daily":
+        start_day = anchor
+        end_day = anchor + timedelta(days=1)
+    else:
+        start_day = anchor - timedelta(days=anchor.weekday())
+        end_day = start_day + timedelta(days=7)
+    start_local = datetime.combine(start_day, time.min, tzinfo=TZ)
+    end_local = datetime.combine(end_day, time.min, tzinfo=TZ)
+    start_utc = start_local.astimezone(UTC)
+    end_utc = end_local.astimezone(UTC)
+    last_day = end_day - timedelta(days=1)
+    label = start_day.isoformat() if period == "daily" else f"{start_day.isoformat()} ~ {last_day.isoformat()}"
+    return {
+        "period": period,
+        "anchor": anchor,
+        "start_day": start_day,
+        "end_day": last_day,
+        "start_utc": start_utc,
+        "end_utc": end_utc,
+        "hours": hours,
+        "label": label,
+    }
+
+
+def build_prompt(period: str = "daily", date: str | None = None) -> str:
+    win = _window(period, date)
+    api_url = f"/api/digest?period={win['period']}&date={win['anchor'].isoformat()}"
+    return (
+        PROMPT_TEMPLATE
+        .replace("{api_url}", api_url)
+        .replace("{period}", win["period"])
+        .replace("{date}", win["anchor"].isoformat())
+        .replace("{range_label}", win["label"])
+    )
 
 
 def _topic_for(keywords: list[Any], category: str) -> str:
@@ -68,11 +113,12 @@ def _source_names(raw: str | None) -> list[str]:
     return [x for x in (raw or "").split("|") if x]
 
 
-def build_digest(period: str = "daily") -> dict[str, Any]:
-    period = normalize_period(period)
-    label, hours = PERIODS[period]
-    now = datetime.now(UTC)
-    cutoff = (now - timedelta(hours=hours)).isoformat(timespec="seconds")
+def build_digest(period: str = "daily", date: str | None = None) -> dict[str, Any]:
+    win = _window(period, date)
+    period = win["period"]
+    _, hours = PERIODS[period]
+    start_iso = win["start_utc"].isoformat(timespec="seconds")
+    end_iso = win["end_utc"].isoformat(timespec="seconds")
     conn = db.connect()
     try:
         rows = conn.execute(
@@ -91,19 +137,21 @@ def build_digest(period: str = "daily") -> dict[str, Any]:
                 )) AS source_names
             FROM stories s
             WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
+              AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)<?
               AND s.status IN ('verified','mostly')
               AND {HIDE_PURE_ARXIV}
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
                      importance DESC,
                      COALESCE(NULLIF(s.first_published_at,''), s.first_seen) DESC
             LIMIT 160""",
-            (cutoff,),
+            (start_iso, end_iso),
         ).fetchall()
         eligible = conn.execute(
             f"""SELECT COUNT(*) FROM stories s
             WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
+              AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)<?
               AND s.status IN ('verified','mostly') AND {HIDE_PURE_ARXIV}""",
-            (cutoff,),
+            (start_iso, end_iso),
         ).fetchone()[0]
 
         max_total = 18 if period == "daily" else 32
@@ -160,19 +208,31 @@ def build_digest(period: str = "daily") -> dict[str, Any]:
     ]
     sections.sort(key=lambda s: (-s["importance"], -len(s["stories"]), s["topic"]))
 
-    top_words = wordcloud.build_wordcloud(hours=hours, limit=25).get("terms", [])
+    kw_counts: Counter[str] = Counter()
+    for story in selected:
+        for keyword in story["keywords"]:
+            kw_counts[keyword] += 1
+    top_words = [
+        {"term": term, "weight": count, "count": count}
+        for term, count in kw_counts.most_common(25)
+    ]
+    anchor_date = win["anchor"].isoformat()
     return {
         "period": period,
-        "label": label,
+        "date": anchor_date,
+        "label": win["label"],
+        "range_label": win["label"],
         "window_hours": hours,
-        "start": cutoff,
-        "end": now.isoformat(timespec="seconds"),
+        "start": start_iso,
+        "end": end_iso,
+        "start_date": win["start_day"].isoformat(),
+        "end_date": win["end_day"].isoformat(),
         "generated_at": db.now(),
         "story_count": len(selected),
         "eligible_count": eligible,
         "sections": sections,
         "keywords": top_words,
-        "api_url": f"/api/digest?period={period}",
-        "prompt_url": f"/api/digest/prompt?period={period}",
-        "prompt": build_prompt(period),
+        "api_url": f"/api/digest?period={period}&date={anchor_date}",
+        "prompt_url": f"/api/digest/prompt?period={period}&date={anchor_date}",
+        "prompt": build_prompt(period, anchor_date),
     }
