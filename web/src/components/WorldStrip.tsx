@@ -18,6 +18,7 @@ type CountryPoint = {
 type WorldStory = {
   id: number;
   title: string;
+  title_zh?: string;
   status: string;
   confidence: number;
   source_count: number;
@@ -260,7 +261,7 @@ export default function WorldStrip({
               <span className="mono k">GLOBAL STORIES</span>
               {data.stories.slice(0, 2).map((s) => (
                 <Link key={s.id} to={`/story/${s.id}`} className="world-strip-story">
-                  <span>{s.title}</span>
+                  <span>{s.title_zh || s.title}</span>
                   <StatusBadge
                     status={s.status as "verified" | "mostly" | "disputed" | "unverified"}
                     solo={s.source_count <= 1}

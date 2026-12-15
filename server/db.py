@@ -71,7 +71,9 @@ CREATE INDEX IF NOT EXISTS idx_items_pub ON items(published_at);
 CREATE TABLE IF NOT EXISTS stories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
+  title_zh TEXT DEFAULT '',
   summary TEXT DEFAULT '',
+  summary_zh TEXT DEFAULT '',
   category TEXT DEFAULT '其他',
   status TEXT NOT NULL DEFAULT 'unverified',
   confidence INTEGER NOT NULL DEFAULT 0,
@@ -87,7 +89,8 @@ CREATE TABLE IF NOT EXISTS stories (
   first_seen TEXT NOT NULL,
   first_published_at TEXT DEFAULT '',
   updated_at TEXT NOT NULL,
-  verified_at TEXT
+  verified_at TEXT,
+  translated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_stories_updated ON stories(updated_at);
 
@@ -249,7 +252,7 @@ SEED_KEYWORDS = [
     ("选举", "政治"),
     ("外交", "政治"),
     ("立法", "政治"),
-    ("军事", "政治"),
+    ("军事", "顶层主题"),
     ("公共治理", "政治"),
     ("经济", "顶层主题"),
     ("金融市场", "经济"),
@@ -297,9 +300,26 @@ SEED_KEYWORDS = [
     ("人口", "社会"),
     ("城市", "社会"),
     ("公共安全", "社会"),
+    ("区域", "顶层主题"),
+    ("山东", "区域"),
+    ("济南", "区域"),
+    ("北京", "区域"),
+    ("上海", "区域"),
+    ("广东", "区域"),
+    ("广州", "区域"),
+    ("深圳", "区域"),
+    ("国防", "军事"),
+    ("军队", "军事"),
+    ("军工", "军事"),
+    ("武器装备", "军事"),
+    ("国防预算", "军事"),
+    ("国际冲突", "军事"),
+    ("核武器", "军事"),
+    ("军事演习", "军事"),
+    ("军售", "军事"),
 ]
 
-ROOT_TERMS = ("AI", "数学", "政治", "经济", "文化", "科技", "科学", "社会")
+ROOT_TERMS = ("AI", "数学", "政治", "经济", "文化", "科技", "科学", "社会", "区域", "军事")
 
 # root term -> derived children
 KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
@@ -313,7 +333,7 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
         "反问题", "mathematics", "inverse problem", "统计学", "统计", "statistics",
         "数值计算", "优化理论", "偏微分方程", "概率论", "图论", "算子理论",
     ),
-    "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "军事", "公共治理"),
+    "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "公共治理"),
     "经济": (
         "招聘就业", "招聘", "就业", "hiring", "jobs", "recruiting",
         "金融市场", "创业投资", "消费", "供应链", "货币政策", "房地产",
@@ -322,6 +342,8 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人", "计算机"),
     "科学": ("物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑"),
     "社会": ("教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全"),
+    "区域": ("山东", "济南", "北京", "上海", "广东", "广州", "深圳"),
+    "军事": ("国防", "军队", "军工", "武器装备", "国防预算", "国际冲突", "核武器", "军事演习", "军售"),
 }
 
 # kind: rss | html_links | markdown_updates | hackernews | arxiv | github
@@ -647,6 +669,60 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://arxiv.org/list/stat/recent", "lang": "en", "is_primary": 1,
         "weight": 0.75, "topic": "数学", "max_items": 20,
     },
+    {
+        "key": "gnews_shandong", "name": "地区观察 · 山东/济南", "kind": "rss",
+        "url": "https://news.google.com/rss/search?q=%E6%B5%8E%E5%8D%97%20OR%20%E5%B1%B1%E4%B8%9C%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+        "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
+        "weight": 0.55, "topic": "区域", "max_items": 12,
+    },
+    {
+        "key": "gnews_beijing", "name": "地区观察 · 北京", "kind": "rss",
+        "url": "https://news.google.com/rss/search?q=%E5%8C%97%E4%BA%AC%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+        "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
+        "weight": 0.55, "topic": "区域", "max_items": 12,
+    },
+    {
+        "key": "gnews_shanghai", "name": "地区观察 · 上海", "kind": "rss",
+        "url": "https://news.google.com/rss/search?q=%E4%B8%8A%E6%B5%B7%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+        "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
+        "weight": 0.55, "topic": "区域", "max_items": 12,
+    },
+    {
+        "key": "gnews_south", "name": "地区观察 · 广东/广州/深圳", "kind": "rss",
+        "url": "https://news.google.com/rss/search?q=%E5%B9%BF%E4%B8%9C%20OR%20%E5%B9%BF%E5%B7%9E%20OR%20%E6%B7%B1%E5%9C%B3%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+        "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
+        "weight": 0.55, "topic": "区域", "max_items": 12,
+    },
+    {
+        "key": "thepaper", "name": "澎湃新闻", "kind": "rss",
+        "url": "https://rsshub.ktachibana.party/thepaper/channel/25950",
+        "home": "https://www.thepaper.cn/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "其他", "max_items": 15,
+    },
+    {
+        "key": "kr36", "name": "36氪", "kind": "rss",
+        "url": "https://rsshub.ktachibana.party/36kr/newsflashes",
+        "home": "https://36kr.com/", "lang": "zh", "is_primary": 0,
+        "weight": 0.6, "topic": "其他", "max_items": 20,
+    },
+    {
+        "key": "guancha", "name": "观察者网", "kind": "rss",
+        "url": "https://rsshub.rssforever.com/guancha/headline",
+        "home": "https://www.guancha.cn/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "军事", "max_items": 20,
+    },
+    {
+        "key": "twz", "name": "The War Zone", "kind": "rss",
+        "url": "https://www.twz.com/feed",
+        "home": "https://www.twz.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.65, "topic": "军事", "max_items": 15,
+    },
+    {
+        "key": "defensenews", "name": "Defense News", "kind": "rss",
+        "url": "https://www.defensenews.com/arc/outboundfeeds/rss/",
+        "home": "https://www.defensenews.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.65, "topic": "军事", "max_items": 10,
+    },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -670,6 +746,9 @@ SOURCE_COUNTRY = {
     "quanta": "US", "sciencenews": "US", "ars_science": "US", "techmeme": "US",
     "zhihu_rss_hot": "CN", "github_blog": "US", "github_changelog": "US",
     "arxiv_cs": "US", "arxiv_math": "US", "arxiv_stat": "US",
+    "gnews_shandong": "CN", "gnews_beijing": "CN", "gnews_shanghai": "CN",
+    "gnews_south": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
+    "twz": "US", "defensenews": "US",
 }
 
 
@@ -784,14 +863,32 @@ def seed(conn: sqlite3.Connection) -> None:
     scols = {r[1] for r in conn.execute("PRAGMA table_info(stories)")}
     if "first_published_at" not in scols:
         conn.execute("ALTER TABLE stories ADD COLUMN first_published_at TEXT DEFAULT ''")
+    if "title_zh" not in scols:
+        conn.execute("ALTER TABLE stories ADD COLUMN title_zh TEXT DEFAULT ''")
+    if "summary_zh" not in scols:
+        conn.execute("ALTER TABLE stories ADD COLUMN summary_zh TEXT DEFAULT ''")
+    if "translated_at" not in scols:
+        conn.execute("ALTER TABLE stories ADD COLUMN translated_at TEXT")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_stories_first_published ON stories(first_published_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stories_translated ON stories(translated_at)"
     )
     conn.execute(
         """UPDATE stories SET first_published_at=COALESCE(
              (SELECT MIN(COALESCE(NULLIF(i.published_at,''), stories.first_seen))
               FROM items i WHERE i.story_id=stories.id), first_seen)
            WHERE COALESCE(first_published_at,'')=''"""
+    )
+    conn.execute(
+        "UPDATE stories SET summary='' WHERE lower(trim(summary)) IN ('null','none','undefined')"
+    )
+    conn.execute(
+        "UPDATE stories SET summary_zh='' WHERE lower(trim(summary_zh)) IN ('null','none','undefined')"
+    )
+    conn.execute(
+        "UPDATE items SET excerpt='' WHERE lower(trim(excerpt)) IN ('null','none','undefined')"
     )
     ts = now()
     conn.executemany(
@@ -811,7 +908,7 @@ def seed(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE keywords SET tier='derived' WHERE COALESCE(tier,'')=''")
     conn.executemany("DELETE FROM sources WHERE key=?", [
         ("xinhua_politics",), ("xinhua_economy",), ("xinhua_culture",),
-        ("xinhua_tech",), ("thepaper",), ("zhipu_research",),
+        ("xinhua_tech",), ("zhipu_research",),
     ])
     for s in SEED_SOURCES:
         topic = s.get("topic", "AI")

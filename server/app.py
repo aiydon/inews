@@ -212,8 +212,11 @@ def stories(
         )""")
         args.append(country)
     if q:
-        where.append("(s.title LIKE ? OR s.summary LIKE ?)")
-        args += [f"%{q}%"] * 2
+        where.append(
+            "(s.title LIKE ? OR s.summary LIKE ? OR COALESCE(s.title_zh,'') LIKE ?"
+            " OR COALESCE(s.summary_zh,'') LIKE ?)"
+        )
+        args += [f"%{q}%"] * 4
     where.append(HIDE_PURE_GITHUB)
     if not category and not keyword and not q:
         where.append(HIDE_PURE_ARXIV)
@@ -455,7 +458,7 @@ def world() -> dict[str, Any]:
                ORDER BY items DESC, src.name"""
         ).fetchall()
         story_rows = conn.execute(
-            """SELECT s.id, s.title, s.status, s.confidence, s.source_count, s.heat,
+            """SELECT s.id, s.title, s.title_zh, s.status, s.confidence, s.source_count, s.heat,
                       s.first_published_at, GROUP_CONCAT(DISTINCT src.country) codes
                FROM stories s
                JOIN items i ON i.story_id=s.id
@@ -719,10 +722,11 @@ def search(q: str = Query(min_length=1), limit: int = 20) -> dict[str, Any]:
     conn = db.connect()
     try:
         rows = conn.execute(
-            LIST_SQL + """ WHERE s.title LIKE ? OR s.summary LIKE ? OR EXISTS (
-              SELECT 1 FROM claims c WHERE c.story_id=s.id AND c.text LIKE ?)
+            LIST_SQL + """ WHERE s.title LIKE ? OR s.summary LIKE ?
+              OR COALESCE(s.title_zh,'') LIKE ? OR COALESCE(s.summary_zh,'') LIKE ?
+              OR EXISTS (SELECT 1 FROM claims c WHERE c.story_id=s.id AND c.text LIKE ?)
               ORDER BY s.heat DESC LIMIT ?""",
-            (f"%{q}%", f"%{q}%", f"%{q}%", limit),
+            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", limit),
         ).fetchall()
         return {"stories": [_story(r) for r in rows]}
     finally:

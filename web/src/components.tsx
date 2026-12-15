@@ -1,6 +1,6 @@
 import React from "react";
 import type { Story } from "./api";
-import { timeAgo } from "./api";
+import { storySummary, storyTitle, timeAgo } from "./api";
 
 export const STATUS_LABEL: Record<string, string> = {
   verified: "已核实",
@@ -73,9 +73,9 @@ export function StoryCard({ story }: { story: Story }) {
           <WashFlag risk={story.wash_risk} detail={story.wash_detail} />
         </div>
         <Link to={`/story/${story.id}`} className="card-title">
-          {story.title}
+          {storyTitle(story)}
         </Link>
-        {story.summary && <p className="card-summary">{story.summary}</p>}
+        {storySummary(story) && <p className="card-summary">{storySummary(story)}</p>}
         <div className="card-meta">
           <span className="sources">
             {story.source_names.slice(0, 3).join(" · ")}

@@ -1,5 +1,13 @@
 import React, { useState } from "react";
-import { Bootstrap, Story as StoryT, nextRunText, timeAgo, useApi } from "../api";
+import {
+  Bootstrap,
+  Story as StoryT,
+  nextRunText,
+  storySummary,
+  storyTitle,
+  timeAgo,
+  useApi,
+} from "../api";
 import { Empty, Link, Loading, StatusBadge, navigate } from "../components";
 import WorldStrip from "../components/WorldStrip";
 
@@ -16,8 +24,8 @@ function OverviewRow({ story }: { story: StoryT }) {
     <Link to={`/story/${story.id}`} className="overview-row">
       <StatusBadge status={story.status} small solo={story.source_count <= 1} />
       <div className="overview-row-main">
-        <b>{story.title}</b>
-        <p>{story.summary}</p>
+        <b>{storyTitle(story)}</b>
+        <p>{storySummary(story)}</p>
         <span>
           {story.source_count} 个来源 · {timeAgo(story.first_published_at || story.first_seen)}
           · 可信度 {story.confidence}

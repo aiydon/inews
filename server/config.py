@@ -38,6 +38,7 @@ BUDGET_STOP_CNY = float(os.getenv("BUDGET_STOP_CNY", "85"))
 CYCLE_INTERVAL_MIN = int(os.getenv("CYCLE_INTERVAL_MIN", "30"))
 MAX_VERIFY_PER_CYCLE = int(os.getenv("MAX_VERIFY_PER_CYCLE", "12"))
 MAX_REPOS_PER_CYCLE = int(os.getenv("MAX_REPOS_PER_CYCLE", "3"))
+MAX_TRANSLATE_PER_CYCLE = int(os.getenv("MAX_TRANSLATE_PER_CYCLE", "80"))
 PORT = int(os.getenv("PORT", "8791"))
 
 # CNY per 1M tokens, from the model catalog (deepseek-flash).

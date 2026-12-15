@@ -53,6 +53,21 @@ RSS_MIRRORS: dict[str, tuple[str, ...]] = {
         "https://rsshub.ktachibana.party/zhihu/hot/total",
         "https://rsshub.liumingye.cn/zhihu/hot/total",
     ),
+    "thepaper": (
+        "https://rsshub.ktachibana.party/thepaper/channel/25950",
+        "https://rsshub.liumingye.cn/thepaper/channel/25950",
+        "https://rsshub.rssforever.com/thepaper/channel/25950",
+    ),
+    "kr36": (
+        "https://rsshub.ktachibana.party/36kr/newsflashes",
+        "https://rsshub.rssforever.com/36kr/newsflashes",
+        "https://rsshub.liumingye.cn/36kr/newsflashes",
+    ),
+    "guancha": (
+        "https://rsshub.rssforever.com/guancha/headline",
+        "https://rsshub.ktachibana.party/guancha/headline",
+        "https://rsshub.liumingye.cn/guancha/headline",
+    ),
 }
 
 _AI_RE = re.compile(
@@ -64,6 +79,9 @@ _AI_RE = re.compile(
 
 _TOPIC_TERMS: list[str] = []
 _LATIN_TERM = re.compile(r"^[A-Za-z0-9 .+_-]+$")
+GNEWS_NOISE = re.compile(
+    r"采购|招标|中标|遴选|公示|资格证|证书|恢复开馆|开馆公告|关于.{0,24}(通知|公告|公示)"
+)
 
 
 def load_topic_terms() -> None:
@@ -114,6 +132,8 @@ def clean_text(s: str | None, limit: int = 1200) -> str:
     s = re.sub(r"<[^>]+>", " ", s)
     s = html.unescape(s)
     s = re.sub(r"\s+", " ", s).strip()
+    if s.lower() in {"null", "none", "undefined"}:
+        return ""
     return s[:limit]
 
 
@@ -201,7 +221,17 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
         title = e.get("title", "")
         link = e.get("link", "")
         summary = e.get("summary", "") or e.get("description", "")
-        if not link:
+        source_meta = e.get("source")
+        source_title = source_meta.get("title", "") if isinstance(source_meta, dict) else ""
+        if source["key"].startswith("gnews_") and source_title:
+            suffix = f" - {source_title}"
+            if title.endswith(suffix):
+                title = title[: -len(suffix)].strip()
+        if source["key"].startswith("gnews_") and GNEWS_NOISE.search(title):
+            continue
+        if source["key"].startswith("gnews_"):
+            summary = ""
+        if not link or not title:
             continue
         published = parse_date(e.get("published") or e.get("updated") or e.get("created_parsed"))
         try:
@@ -218,7 +248,7 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
                 break
         out.append({
             "url": link, "title": title, "excerpt": summary, "content": content,
-            "author": e.get("author", ""), "published_at": published,
+            "author": e.get("author", "") or source_title, "published_at": published,
             "external_id": e.get("id", ""),
         })
     return out

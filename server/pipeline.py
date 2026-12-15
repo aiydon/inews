@@ -4,7 +4,7 @@ import asyncio
 import json
 import traceback
 
-from . import cluster, config, db, ingest, llm, repo_verify, verify
+from . import cluster, config, db, ingest, llm, repo_verify, translate, verify
 
 
 async def _verify_many(stories: list[dict]) -> tuple[int, list[dict]]:
@@ -118,6 +118,12 @@ async def run_cycle() -> dict:
 
         # Recompute heat after new items.
         await asyncio.to_thread(cluster.run_clustering)
+        try:
+            stats["translate"] = await translate.translate_pending()
+        except llm.BudgetExceeded:
+            stats["translate"] = {"skipped": "budget"}
+        except Exception as e:
+            stats["translate"] = {"error": str(e)[:200]}
     except llm.BudgetExceeded as e:
         status = "budget_stop"
         error = str(e)

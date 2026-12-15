@@ -273,7 +273,8 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
 
         cost_after = _story_cost(sid)
         conn.execute(
-            """UPDATE stories SET title=?,summary=?,category=?,status=?,confidence=?,wash_risk=?,
+            """UPDATE stories SET title=?,summary=?,title_zh='',summary_zh='',translated_at=NULL,
+               category=?,status=?,confidence=?,wash_risk=?,
                wash_detail=?,keywords_json=?,verified_at=?,cost_cny=cost_cny+? WHERE id=?""",
             (title, summary, category, status, confidence, wash_risk, wash_detail,
              json.dumps(kws, ensure_ascii=False), db.now(), max(0.0, cost_after - cost_before), sid),

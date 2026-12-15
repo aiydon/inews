@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 export type Story = {
   id: number;
   title: string;
+  title_zh: string;
   summary: string;
+  summary_zh: string;
   category: string;
   status: "verified" | "mostly" | "disputed" | "unverified";
   confidence: number;
@@ -257,6 +259,14 @@ export function useApi<T>(path: string | null, pollMs = 0): {
   }, [path, pollMs, tick]);
 
   return { data, error, reload: () => setTick((x) => x + 1) };
+}
+
+export function storyTitle(story: Pick<Story, "title" | "title_zh">): string {
+  return story.title_zh || story.title;
+}
+
+export function storySummary(story: Pick<Story, "summary" | "summary_zh">): string {
+  return story.summary_zh || story.summary || "";
 }
 
 export function timeAgo(iso: string | null | undefined): string {

@@ -67,6 +67,7 @@ flowchart LR
 - **事件存在冲突**：任一重要声明被可定位的冲突证据否定；或仓库核查否定关键声明。
 - **洗稿降权**：跨源正文最高重合 ≥55% → 可信度封顶 55，「已核实」降为「基本可信」。
 - **重要度**：0–100 综合分 = 可信度 30% + 独立来源广度 20% + 一手信源 15% + 报道规模 10% + 核实状态 15% + 72 小时时效 10%；冲突事件再乘 0.75。卡片、详情与总览均展示，信息流可按「重要优先」排序。
+- **中文翻译**：只在每轮最后执行；仅对标题/摘要中非中文的字段分批翻译并缓存到 `title_zh / summary_zh / translated_at`，已验证过的中文事件直接标记，不重复调用模型。原文标题、引文和来源保持不动，便于核查。
 
 模型输出 `title / summary / claims / contradictions / tags`；`summary` 与字段只作为素材，最终 `status`、`confidence` 由上述规则计算。
 
@@ -77,9 +78,11 @@ flowchart LR
 | 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS） |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Science News、Quanta、Techmeme、Hacker News |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客 |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜（RSSHub 公共实例，失败自动切换镜像） |
+| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像） |
+| 中国 · 地区关注 | 地区观察 RSS：山东/济南、北京、上海、广东/广州/深圳 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
+| 军事 | 观察者网、The War Zone、Defense News |
 | 政治 | NPR 政治、Politico 政治、中国新闻网国际、环球时报 |
 | 经济 | NPR 商业、CNBC 经济、中国新闻网财经 |
 | 文化 | NPR 文化、Variety 娱乐、中国新闻网文化 |
@@ -88,7 +91,7 @@ flowchart LR
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
-补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
+补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
 
 ## 成本
 
@@ -96,6 +99,7 @@ flowchart LR
 - 每次调用写入 `llm_calls`：用途、引擎（`api` / `pi`）、输入/输出/缓存/推理 token、延迟、费用、关联事件。
 - 页面 `/cost`：总花费、今日、按用途、按事件、按引擎、最近流水、每日曲线。
 - 硬闸：`.env` 的 `BUDGET_STOP_CNY`（默认 85）达到后停止所有 LLM 调用；采集继续。总额度 `BUDGET_CNY=100`。
+- 翻译：每轮末尾最多处理 `MAX_TRANSLATE_PER_CYCLE`（默认 80）条未翻译事件，每批 10 条并缓存；仅翻译中文缺失的标题/摘要字段，预计单条成本远低于核查。
 - 事件详情页显示该事件累计核查成本；仓库卡片显示深查成本。
 
 实测单事件核查约 **¥0.002–0.007**；单个仓库 pi 深查约 **¥0.003**（小仓库）。按每 30 分钟一轮、每轮 12 个事件 + 3 个仓库估算，日成本约 **¥1–2**。前端不再展示预算进度条，只保留花费与流水。
@@ -104,7 +108,7 @@ flowchart LR
 
 关键词由后台维护，`/keywords` 只读展示为知识图谱；点击节点或右侧「继续联想」把信息流切到该词，属于纯前端筛选，不写库、不触发采集。
 
-图谱根主题：AI、数学、政治、经济、文化、科技、科学、社会。二级词覆盖 AI 技术/安全/产品、数学基础学科、政治制度与外交、经济金融与就业、文化内容形态、科技基础设施、科学学科、社会民生等 80+ 词条。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
+图谱根主题：AI、数学、政治、经济、文化、科技、科学、社会、区域、军事。二级词覆盖 AI 技术/安全/产品、数学基础学科、政治制度与外交、经济金融与就业、文化内容形态、科技基础设施、科学学科、社会民生、地方区域（山东/济南/北京/上海/广东/广州/深圳）和军事（国防/军队/军工/武器装备/国际冲突等）共 100+ 词条。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
 
 右侧「继续联想」同时提供两类结果：**图谱**（与当前节点共现的已收录词，点击可在图谱中继续跳转）和**候选**（事件中高频出现但尚未收录的标签，点击可直接筛选信息流）。关键词集合变化时，会一次性把新增关键词回填到历史事件标签中。
 
@@ -121,10 +125,11 @@ flowchart LR
 server/
   app.py          FastAPI + SPA 静态服务
   worker.py       后台循环（默认 30 分钟）
-  pipeline.py     单轮：采集 → 聚类 → 核查 → 仓库 → 入库
+  pipeline.py     单轮：采集 → 聚类 → 核查 → 仓库 → 翻译 → 入库
   ingest.py       RSS / HN / arXiv / GitHub / 官方页面解析
   cluster.py      事件聚类、热度、洗稿检测
   verify.py       声明抽取、引文落地、规则判定
+  translate.py    批量标题/摘要中文翻译与缓存
   repo_verify.py  GitHub 元数据、浅克隆、pi agent
   llm.py          DeepSeek API / pi 子进程、成本记账、预算闸
   db.py           SQLite schema、关键词与信源种子

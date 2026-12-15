@@ -5,6 +5,8 @@ import {
   fmtDate,
   money,
   num,
+  storySummary,
+  storyTitle,
   timeAgo,
   useApi,
 } from "../api";
@@ -129,8 +131,8 @@ export default function Story({ id }: { id: number }) {
             <WashFlag risk={s.wash_risk} detail={s.wash_detail} />
             <span className="time" title="合并前的最早发布时间">最初出现 {timeAgo(s.first_published_at || s.first_seen)}</span>
           </div>
-          <h1>{s.title}</h1>
-          {s.summary && <p className="story-dek">{s.summary}</p>}
+          <h1>{storyTitle(s)}</h1>
+          {storySummary(s) && <p className="story-dek">{storySummary(s)}</p>}
           <div className="story-sources-line">
             {uniqueSources.slice(0, 4).map((name) => <span key={name}>{name}</span>)}
             {uniqueSources.length > 4 && <span className="dim">+{uniqueSources.length - 4}</span>}
@@ -376,7 +378,7 @@ export default function Story({ id }: { id: number }) {
               <ul className="related">
                 {s.related.map((r) => (
                   <li key={r.id}>
-                    <Link to={`/story/${r.id}`}>{r.title}</Link>
+                    <Link to={`/story/${r.id}`}>{storyTitle(r)}</Link>
                     <span>{STATUS_LABEL[r.status]} · {timeAgo(r.updated_at)}</span>
                   </li>
                 ))}
