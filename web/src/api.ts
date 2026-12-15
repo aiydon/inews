@@ -103,6 +103,8 @@ export type Keyword = {
   term: string;
   enabled: number;
   note: string;
+  parent?: string;
+  tier?: string;
   created_at: string;
   hits?: number;
 };
@@ -149,6 +151,7 @@ export type Source = {
   lang: string;
   country: string;
   country_name?: string;
+  topic?: string;
   is_primary: number;
   weight: number;
   enabled: number;

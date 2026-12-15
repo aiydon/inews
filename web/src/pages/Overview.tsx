@@ -46,6 +46,14 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
   const next = nextRunText(boot?.last_run ?? null);
   const verified = boot?.stories.filter((s) => s.status === "verified" || s.status === "mostly").slice(0, 6) || [];
   const stats = boot?.stats;
+  const ranked = (boot?.stories ?? []).filter(
+    (s) => s.status === "verified" || s.status === "mostly",
+  );
+  const signalPool = (ranked.length ? ranked : (boot?.stories ?? []))
+    .slice()
+    .sort((a, b) => b.importance - a.importance);
+  const feature = signalPool[0];
+  const secondary = signalPool.slice(1, 3);
 
   return (
     <div className="overview-page">
@@ -79,6 +87,47 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
           <span>信源正常</span>
         </div>
       </div>
+
+      {feature && (
+        <div className="overview-signal">
+          <Link to={`/story/${feature.id}`} className="signal-feature">
+            <div className="signal-feature-top">
+              <span className="signal-kicker">
+                <i className={`signal-dot status-${feature.status}`} />
+                TOP SIGNAL
+              </span>
+              <span className="signal-cat">{feature.category}</span>
+              <span className="signal-time">{timeAgo(feature.first_published_at || feature.first_seen)}</span>
+            </div>
+            <h2>{storyTitle(feature)}</h2>
+            <p>{storySummary(feature)}</p>
+            <div className="signal-feature-meta">
+              <StatusBadge status={feature.status} small solo={feature.source_count <= 1} />
+              <span className="signal-score">
+                <b>{Math.round(feature.importance)}</b>
+                重要度
+              </span>
+              <span>{feature.source_count} 源</span>
+              <span>{feature.supported_count}/{feature.claim_count} 声明有据</span>
+              <span className="signal-read">阅读证据 →</span>
+            </div>
+          </Link>
+          <div className="signal-stack">
+            {secondary.map((s, idx) => (
+              <Link key={s.id} to={`/story/${s.id}`} className="signal-mini">
+                <span className="signal-rank">0{idx + 2}</span>
+                <div className="signal-mini-main">
+                  <span className="signal-mini-meta">
+                    {s.category} · 重要度 {Math.round(s.importance)} · {timeAgo(s.first_published_at || s.first_seen)}
+                  </span>
+                  <b>{storyTitle(s)}</b>
+                </div>
+                <span className="signal-arrow">↗</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="page-tabs" role="tablist">
         {TABS.map((t) => (

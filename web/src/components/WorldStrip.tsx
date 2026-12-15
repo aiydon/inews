@@ -259,7 +259,7 @@ export default function WorldStrip({
           {data.stories.length > 0 && (
             <div className="world-strip-stories">
               <span className="mono k">GLOBAL STORIES</span>
-              {data.stories.slice(0, 2).map((s) => (
+              {data.stories.slice(0, 3).map((s) => (
                 <Link key={s.id} to={`/story/${s.id}`} className="world-strip-story">
                   <span>{s.title_zh || s.title}</span>
                   <StatusBadge

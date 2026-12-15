@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bootstrap, money, nextRunText, useApi } from "./api";
+import { Bootstrap, money, nextRunText, storyTitle, useApi } from "./api";
 import { Link } from "./components";
 import Feed from "./pages/Feed";
 import Overview from "./pages/Overview";
@@ -66,6 +66,13 @@ export default function App() {
   const [menu, setMenu] = useState(false);
   const next = nextRunText(b?.last_run ?? null);
 
+  const topStory = b?.stories?.slice().sort((x, y) => y.importance - x.importance)[0];
+  const rootKeywords = b?.keywords?.filter(
+    (k) => k.enabled && (k.tier === "root" || !k.tier),
+  ) ?? [];
+  const sourceTotal = (b?.stats.sources_ok ?? 0) + (b?.stats.sources_error ?? 0);
+  const sourceHealth = sourceTotal > 0 ? Math.round(((b?.stats.sources_ok ?? 0) / sourceTotal) * 100) : 0;
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -75,6 +82,59 @@ export default function App() {
         </Link>
         <p className="side-dek">多源核查 · 证据优先</p>
         <SideNav active={active} />
+        {b && (
+          <div className="side-brief">
+            <div className="side-brief-head">
+              <span>LIVE PULSE</span>
+              <i className={`side-pulse-dot ${b.worker_live ? "on" : "off"}`} />
+            </div>
+            <div className="side-pulse-grid">
+              <div>
+                <b>{b.stats.verified_24h ?? "—"}</b>
+                <span>24h 已核实</span>
+              </div>
+              <div>
+                <b>{b.stats.new_24h ?? "—"}</b>
+                <span>24h 新事件</span>
+              </div>
+              <div>
+                <b>{b.stats.claims_supported ?? "—"}</b>
+                <span>声明有据</span>
+              </div>
+              <div>
+                <b>{b.stats.sources_ok ?? "—"}</b>
+                <span>信源在线</span>
+              </div>
+            </div>
+            <div className="side-meter" aria-label={`信源健康度 ${sourceHealth}%`}>
+              <i style={{ width: `${sourceHealth}%` }} />
+            </div>
+            <div className="side-meter-label">
+              <span>信源健康度</span>
+              <span>{sourceHealth}%</span>
+            </div>
+            {topStory && (
+              <Link to={`/story/${topStory.id}`} className="side-story">
+                <span className="side-story-kicker">TOP SIGNAL</span>
+                <b>{storyTitle(topStory)}</b>
+                <em>重要度 {Math.round(topStory.importance)} · {topStory.source_count} 源</em>
+              </Link>
+            )}
+            {rootKeywords.length > 0 && (
+              <div className="side-tags" aria-label="根主题">
+                {rootKeywords.map((k) => (
+                  <Link
+                    key={k.id}
+                    to={`/feed?keyword=${encodeURIComponent(k.term)}`}
+                    className="side-tag"
+                  >
+                    {k.term}
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className="side-runtime">
           <div className="side-runtime-line">
             <span className={`live ${b?.worker_live ? "on" : "off"}`}>
