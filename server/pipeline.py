@@ -4,7 +4,7 @@ import asyncio
 import json
 import traceback
 
-from . import cluster, config, db, ingest, llm, repo_verify, translate, verify
+from . import cluster, config, db, hotlist, ingest, llm, repo_verify, translate, verify
 
 
 async def _verify_many(stories: list[dict]) -> tuple[int, list[dict]]:
@@ -85,6 +85,10 @@ async def run_cycle() -> dict:
     try:
         ingest_stats = await ingest.ingest_all()
         stats["ingest"] = ingest_stats
+        try:
+            stats["hotlists"] = await hotlist.refresh()
+        except Exception as e:
+            stats["hotlists"] = {"error": str(e)[:200]}
         cluster_stats = await asyncio.to_thread(cluster.run_clustering)
         stats["cluster"] = cluster_stats
         stats["story_merge"] = await asyncio.to_thread(cluster.merge_similar_stories)

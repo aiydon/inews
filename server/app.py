@@ -377,6 +377,21 @@ def cost() -> dict[str, Any]:
         conn.close()
 
 
+@app.get("/api/hotlists")
+def hotlists() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        payload = _j(db.meta_get(conn, "hotlists_json", "{}"), {})
+        if not isinstance(payload, dict):
+            payload = {}
+        return {
+            "fetched_at": payload.get("fetched_at"),
+            "platforms": payload.get("platforms", []),
+        }
+    finally:
+        conn.close()
+
+
 @app.get("/api/hot-topics")
 def hot_topics() -> dict[str, Any]:
     conn = db.connect()

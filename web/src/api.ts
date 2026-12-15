@@ -202,6 +202,26 @@ export function nextRunText(run: Run | null): { time: string; hint: string } {
   return { time, hint: `约 ${Math.round(diff / 60)} 小时后` };
 }
 
+export type HotListItem = {
+  rank: number;
+  title: string;
+  url: string;
+  heat?: string;
+  source?: string;
+};
+
+export type HotListPlatform = {
+  key: string;
+  name: string;
+  items: HotListItem[];
+  error?: string;
+};
+
+export type HotLists = {
+  fetched_at: string | null;
+  platforms: HotListPlatform[];
+};
+
 export type HotTopic = {
   rank: number;
   id: string;
