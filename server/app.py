@@ -740,6 +740,14 @@ if config.WEB_DIST.exists():
         app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
 
+@app.get("/favicon.svg")
+def favicon() -> Any:
+    path = config.WEB_DIST / "favicon.svg"
+    if path.exists():
+        return FileResponse(path, media_type="image/svg+xml")
+    raise HTTPException(404, "favicon missing")
+
+
 @app.get("/{path:path}")
 def spa(path: str, request: Request):
     if path.startswith("api/"):

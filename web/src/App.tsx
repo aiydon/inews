@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bootstrap, money, nextRunText, storyTitle, useApi } from "./api";
+import { Bootstrap, money, nextRunText, useApi } from "./api";
 import { Link } from "./components";
 import Feed from "./pages/Feed";
 import Overview from "./pages/Overview";
@@ -16,6 +16,54 @@ function usePath() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   return path;
+}
+
+type Theme = "light" | "dark";
+
+function initialTheme(): Theme {
+  try {
+    const saved = window.localStorage.getItem("inews-theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // ignore storage access failures
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function ThemeIcon({ theme }: { theme: Theme }) {
+  return theme === "dark" ? (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20.2 15.2A8.3 8.3 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" />
+    </svg>
+  );
+}
+
+function ThemeToggle({
+  theme,
+  onToggle,
+  className,
+}: {
+  theme: Theme;
+  onToggle: () => void;
+  className?: string;
+}) {
+  const dark = theme === "dark";
+  return (
+    <button
+      type="button"
+      className={className || "theme-toggle"}
+      onClick={onToggle}
+      aria-label={dark ? "切换到浅色模式" : "切换到深色模式"}
+      title={dark ? "浅色模式" : "深色模式"}
+    >
+      <ThemeIcon theme={theme} />
+    </button>
+  );
 }
 
 const NAV = [
@@ -64,14 +112,21 @@ export default function App() {
       : norm.slice(1);
   const active = page === "story" ? "feed" : page;
   const [menu, setMenu] = useState(false);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const next = nextRunText(b?.last_run ?? null);
-
-  const topStory = b?.stories?.slice().sort((x, y) => y.importance - x.importance)[0];
-  const rootKeywords = b?.keywords?.filter(
-    (k) => k.enabled && (k.tier === "root" || !k.tier),
-  ) ?? [];
   const sourceTotal = (b?.stats.sources_ok ?? 0) + (b?.stats.sources_error ?? 0);
   const sourceHealth = sourceTotal > 0 ? Math.round(((b?.stats.sources_ok ?? 0) / sourceTotal) * 100) : 0;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem("inews-theme", theme);
+    } catch {
+      // ignore storage access failures
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    meta?.setAttribute("content", theme === "dark" ? "#12110d" : "#f4f1e8");
+  }, [theme]);
 
   return (
     <div className="app">
@@ -80,7 +135,10 @@ export default function App() {
           <span className="brand-cn">inews</span>
           <span className="brand-en">EVIDENCE FIRST</span>
         </Link>
-        <p className="side-dek">多源核查 · 证据优先</p>
+        <div className="side-topline">
+          <p className="side-dek">多源核查 · 证据优先</p>
+          <ThemeToggle theme={theme} onToggle={() => setTheme(theme === "dark" ? "light" : "dark")} />
+        </div>
         <SideNav active={active} />
         {b && (
           <div className="side-brief">
@@ -113,26 +171,6 @@ export default function App() {
               <span>信源健康度</span>
               <span>{sourceHealth}%</span>
             </div>
-            {topStory && (
-              <Link to={`/story/${topStory.id}`} className="side-story">
-                <span className="side-story-kicker">TOP SIGNAL</span>
-                <b>{storyTitle(topStory)}</b>
-                <em>重要度 {Math.round(topStory.importance)} · {topStory.source_count} 源</em>
-              </Link>
-            )}
-            {rootKeywords.length > 0 && (
-              <div className="side-tags" aria-label="根主题">
-                {rootKeywords.map((k) => (
-                  <Link
-                    key={k.id}
-                    to={`/feed?keyword=${encodeURIComponent(k.term)}`}
-                    className="side-tag"
-                  >
-                    {k.term}
-                  </Link>
-                ))}
-              </div>
-            )}
           </div>
         )}
         <div className="side-runtime">
@@ -161,9 +199,16 @@ export default function App() {
             <span className="brand-cn">inews</span>
             <span className="brand-en">EVIDENCE FIRST</span>
           </Link>
-          <button className="menu-btn" onClick={() => setMenu((m) => !m)} aria-label="菜单">
-            ☰
-          </button>
+          <div className="mobile-actions">
+            <ThemeToggle
+              theme={theme}
+              onToggle={() => setTheme(theme === "dark" ? "light" : "dark")}
+              className="theme-toggle mobile-theme-toggle"
+            />
+            <button className="menu-btn" onClick={() => setMenu((m) => !m)} aria-label="菜单">
+              ☰
+            </button>
+          </div>
         </header>
         <div className={`mobile-drawer ${menu ? "open" : ""}`}>
           <SideNav active={active} variant="mobile" onPick={() => setMenu(false)} />

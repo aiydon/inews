@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build web/src/main.tsx --outdir web/dist/assets --minify --target browser && cp web/index.html web/dist/index.html && cp web/src/styles.css web/dist/assets/styles.css",
+    "build": "bun build web/src/main.tsx --outdir web/dist/assets --minify --target browser && cp web/index.html web/dist/index.html && cp web/src/styles.css web/dist/assets/styles.css && cp web/favicon.svg web/dist/favicon.svg",
     "dev": "bun --watch web/src/main.tsx --outdir web/dist/assets --target browser",
     "typecheck": "tsc --noEmit"
   },

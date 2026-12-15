@@ -6,6 +6,16 @@
     <meta name="theme-color" content="#f4f1e8" />
     <title>inews · 多源新闻核查</title>
     <meta name="description" content="inews：聚合多源新闻，跨源比对，逐条核查事实，标出洗稿与幻觉风险。" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      try {
+        const saved = localStorage.getItem("inews-theme");
+        const theme = saved === "dark" || saved === "light"
+          ? saved
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
     <link rel="stylesheet" href="/assets/styles.css" />
   </head>
   <body>
