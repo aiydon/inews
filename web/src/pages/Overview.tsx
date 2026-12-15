@@ -69,16 +69,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
     <div className="overview-page">
       <header className="overview-head compact">
         <div>
-          <div className="hero-kicker">今日简报</div>
-          <h1>先看证据，再看新闻。</h1>
-          <p className="overview-intro">聚合多源报道，逐条核对原文证据，保留中英文原文对照。</p>
-          <div className="overview-focus" aria-label="重点关注">
-            <span className="focus-label">关注</span>
-            <Link to="/feed?keyword=南科大">南科大</Link>
-            <Link to="/feed?keyword=数学系">数学系</Link>
-            <Link to="/feed?keyword=数学">数学</Link>
-            <Link to="/feed?keyword=AI">AI</Link>
-          </div>
+          <h1>总览</h1>
         </div>
         <div className="next-run">
           <span className="mono k">下一轮</span>
