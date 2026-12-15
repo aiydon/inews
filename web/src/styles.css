@@ -375,6 +375,7 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .meta-item b { color: var(--ink); font-weight: 600; }
 .meta-item.repo-flag { color: var(--green); border: 1px solid rgba(31, 107, 74, 0.35); padding: 0 5px; }
 .meta-item.conf { margin-left: auto; }
+.meta-item.importance b { color: var(--accent); }
 .card-arrow { font-size: 16px; color: var(--line-strong); align-self: center; transition: 0.2s; }
 .story-card:hover .card-arrow { color: var(--accent); transform: translate(2px, -2px); }
 
@@ -476,6 +477,8 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .verdict-score span { font-size: 10.5px; color: #9e9886; font-family: var(--mono); }
 .verdict-card .confbar { background: #37362c; }
 .verdict-card .confbar-fill { background: #8fd2ac; }
+.verdict-importance { display: flex; align-items: baseline; gap: 6px; margin-top: 12px; font-family: var(--mono); font-size: 9.5px; color: #9e9886; }
+.verdict-importance b { font-family: var(--serif); font-size: 23px; line-height: 1; font-weight: 700; color: var(--paper); }
 .verdict-card > p { font-size: 12px; line-height: 1.7; color: #c8c2b0; margin: 14px 0 18px; }
 .verdict-facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 10px; padding: 14px 0; border-top: 1px solid #37362c; border-bottom: 1px solid #37362c; }
 .verdict-facts div { display: flex; flex-direction: column; gap: 1px; }

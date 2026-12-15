@@ -34,9 +34,9 @@ def _story(r) -> dict[str, Any]:
 
 
 HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='arxiv'
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'arxiv%'
 ) AND NOT EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='arxiv'
+  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'arxiv%'
 )) """
 
 HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
@@ -47,8 +47,25 @@ HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
 
 FIRST_TIME = "COALESCE(NULLIF(s.first_published_at,''), s.first_seen)"
 
-LIST_SQL = """
+IMPORTANCE_SQL = """ROUND(MIN(100.0, (
+  s.confidence * 0.30
+  + MIN(s.source_count, 8) * 2.5
+  + CASE WHEN EXISTS (
+      SELECT 1 FROM items pi JOIN sources ps ON ps.key=pi.source_key
+      WHERE pi.story_id=s.id AND ps.is_primary=1
+    ) THEN 15 ELSE 0 END
+  + MIN(s.item_count, 20) * 0.5
+  + CASE s.status
+      WHEN 'verified' THEN 15 WHEN 'mostly' THEN 10
+      WHEN 'disputed' THEN 2 ELSE 0 END
+  + 10.0 * MAX(0.0, MIN(1.0,
+      1.0 - (julianday('now') - julianday(COALESCE(NULLIF(s.first_published_at,''), s.first_seen)))
+      * 24.0 / 72.0))
+) * CASE WHEN s.status='disputed' THEN 0.75 ELSE 1.0 END), 1)"""
+
+LIST_SQL = f"""
 SELECT s.*,
+  ({IMPORTANCE_SQL}) AS importance,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id) claim_count,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id AND c.status='supported') supported_count,
   (SELECT COUNT(*) FROM repo_checks rc WHERE rc.story_id=s.id) repo_count,
@@ -198,7 +215,8 @@ def stories(
         where.append("(s.title LIKE ? OR s.summary LIKE ?)")
         args += [f"%{q}%"] * 2
     where.append(HIDE_PURE_GITHUB)
-    where.append(HIDE_PURE_ARXIV)
+    if not category and not keyword and not q:
+        where.append(HIDE_PURE_ARXIV)
     if window == "today":
         where.append(f"{FIRST_TIME}>=?")
         args.append((datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds"))
@@ -211,6 +229,7 @@ def stories(
     orders = {
         "verified": f"CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1 WHEN 'disputed' THEN 2 ELSE 3 END, {FIRST_TIME} DESC, s.heat DESC",
         "recent": f"{FIRST_TIME} DESC, s.id DESC",
+        "importance": f"importance DESC, {FIRST_TIME} DESC, s.heat DESC",
         "heat": f"s.heat DESC, {FIRST_TIME} DESC",
         "disputed": f"CASE s.status WHEN 'disputed' THEN 0 ELSE 1 END, {FIRST_TIME} DESC, s.heat DESC",
     }

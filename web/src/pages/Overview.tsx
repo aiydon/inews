@@ -20,12 +20,13 @@ function OverviewRow({ story }: { story: StoryT }) {
         <p>{story.summary}</p>
         <span>
           {story.source_count} 个来源 · {timeAgo(story.first_published_at || story.first_seen)}
+          · 可信度 {story.confidence}
           {story.keywords.slice(0, 3).map((k) => ` · ${k}`)}
         </span>
       </div>
       <div className="overview-row-score">
-        <b>{story.confidence}</b>
-        <span>可信度</span>
+        <b>{Math.round(story.importance)}</b>
+        <span>重要度</span>
       </div>
     </Link>
   );

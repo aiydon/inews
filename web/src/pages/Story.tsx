@@ -149,6 +149,14 @@ export default function Story({ id }: { id: number }) {
             <span>/ 100 可信度</span>
           </div>
           <ConfidenceBar value={s.confidence} />
+          <div
+            className="verdict-importance"
+            title="综合可信度、独立来源、一手信源、报道规模、核实状态与时效"
+          >
+            <span>重要度</span>
+            <b>{Math.round(s.importance)}</b>
+            <span>/ 100</span>
+          </div>
           <p>{verdictText}</p>
           <div className="verdict-facts">
             <div>

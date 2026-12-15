@@ -46,6 +46,15 @@ HTML_LINK_PATHS = {
     "zhidx": ("/p/",),
 }
 
+# Public RSSHub instances can be rate-limited or down; try these in order.
+RSS_MIRRORS: dict[str, tuple[str, ...]] = {
+    "zhihu_rss_hot": (
+        "https://rsshub.rssforever.com/zhihu/hot/total",
+        "https://rsshub.ktachibana.party/zhihu/hot/total",
+        "https://rsshub.liumingye.cn/zhihu/hot/total",
+    ),
+}
+
 _AI_RE = re.compile(
     r"(?i)(?<![a-z])(ai|agi|llm|llms|openai|anthropic|deepseek|gemini|claude|chatgpt|"
     r"deepmind|nvidia|cuda|transformer|agentic|multimodal|gpt-?[0-9o]|qwen|llama)(?![a-z])"
@@ -216,17 +225,24 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    urls = list(dict.fromkeys([source["url"], *RSS_MIRRORS.get(source["key"], ())]))
+    last_error: Exception | None = None
     for attempt in range(2):
-        try:
-            r = await client.get(
-                source["url"], headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
-            )
-            r.raise_for_status()
-            return _feed_entries(r.content, source)
-        except (httpx.TimeoutException, httpx.TransportError):
-            if attempt == 1:
-                raise
+        for url in urls:
+            try:
+                r = await client.get(
+                    url, headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
+                )
+                r.raise_for_status()
+                rows = _feed_entries(r.content, source)
+                if rows or len(urls) == 1:
+                    return rows
+            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as e:
+                last_error = e
+        if attempt == 0:
             await asyncio.sleep(0.5)
+    if last_error is not None:
+        raise last_error
     raise RuntimeError("feed fetch failed")
 
 

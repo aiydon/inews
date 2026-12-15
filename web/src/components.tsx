@@ -88,6 +88,12 @@ export function StoryCard({ story }: { story: Story }) {
           <span className="meta-item conf">
             可信度 <b>{story.confidence}</b>
           </span>
+          <span
+            className="meta-item importance"
+            title="综合可信度、独立来源、一手信源、报道规模、核实状态与时效"
+          >
+            重要度 <b>{Math.round(story.importance)}</b>
+          </span>
         </div>
       </div>
     </article>

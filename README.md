@@ -66,6 +66,7 @@ flowchart LR
 - **一手核实**：单源但属于 OpenAI、Google、DeepMind、Kimi、MiniMax、DeepSeek、NVIDIA、AWS、Hugging Face 的官方发布；页面显示「一手核实」，不声称已跨源交叉验证。
 - **事件存在冲突**：任一重要声明被可定位的冲突证据否定；或仓库核查否定关键声明。
 - **洗稿降权**：跨源正文最高重合 ≥55% → 可信度封顶 55，「已核实」降为「基本可信」。
+- **重要度**：0–100 综合分 = 可信度 30% + 独立来源广度 20% + 一手信源 15% + 报道规模 10% + 核实状态 15% + 72 小时时效 10%；冲突事件再乘 0.75。卡片、详情与总览均展示，信息流可按「重要优先」排序。
 
 模型输出 `title / summary / claims / contradictions / tags`；`summary` 与字段只作为素材，最终 `status`、`confidence` 由上述规则计算。
 
@@ -73,10 +74,10 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、arXiv、GitHub |
+| 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS） |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Science News、Quanta、Techmeme、Hacker News |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客 |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会） |
+| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜（RSSHub 公共实例，失败自动切换镜像） |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
 | 政治 | NPR 政治、Politico 政治、中国新闻网国际、环球时报 |
@@ -87,7 +88,7 @@ flowchart LR
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
-补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。GitHub、arXiv 已在采集链路中。
+补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
 
 ## 成本
 

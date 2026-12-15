@@ -7,6 +7,7 @@ export type Story = {
   category: string;
   status: "verified" | "mostly" | "disputed" | "unverified";
   confidence: number;
+  importance: number;
   heat: number;
   source_count: number;
   item_count: number;

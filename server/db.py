@@ -234,6 +234,8 @@ SEED_KEYWORDS = [
     ("概率论", "基础学科"),
     ("图论", "基础学科"),
     ("算子理论", "基础学科"),
+    ("统计", "基础学科"),
+    ("statistics", "基础学科"),
     ("招聘就业", "职业"),
     ("招聘", "职业"),
     ("就业", "职业"),
@@ -276,6 +278,7 @@ SEED_KEYWORDS = [
     ("网络安全", "科技"),
     ("云计算", "科技"),
     ("机器人", "科技"),
+    ("计算机", "科技"),
     ("科学", "顶层主题"),
     ("物理", "科学"),
     ("化学", "科学"),
@@ -307,8 +310,8 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
         "AI 编程", "视频生成", "图像生成", "世界模型", "数据中心",
     ),
     "数学": (
-        "反问题", "mathematics", "inverse problem", "统计学", "数值计算", "优化理论",
-        "偏微分方程", "概率论", "图论", "算子理论",
+        "反问题", "mathematics", "inverse problem", "统计学", "统计", "statistics",
+        "数值计算", "优化理论", "偏微分方程", "概率论", "图论", "算子理论",
     ),
     "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "军事", "公共治理"),
     "经济": (
@@ -316,7 +319,7 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
         "金融市场", "创业投资", "消费", "供应链", "货币政策", "房地产",
     ),
     "文化": ("影视", "音乐", "艺术", "游戏", "出版", "文学", "动漫", "设计", "短视频", "博物馆"),
-    "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人"),
+    "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人", "计算机"),
     "科学": ("物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑"),
     "社会": ("教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全"),
 }
@@ -608,6 +611,42 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://www.techmeme.com/", "lang": "en", "is_primary": 0,
         "weight": 0.65, "topic": "科技", "max_items": 15,
     },
+    {
+        "key": "zhihu_rss_hot", "name": "知乎热榜", "kind": "rss",
+        "url": "https://rsshub.rssforever.com/zhihu/hot/total",
+        "home": "https://www.zhihu.com/hot", "lang": "zh", "is_primary": 0,
+        "weight": 0.55, "topic": "其他", "max_items": 20,
+    },
+    {
+        "key": "github_blog", "name": "GitHub Blog", "kind": "rss",
+        "url": "https://github.blog/feed/",
+        "home": "https://github.blog/", "lang": "en", "is_primary": 1,
+        "weight": 0.75, "topic": "科技", "max_items": 10,
+    },
+    {
+        "key": "github_changelog", "name": "GitHub Changelog", "kind": "rss",
+        "url": "https://github.blog/changelog/feed/",
+        "home": "https://github.blog/changelog/", "lang": "en", "is_primary": 1,
+        "weight": 0.7, "topic": "科技", "max_items": 10,
+    },
+    {
+        "key": "arxiv_cs", "name": "arXiv cs · 计算机", "kind": "rss",
+        "url": "https://rss.arxiv.org/rss/cs",
+        "home": "https://arxiv.org/list/cs/recent", "lang": "en", "is_primary": 1,
+        "weight": 0.75, "topic": "科技", "max_items": 20,
+    },
+    {
+        "key": "arxiv_math", "name": "arXiv math · 数学", "kind": "rss",
+        "url": "https://rss.arxiv.org/rss/math",
+        "home": "https://arxiv.org/list/math/recent", "lang": "en", "is_primary": 1,
+        "weight": 0.75, "topic": "数学", "max_items": 20,
+    },
+    {
+        "key": "arxiv_stat", "name": "arXiv stat · 统计", "kind": "rss",
+        "url": "https://rss.arxiv.org/rss/stat",
+        "home": "https://arxiv.org/list/stat/recent", "lang": "en", "is_primary": 1,
+        "weight": 0.75, "topic": "数学", "max_items": 20,
+    },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -629,14 +668,16 @@ SOURCE_COUNTRY = {
     "chinanews_culture": "CN", "chinanews_society": "CN",
     "msr": "US", "apple_ml": "US", "mit_news_ai": "US",
     "quanta": "US", "sciencenews": "US", "ars_science": "US", "techmeme": "US",
+    "zhihu_rss_hot": "CN", "github_blog": "US", "github_changelog": "US",
+    "arxiv_cs": "US", "arxiv_math": "US", "arxiv_stat": "US",
 }
 
 
 def _purge_legacy_zhihu(conn: sqlite3.Connection) -> None:
     """Remove the retired browser-scraped Zhihu sources and their stale data."""
-    conn.execute("DELETE FROM sources WHERE key LIKE 'zhihu%'")
+    conn.execute("DELETE FROM sources WHERE key IN ('zhihu_hot','zhihu_topic')")
     removed = conn.execute(
-        "SELECT id, story_id FROM items WHERE source_key LIKE 'zhihu%'"
+        "SELECT id, story_id FROM items WHERE source_key IN ('zhihu_hot','zhihu_topic')"
     ).fetchall()
     if not removed:
         return

@@ -104,6 +104,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           </select>
           <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="排序">
             <option value="recent">最新出现</option>
+            <option value="importance">重要优先</option>
             <option value="verified">可信优先</option>
             <option value="heat">热度</option>
             <option value="disputed">争议优先</option>
@@ -133,11 +134,13 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             ? `只看 ${country} 信源`
             : sort === "recent"
               ? "同题归并 · 按最初出现时间排序"
-              : sort === "verified"
-                ? "同题归并 · 按可信度排序"
-                : sort === "heat"
-                  ? "同题归并 · 按热度排序"
-                  : "同题归并 · 按争议度排序"}
+              : sort === "importance"
+                ? "同题归并 · 按重要度排序"
+                : sort === "verified"
+                  ? "同题归并 · 按可信度排序"
+                  : sort === "heat"
+                    ? "同题归并 · 按热度排序"
+                    : "同题归并 · 按争议度排序"}
         </div>
       </div>
 
