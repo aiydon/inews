@@ -3,9 +3,18 @@ import { KeywordGraph, getJSON } from "../api";
 import { Link, Loading, SectionTitle } from "../components";
 import KeywordGraphView from "../components/KeywordGraph";
 
+type SuggestionMode = "one" | "multi" | "recent";
+
+const SUGGESTION_MODES: { key: SuggestionMode; label: string }[] = [
+  { key: "one", label: "一步" },
+  { key: "multi", label: "多步" },
+  { key: "recent", label: "实时" },
+];
+
 export default function Keywords() {
   const [graph, setGraph] = useState<KeywordGraph | null>(null);
   const [selected, setSelected] = useState("");
+  const [mode, setMode] = useState<SuggestionMode>("one");
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
@@ -29,10 +38,29 @@ export default function Keywords() {
   const rootSuggestions = graph
     ? graph.suggestions.filter((s) => s.anchor === activeRoot)
     : [];
-  const suggestions = (nodeSuggestions.length ? nodeSuggestions : rootSuggestions).slice(0, 8);
+  const baseSuggestions = nodeSuggestions.length ? nodeSuggestions : rootSuggestions;
+  const suggestions = baseSuggestions
+    .filter((s) => {
+      if (mode === "one") return s.hop !== 2;
+      if (mode === "multi") return s.hop === 2;
+      return (s.recent ?? 0) > 0;
+    })
+    .sort((a, b) => {
+      if (mode === "recent") {
+        return (b.recent ?? 0) - (a.recent ?? 0) || (b.count ?? 0) - (a.count ?? 0);
+      }
+      return (b.count ?? 0) - (a.count ?? 0) || (b.recent ?? 0) - (a.recent ?? 0);
+    })
+    .slice(0, 12);
+
+  const emptyCopy: Record<SuggestionMode, string> = {
+    one: `还没有直接共现词建议。继续采集后，与 ${selectedNode?.term ?? "该词"} 同时出现的词会显示在这里。`,
+    multi: `还没有多步关联建议。图谱扩展后，与 ${selectedNode?.term ?? "该词"} 间接相关的词会显示在这里。`,
+    recent: `近 24 小时暂无新增关联词。与 ${selectedNode?.term ?? "该词"} 相关的新词出现后会显示在这里。`,
+  };
 
   const stats = [
-    { label: "根主题", value: graph?.stats.roots },
+    { label: "领域", value: graph?.stats.roots },
     { label: "词条", value: graph?.stats.terms },
     { label: "关系", value: graph?.stats.links },
     { label: "事件", value: graph?.stats.stories },
@@ -76,16 +104,17 @@ export default function Keywords() {
                 <h2 className="kwg-term">{selectedNode.term}</h2>
                 <div className="kwg-tier">
                   <span className="tag">
-                    {selectedNode.tier === "root" ? "根主题" : "派生词"}
+                    {selectedNode.tier === "root" ? "领域" : "派生词"}
                   </span>
                   {selectedNode.tier !== "root" && (
                     <span>
+                      <span className="dim">领域 </span>
                       <button
                         type="button"
                         className="kwg-parent-link"
-                        onClick={() => setSelected(selectedNode.parent)}
+                        onClick={() => setSelected(selectedNode.parent || selectedNode.domain || "")}
                       >
-                        {selectedNode.parent || "未归类"}
+                        {selectedNode.domain || selectedNode.parent || "未归类"}
                       </button>
                     </span>
                   )}
@@ -106,17 +135,34 @@ export default function Keywords() {
                     <b>继续联想</b>
                     <span>{selectedNode.term} · 共现联想</span>
                   </div>
+                  <div className="kwg-mode-tabs" role="tablist" aria-label="联想方式">
+                    {SUGGESTION_MODES.map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === m.key}
+                        className={mode === m.key ? "on" : ""}
+                        onClick={() => setMode(m.key)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
                   {suggestions.length ? (
                     <div className="kwg-suggest-list">
-                      {suggestions.map((s) => (
-                        s.tracked ? (
+                      {suggestions.map((s) => {
+                        const countLabel = s.tracked ? `图谱 ${s.count}` : `候选 ${s.count}`;
+                        const recentLabel = mode === "recent" && (s.recent ?? 0) > 0 ? `24h ${s.recent} · ` : "";
+                        const meta = `${recentLabel}${countLabel}`;
+                        return s.tracked ? (
                           <button
                             key={`${s.anchor}:${s.term}:tracked`}
                             type="button"
                             onClick={() => setSelected(s.term)}
                           >
                             <span>{s.term}</span>
-                            <span>图谱 {s.count}</span>
+                            <span>{meta}</span>
                           </button>
                         ) : (
                           <Link
@@ -124,15 +170,13 @@ export default function Keywords() {
                             to={`/feed?keyword=${encodeURIComponent(s.term)}`}
                           >
                             <span>{s.term}</span>
-                            <span>候选 {s.count}</span>
+                            <span>{meta}</span>
                           </Link>
-                        )
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
-                    <p className="kwg-suggest-empty">
-                      还没有共现词建议。继续采集后，与 {selectedNode.term} 同时出现的词会显示在这里。
-                    </p>
+                    <p className="kwg-suggest-empty">{emptyCopy[mode]}</p>
                   )}
                 </div>
               </>

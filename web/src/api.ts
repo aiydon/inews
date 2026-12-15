@@ -114,6 +114,7 @@ export type KeywordGraphTier = "root" | "derived";
 export type KeywordGraphNode = {
   term: string;
   parent: string;
+  domain?: string;
   tier: KeywordGraphTier;
   note: string;
   enabled: number | boolean;
@@ -132,6 +133,8 @@ export type KeywordGraphSuggestion = {
   anchor: string;
   count: number;
   tracked: boolean;
+  hop?: number;
+  recent?: number;
 };
 
 export type KeywordGraph = {
@@ -305,6 +308,7 @@ export type DigestStory = {
   title: string;
   summary: string;
   topic: string;
+  domain?: string;
   category: string;
   status: string;
   confidence: number;
@@ -321,6 +325,7 @@ export type DigestStory = {
 
 export type DigestSection = {
   topic: string;
+  domain?: string;
   stories: DigestStory[];
   importance: number;
 };
@@ -328,6 +333,7 @@ export type DigestSection = {
 export type DigestData = {
   period: "daily" | "weekly";
   date: string;
+  domain?: string;
   label: string;
   range_label: string;
   window_hours: number;

@@ -13,15 +13,15 @@ PERIODS = {
     "weekly": ("每周", 24 * 7),
 }
 TZ = ZoneInfo("Asia/Shanghai")
-CATEGORY_TOPIC = {
+CATEGORY_DOMAIN = {
     "模型发布": "AI",
     "产品应用": "AI",
     "硬件算力": "AI",
+    "开源项目": "AI",
     "公司商业": "经济",
     "政策监管": "政治",
-    "开源项目": "开源项目",
     "研究论文": "科学",
-    "观点分析": "其他",
+    "观点分析": "社会",
 }
 HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
   SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'arxiv%'
@@ -70,18 +70,58 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
     }
 
 
-def _topic_for(keywords: list[Any], category: str) -> str:
-    values = {str(k) for k in keywords if isinstance(k, str)}
+def _domain_for(keywords: list[Any], category: str) -> str:
+    if category in CATEGORY_DOMAIN:
+        return CATEGORY_DOMAIN[category]
+    if category in db.ROOT_TERMS:
+        return category
+    values = {str(k).strip() for k in keywords if isinstance(k, str)}
     for root in db.ROOT_TERMS:
         if root in values:
             return root
-    if category in db.ROOT_TERMS:
-        return category
-    if category in CATEGORY_TOPIC:
-        return CATEGORY_TOPIC[category]
-    if category:
-        return category
-    return "其他"
+    return "社会"
+
+
+def _keyword_domains(rows: list[Any]) -> dict[str, str]:
+    parent_by_term = {
+        str(r["term"]).strip(): str(r["parent"] or "").strip()
+        for r in rows
+        if str(r["term"] or "").strip()
+    }
+    resolved: dict[str, str] = {}
+
+    def resolve(term: str) -> str:
+        if term in resolved:
+            return resolved[term]
+        seen: set[str] = set()
+        cur = term
+        while cur and cur not in seen:
+            seen.add(cur)
+            if cur in db.ROOT_TERMS:
+                resolved[term] = cur
+                return cur
+            cur = parent_by_term.get(cur, "")
+        resolved[term] = ""
+        return ""
+
+    for term in parent_by_term:
+        domain = resolve(term)
+        if domain:
+            resolved[term] = domain
+    return {term: domain for term, domain in resolved.items() if domain}
+
+
+def _domain_for_title(title: str, term_domains: dict[str, str]) -> str:
+    text = (title or "").casefold()
+    if not text:
+        return "社会"
+    for root in sorted(db.ROOT_TERMS, key=len, reverse=True):
+        if root.casefold() in text:
+            return root
+    for term in sorted(term_domains, key=len, reverse=True):
+        if len(term) >= 2 and term.casefold() in text:
+            return term_domains[term]
+    return "社会"
 
 
 def _source_names(raw: str | None) -> list[str]:
@@ -118,7 +158,7 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
                      importance DESC,
                      COALESCE(NULLIF(s.first_published_at,''), s.first_seen) DESC
-            LIMIT 160""",
+            LIMIT 400""",
             (start_iso, end_iso),
         ).fetchall()
         eligible = conn.execute(
@@ -129,15 +169,15 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             (start_iso, end_iso),
         ).fetchone()[0]
 
-        max_total = 32 if period == "daily" else 56
-        per_topic = 8 if period == "daily" else 12
+        max_total = 64 if period == "daily" else 120
+        per_topic = 12 if period == "daily" else 24
         selected: list[dict[str, Any]] = []
         topic_counts: dict[str, int] = {}
         for r in rows:
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
                 keywords = []
-            topic = _topic_for(keywords, str(r["category"] or ""))
+            topic = _domain_for(keywords, str(r["category"] or ""))
             if topic_counts.get(topic, 0) >= per_topic:
                 continue
             claims = [
@@ -152,6 +192,7 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
                 "title": str(r["title_zh"] or r["title"] or ""),
                 "summary": str(r["summary_zh"] or r["summary"] or ""),
                 "topic": topic,
+                "domain": topic,
                 "category": str(r["category"] or ""),
                 "status": r["status"],
                 "confidence": r["confidence"],
@@ -171,26 +212,33 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             """SELECT h.* FROM hot_items h
                JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
                  ON h.platform=m.platform AND h.last_seen=m.ls
-               WHERE h.last_seen>=? AND h.last_seen<? AND h.rank<=5
+               WHERE h.last_seen>=? AND h.last_seen<? AND h.rank<=8
                ORDER BY CASE h.platform
                    WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
                    WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
                    WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.id
-               LIMIT 40""",
+               LIMIT 160""",
             (start_iso, end_iso),
         ).fetchall()
+        hot_term_domains = _keyword_domains(
+            conn.execute("SELECT term,parent FROM keywords").fetchall()
+        )
         hot_by_platform: dict[str, int] = {}
         hot_entries: list[dict[str, Any]] = []
+        max_hot = 18 if period == "daily" else 30
         for h in hot_rows:
             platform = str(h["platform"])
             if hot_by_platform.get(platform, 0) >= 2:
                 continue
             hot_by_platform[platform] = hot_by_platform.get(platform, 0) + 1
+            title = str(h["title"] or "")
+            domain = _domain_for_title(title, hot_term_domains)
             hot_entries.append({
                 "id": 1_000_000_000 + int(h["id"]),
-                "title": str(h["title"] or ""),
+                "title": title,
                 "summary": f"{h['platform_name']} 第 {h['rank']} 位",
-                "topic": "热榜",
+                "topic": domain,
+                "domain": domain,
                 "category": "热榜",
                 "status": "hot",
                 "confidence": 0,
@@ -204,7 +252,7 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
                 "claims": [],
                 "external": True,
             })
-            if len(hot_entries) >= 12:
+            if len(hot_entries) >= max_hot:
                 break
         selected.extend(hot_entries)
     finally:
@@ -212,10 +260,11 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
 
     grouped: dict[str, list[dict[str, Any]]] = {}
     for story in selected:
-        grouped.setdefault(story["topic"], []).append(story)
+        grouped.setdefault(story["domain"], []).append(story)
     sections: list[dict[str, Any]] = [
         {
             "topic": topic,
+            "domain": topic,
             "stories": stories,
             "importance": round(sum(float(s["importance"]) for s in stories), 1),
         }

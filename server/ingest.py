@@ -171,15 +171,19 @@ def iso(dt: datetime | None) -> str:
 
 
 def parse_date(v: Any) -> str:
-    if not v:
-        return db.now()
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return ""
     try:
+        if isinstance(v, datetime):
+            return iso(v)
         if isinstance(v, (int, float)):
             return iso(datetime.fromtimestamp(v, UTC))
-        dt = dateparser.parse(str(v))
+        dt = dateparser.parse(str(v).strip())
+        if not dt:
+            return ""
         return iso(dt)
     except Exception:
-        return db.now()
+        return ""
 
 
 def source_rows(conn) -> list[dict[str, Any]]:
@@ -195,14 +199,27 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
     cu = canonical_url(url)
     if not cu.startswith("http"):
         return None
-    existing = conn.execute("SELECT id FROM items WHERE canonical_url=?", (cu,)).fetchone()
+    new_published = parse_date(published_at)
+    existing = conn.execute(
+        "SELECT id, published_at FROM items WHERE canonical_url=?", (cu,)
+    ).fetchone()
     if existing:
         if refresh:
+            existing_published = parse_date(existing["published_at"])
+            if new_published:
+                updated_published = new_published
+            elif existing_published:
+                updated_published = existing["published_at"]
+            elif source.get("is_primary"):
+                # Explicit fallback: primary sources may be undated; use fetch time.
+                updated_published = db.now()
+            else:
+                updated_published = ""
             conn.execute(
                 """UPDATE items SET title=?, excerpt=?, content=?, author=?, published_at=?,
                    external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
                 (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
-                 published_at or db.now(), external_id, fingerprint(title), norm_title(title),
+                 updated_published, external_id, fingerprint(title), norm_title(title),
                  raw[:6000], existing["id"]),
             )
         elif content:
@@ -211,12 +228,17 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
                 (content, content, existing["id"]),
             )
         return None
+    if not new_published:
+        if not source.get("is_primary"):
+            return None
+        # Explicit fallback: primary sources may be undated; use fetch time.
+        new_published = db.now()
     cur = conn.execute(
         """INSERT INTO items(source_key,external_id,url,canonical_url,title,excerpt,content,author,
            published_at,fetched_at,lang,is_primary,fingerprint,title_norm,raw)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (source["key"], external_id, url, cu, title, clean_text(excerpt, 2000), content,
-         clean_text(author, 200), published_at or db.now(), db.now(), source["lang"],
+         clean_text(author, 200), new_published, db.now(), source["lang"],
          source["is_primary"], fingerprint(title), norm_title(title), raw[:6000]),
     )
     return int(cur.lastrowid) if cur.lastrowid else None
@@ -244,11 +266,14 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
         if not link or not title:
             continue
         published = parse_date(e.get("published") or e.get("updated") or e.get("created_parsed"))
-        try:
-            if dateparser.parse(published) < cutoff:
-                continue
-        except Exception:
-            pass
+        if not published and not source.get("is_primary"):
+            continue
+        if published:
+            try:
+                if dateparser.parse(published) < cutoff:
+                    continue
+            except Exception:
+                pass
         if source["key"] in FILTER_SOURCES and not is_relevant(f"{title} {clean_text(summary, 160)}"):
             continue
         content = ""
@@ -408,10 +433,9 @@ async def fetch_html_links(
                     pass
 
         await asyncio.gather(*(fill_date(row) for row in missing))
-    for row in rows:
-        if not row.get("published_at"):
-            row["published_at"] = db.now()
-    return rows
+    if source.get("is_primary"):
+        return rows
+    return [row for row in rows if row.get("published_at")]
 
 
 async def fetch_markdown_updates(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
@@ -440,13 +464,16 @@ async def fetch_markdown_updates(client: httpx.AsyncClient, source: dict[str, An
     for title, date, text in sections:
         if not title:
             continue
+        published = parse_date(date)
+        if not published and not source.get("is_primary"):
+            continue
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48]
         out.append({
             "url": f"{source['home']}?entry={date}-{slug}",
             "title": title[:300],
             "excerpt": clean_text(text, 1200),
             "content": clean_text(text, 8000),
-            "published_at": parse_date(date),
+            "published_at": published,
             "external_id": f"{date}:{title}",
         })
         if len(out) >= limit:
@@ -473,11 +500,14 @@ async def fetch_hn(client: httpx.AsyncClient) -> list[dict[str, Any]]:
             seen.add(title)
             if not is_relevant(title):
                 continue
+            published = parse_date(h.get("created_at_i"))
+            if not published:
+                continue
             out.append({
                 "url": link, "title": title,
                 "excerpt": f"Hacker News 热度 {h.get('points', 0)} · {h.get('num_comments', 0)} 条评论",
                 "author": h.get("author", ""),
-                "published_at": parse_date(h.get("created_at_i")),
+                "published_at": published,
                 "external_id": str(h.get("objectID", "")),
                 "raw": json.dumps(h, ensure_ascii=False)[:3000],
             })
@@ -498,11 +528,14 @@ async def fetch_arxiv(client: httpx.AsyncClient) -> list[dict[str, Any]]:
         summary = e.get("summary", "")
         if not title or not link:
             continue
+        published = parse_date(e.get("published"))
+        if not published:
+            continue
         out.append({
             "url": link, "title": title, "excerpt": summary,
             "content": clean_text(summary, 4000),
             "author": ", ".join(a.get("name", "") for a in e.get("authors", [])[:4]),
-            "published_at": parse_date(e.get("published")),
+            "published_at": published,
             "external_id": e.get("id", ""),
         })
     return out
@@ -541,10 +574,13 @@ async def fetch_aihot_items(client: httpx.AsyncClient, source: dict[str, Any]) -
         summary = clean_text(it.get("summary") or "", 2000)
         reason = clean_text(it.get("reason") or "", 600)
         content = "\n".join(p for p in (summary, reason) if p)
+        published = parse_date(it.get("publishedAt") or it.get("discoveredAt"))
+        if not published:
+            continue
         out.append({
             "url": url, "title": title, "excerpt": summary, "content": content,
             "author": ((it.get("source") or {}).get("name") or ""),
-            "published_at": parse_date(it.get("publishedAt") or it.get("discoveredAt")),
+            "published_at": published,
             "external_id": str(it.get("id") or ""),
             "raw": json.dumps(it, ensure_ascii=False),
         })
@@ -568,10 +604,13 @@ async def fetch_aihot_hot(client: httpx.AsyncClient, source: dict[str, Any]) -> 
         excerpt = (f"热点榜 #{rank} · {source_count} 个信源 · "
                    f"{signal_count} 条信号 · {participant_count} 人参与")
         content = excerpt + ("\n" + " / ".join(names[:12]) if names else "")
+        published = parse_date(it.get("latestAt") or it.get("discoveredAt"))
+        if not published:
+            continue
         out.append({
             "url": url, "title": title, "excerpt": excerpt, "content": content,
             "author": "AIHOT 热点榜",
-            "published_at": parse_date(it.get("latestAt") or it.get("discoveredAt")),
+            "published_at": published,
             "external_id": str(it.get("storyPublicId") or it.get("id") or ""),
             "raw": json.dumps(it, ensure_ascii=False),
         })
@@ -632,6 +671,9 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
         if not name or not is_relevant(f"{name} {desc} {repo.get('topics', '')}"):
             return None
         html_url = repo["html_url"]
+        published = parse_date(repo.get("created_at"))
+        if not published:
+            return None
         readme = ""
         if canonical_url(html_url) not in known:
             async with sem:
@@ -646,7 +688,7 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
             "url": html_url, "title": f"GitHub · {name}", "excerpt": excerpt,
             "content": f"{body or desc}\n\n{desc}\n{meta}".strip(),
             "author": (repo.get("owner") or {}).get("login", ""),
-            "published_at": parse_date(repo.get("created_at")),
+            "published_at": published,
             "external_id": name, "raw": json.dumps(repo, ensure_ascii=False)[:4000],
         }
 

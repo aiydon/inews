@@ -716,7 +716,7 @@ def keyword_graph() -> dict[str, Any]:
     try:
         kw_rows = [dict(r) for r in conn.execute("SELECT * FROM keywords ORDER BY id")]
         story_rows = conn.execute(
-            "SELECT keywords_json FROM stories WHERE updated_at>=?", (cutoff,)
+            "SELECT keywords_json, updated_at FROM stories WHERE updated_at>=?", (cutoff,)
         ).fetchall()
     finally:
         conn.close()
@@ -750,6 +750,19 @@ def keyword_graph() -> dict[str, Any]:
         n for n in nodes if n["term"] not in ROOT_TERMS
     ]
 
+    def _node_domain(term: str) -> str:
+        seen: set[str] = set()
+        cur = term
+        while cur and cur not in seen:
+            if cur in ROOT_TERMS:
+                return cur
+            seen.add(cur)
+            cur = str(by_term.get(cur, {}).get("parent") or "")
+        return term
+
+    for n in nodes:
+        n["domain"] = _node_domain(n["term"])
+
     edges: list[dict[str, Any]] = []
     for n in nodes:
         if n["parent"]:
@@ -765,18 +778,28 @@ def keyword_graph() -> dict[str, Any]:
         root: {t.casefold() for t in terms} for root, terms in clusters.items()
     }
 
+    recent_cutoff = (
+        datetime.now(UTC) - timedelta(hours=24)
+    ).isoformat(timespec="seconds")
     term_hits: dict[str, int] = {}
     root_hits: dict[str, int] = {}
     pair_hits: dict[tuple[str, str], int] = {}
     root_candidates: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
+    root_candidates_recent: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
     root_related: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
+    root_related_recent: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
     node_candidates: dict[str, dict[str, int]] = {}
+    node_candidates_recent: dict[str, dict[str, int]] = {}
     node_related: dict[str, dict[str, int]] = {}
+    node_related_recent: dict[str, dict[str, int]] = {}
+    cooccur: dict[str, dict[str, int]] = {}
+    cooccur_recent: dict[str, dict[str, int]] = {}
     candidate_labels: dict[str, str] = {}
     story_count = 0
 
     for row in story_rows:
         tags = _story_tags(row["keywords_json"])
+        is_recent = str(row["updated_at"] or "") >= recent_cutoff
         tag_norm = {t.casefold() for t in tags}
         if not tag_norm:
             continue
@@ -809,19 +832,44 @@ def keyword_graph() -> dict[str, Any]:
             bucket = root_candidates[root]
             for key in untracked:
                 bucket[key] = bucket.get(key, 0) + 1
+            if is_recent:
+                recent_bucket = root_candidates_recent[root]
+                for key in untracked:
+                    recent_bucket[key] = recent_bucket.get(key, 0) + 1
             related = root_related[root]
             for term in matched_terms:
                 if term != root:
                     related[term] = related.get(term, 0) + 1
+                    if is_recent:
+                        recent_related = root_related_recent[root]
+                        recent_related[term] = recent_related.get(term, 0) + 1
 
         for anchor in derived_matched:
             candidates = node_candidates.setdefault(anchor, {})
             for key in untracked:
                 candidates[key] = candidates.get(key, 0) + 1
+            if is_recent:
+                recent_candidates = node_candidates_recent.setdefault(anchor, {})
+                for key in untracked:
+                    recent_candidates[key] = recent_candidates.get(key, 0) + 1
             related = node_related.setdefault(anchor, {})
             for other in derived_matched:
                 if other != anchor:
                     related[other] = related.get(other, 0) + 1
+                    if is_recent:
+                        recent_related = node_related_recent.setdefault(anchor, {})
+                        recent_related[other] = recent_related.get(other, 0) + 1
+
+        co_terms = sorted(set(matched_terms) | set(present))
+        for a in co_terms:
+            a_bucket = cooccur.setdefault(a, {})
+            a_recent = cooccur_recent.setdefault(a, {}) if is_recent else None
+            for b in co_terms:
+                if a == b:
+                    continue
+                a_bucket[b] = a_bucket.get(b, 0) + 1
+                if a_recent is not None:
+                    a_recent[b] = a_recent.get(b, 0) + 1
 
         for nt in tag_norm:
             for term in norm_terms.get(nt, ()):
@@ -843,24 +891,60 @@ def keyword_graph() -> dict[str, Any]:
         candidate_ranked = sorted(root_candidates.get(root, {}).items(),
                                   key=lambda kv: (-kv[1], kv[0]))
         for key, count in candidate_ranked[:4]:
-            out_suggestions.append({"term": candidate_labels.get(key, key), "anchor": root,
-                                    "count": count, "tracked": False})
+            out_suggestions.append({
+                "term": candidate_labels.get(key, key), "anchor": root,
+                "count": count, "tracked": False, "hop": 1,
+                "recent": root_candidates_recent[root].get(key, 0),
+            })
         related_ranked = sorted(root_related.get(root, {}).items(),
                                 key=lambda kv: (-kv[1], kv[0]))
         for term, count in related_ranked[:4]:
-            out_suggestions.append({"term": term, "anchor": root,
-                                    "count": count, "tracked": True})
+            out_suggestions.append({
+                "term": term, "anchor": root,
+                "count": count, "tracked": True, "hop": 1,
+                "recent": root_related_recent[root].get(term, 0),
+            })
     for anchor in sorted(node_candidates.keys() | node_related.keys()):
         related_ranked = sorted(node_related.get(anchor, {}).items(),
                                 key=lambda kv: (-kv[1], kv[0]))
         for term, count in related_ranked[:4]:
-            out_suggestions.append({"term": term, "anchor": anchor,
-                                    "count": count, "tracked": True})
+            out_suggestions.append({
+                "term": term, "anchor": anchor,
+                "count": count, "tracked": True, "hop": 1,
+                "recent": node_related_recent.get(anchor, {}).get(term, 0),
+            })
         candidate_ranked = sorted(node_candidates.get(anchor, {}).items(),
                                   key=lambda kv: (-kv[1], kv[0]))
         for key, count in candidate_ranked[:4]:
-            out_suggestions.append({"term": candidate_labels.get(key, key), "anchor": anchor,
-                                    "count": count, "tracked": False})
+            out_suggestions.append({
+                "term": candidate_labels.get(key, key), "anchor": anchor,
+                "count": count, "tracked": False, "hop": 1,
+                "recent": node_candidates_recent.get(anchor, {}).get(key, 0),
+            })
+
+    for anchor in sorted(cooccur):
+        targets: dict[str, list[int]] = {}
+        direct = cooccur.get(anchor, {})
+        for mid, mid_count in direct.items():
+            if mid == anchor:
+                continue
+            mid_recent = cooccur_recent.get(anchor, {}).get(mid, 0)
+            for target, target_count in cooccur.get(mid, {}).items():
+                if target == anchor or target == mid or target in direct:
+                    continue
+                support = min(mid_count, target_count)
+                recent = min(mid_recent, cooccur_recent.get(mid, {}).get(target, 0))
+                acc = targets.setdefault(target, [0, 0])
+                acc[0] += support
+                acc[1] += recent
+        ranked = sorted(targets.items(),
+                        key=lambda kv: (-kv[1][0], -kv[1][1], kv[0]))
+        for term, (count, recent) in ranked[:4]:
+            out_suggestions.append({
+                "term": term, "anchor": anchor,
+                "count": count, "tracked": True, "hop": 2,
+                "recent": recent,
+            })
 
     return {
         "nodes": nodes,

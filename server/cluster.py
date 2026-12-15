@@ -96,6 +96,17 @@ def keywords_for(text: str, terms: list[str]) -> list[str]:
     return [t for t in terms if _term_hit(text or "", t)][:8]
 
 
+def _valid_published(value: Any) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        return ""
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return ""
+    return text
+
+
 def story_heat(source_count: int, item_count: int, latest: str, primary: bool) -> float:
     try:
         age_h = (datetime.now(UTC) - datetime.fromisoformat(latest.replace("Z", "+00:00"))).total_seconds() / 3600
@@ -130,9 +141,11 @@ def run_clustering() -> dict[str, int]:
             toks = tokens(s["title"] + " " + (s["summary"] or ""))
             index.append({"row": s, "tokens": toks})
         for it in rows:
+            published = _valid_published(it["published_at"])
+            if not published:
+                continue
             title = it["title"]
             toks = tokens(title)
-            published = it["published_at"] or db.now()
             best: dict[str, Any] | None = None
             best_score = 0.0
             best_shared = 0
@@ -181,24 +194,28 @@ def run_clustering() -> dict[str, int]:
                 stats["new_stories"] += 1
         # refresh counters and heat
         for s in conn.execute(
-            "SELECT id, first_seen FROM stories WHERE updated_at>=?", (cutoff,)
+            "SELECT id, first_seen, first_published_at FROM stories WHERE updated_at>=?", (cutoff,)
         ).fetchall():
             sid = s["id"]
-            stat = conn.execute(
-                """SELECT COUNT(*) n, COUNT(DISTINCT source_key) sc, MAX(published_at) latest,
-                          MIN(COALESCE(NULLIF(published_at,''), ?)) earliest,
-                          MAX(is_primary) is_prim, SUM(LENGTH(content))/NULLIF(COUNT(*),0) avg_len
-                   FROM items WHERE story_id=?""", (s["first_seen"], sid)
-            ).fetchone()
-            if not stat or not stat["n"]:
+            items = conn.execute(
+                "SELECT source_key, published_at, is_primary FROM items WHERE story_id=?", (sid,)
+            ).fetchall()
+            if not items:
                 continue
-            heat = story_heat(stat["sc"], stat["n"], stat["latest"] or db.now(), bool(stat["is_prim"]))
+            dates = [d for row in items if (d := _valid_published(row["published_at"]))]
+            latest = max(dates) if dates else ""
+            earliest = min(dates) if dates else ""
+            n = len(items)
+            sc = len({row["source_key"] for row in items})
+            is_prim = any(row["is_primary"] for row in items)
+            heat = story_heat(sc, n, latest or s["first_seen"], bool(is_prim))
+            first_published = earliest or _valid_published(s["first_published_at"]) or s["first_seen"]
             conn.execute(
                 """UPDATE stories SET item_count=?,source_count=?,heat=?,
                    first_published_at=? WHERE id=?""",
-                (stat["n"], stat["sc"], heat, stat["earliest"] or s["first_seen"], sid),
+                (n, sc, heat, first_published, sid),
             )
-            if stat["is_prim"]:
+            if is_prim:
                 conn.execute(
                     """UPDATE stories SET wash_risk='low',
                        wash_detail='含一手官方来源，不判定为洗稿'

@@ -200,7 +200,7 @@ export default function KeywordGraph({
   return (
     <div className="kwg-graph">
       <style>{graphStyles}</style>
-      <div className="kwg-legend" role="group" aria-label="根主题切换">
+      <div className="kwg-legend" role="group" aria-label="领域切换">
         {roots.map((term, i) => {
           const node = rootByTerm.get(term);
           const color = colorByRoot.get(term) ?? PALETTE[i % PALETTE.length];
@@ -230,7 +230,7 @@ export default function KeywordGraph({
           aria-label={`${activeRoot} 关键词簇：${childCount} 个派生词，${rootNode?.hits ?? 0} 个关联事件`}
         >
           <desc>
-            当前根主题 {activeRoot}，派生词按层级环绕排列；点击节点查看详情，点击图例切换根主题。
+            当前领域 {activeRoot}，派生词按层级环绕排列；点击节点查看详情，点击图例切换领域。
           </desc>
 
           <circle
@@ -310,7 +310,7 @@ export default function KeywordGraph({
             className="kwg-hub"
             role="button"
             tabIndex={0}
-            aria-label={`${activeRoot}，根主题，${rootNode?.hits ?? 0} 个事件，${childCount} 个派生词`}
+            aria-label={`${activeRoot}，领域，${rootNode?.hits ?? 0} 个事件，${childCount} 个派生词`}
             onClick={() => onSelect(activeRoot)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -329,8 +329,8 @@ export default function KeywordGraph({
       </div>
 
       {related.length > 0 && (
-        <div className="kwg-relations" role="group" aria-label="共现根主题">
-          <span className="kwg-rel-label">共现</span>
+        <div className="kwg-relations" role="group" aria-label="共现领域">
+          <span className="kwg-rel-label">共现领域</span>
           {related.map((r) => (
             <button
               key={r.term}
