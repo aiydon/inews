@@ -98,7 +98,7 @@ export function StoryCard({ story }: { story: Story }) {
             {story.source_names.length > 3 ? ` +${story.source_names.length - 3}` : ""}
           </span>
           <span className="meta-item">
-            <b>{story.supported_count}</b>/{story.claim_count} 条声明有据
+            <b>{story.supported_count}</b>/{story.claim_count} 声明有据
           </span>
           {story.repo_count > 0 && <span className="meta-item repo-flag">仓库已核</span>}
           <span className="meta-item conf">

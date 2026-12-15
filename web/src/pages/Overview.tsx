@@ -72,7 +72,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
       <div className="overview-stats">
         <div>
           <b>{stats?.verified_24h ?? "—"}</b>
-          <span>24h 内已核实</span>
+          <span>24h 已核实</span>
         </div>
         <div>
           <b>{stats?.new_24h ?? "—"}</b>
@@ -80,11 +80,11 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
         </div>
         <div>
           <b>{stats?.claims_supported ?? "—"}</b>
-          <span>条声明有据</span>
+          <span>声明有据</span>
         </div>
         <div>
           <b>{stats?.sources_ok ?? "—"}</b>
-          <span>信源正常</span>
+          <span>信源在线</span>
         </div>
       </div>
 
@@ -96,19 +96,21 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
                 <i className={`signal-dot status-${feature.status}`} />
                 今日焦点
               </span>
+              <StatusBadge status={feature.status} small solo={feature.source_count <= 1} />
               <span className="signal-cat">{feature.category}</span>
               <span className="signal-time">{timeAgo(feature.first_published_at || feature.first_seen)}</span>
             </div>
             <h2>{storyTitle(feature)}</h2>
             <p>{storySummary(feature)}</p>
             <div className="signal-feature-meta">
-              <StatusBadge status={feature.status} small solo={feature.source_count <= 1} />
-              <span className="signal-score">
+              <span className="signal-meta-item signal-score">
                 <b>{Math.round(feature.importance)}</b>
-                重要度
+                <span>重要度</span>
               </span>
-              <span>{feature.source_count} 源</span>
-              <span>{feature.supported_count}/{feature.claim_count} 声明有据</span>
+              <span className="signal-meta-item">{feature.source_count} 源</span>
+              <span className="signal-meta-item">
+                {feature.supported_count}/{feature.claim_count} 声明有据
+              </span>
               <span className="signal-read">阅读证据 →</span>
             </div>
           </Link>

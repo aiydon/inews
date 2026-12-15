@@ -71,7 +71,6 @@ export default function Sources() {
     <div className="page sources-page">
       <div className="page-head compact single">
         <div>
-          <div className="hero-kicker">信源清单</div>
           <h1>信源</h1>
         </div>
       </div>

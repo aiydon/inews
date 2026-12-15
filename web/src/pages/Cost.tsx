@@ -53,9 +53,8 @@ export default function Cost() {
 
   return (
     <div className="cost-page page">
-      <div className="page-head compact">
+      <div className="page-head compact single">
         <div>
-          <div className="hero-kicker">COST · {b.model}</div>
           <h1>成本</h1>
         </div>
       </div>

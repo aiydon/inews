@@ -42,8 +42,7 @@ export default function Keywords() {
     <div className="page keywords-page kwg-page">
       <div className="page-head compact single">
         <div>
-          <div className="hero-kicker">关注图谱</div>
-          <h1>关键词图谱</h1>
+          <h1>关键词</h1>
         </div>
       </div>
 

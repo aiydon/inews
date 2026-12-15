@@ -110,9 +110,8 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
 
   return (
     <div className="feed-page">
-      <header className="feed-page-head compact">
+      <header className="feed-page-head compact single">
         <div>
-          <div className="hero-kicker">LIVE · 按事件聚合</div>
           <h1>信息流</h1>
         </div>
       </header>
