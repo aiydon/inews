@@ -9,14 +9,16 @@ import {
   useApi,
 } from "../api";
 import { Empty, Link, Loading, StatusBadge, navigate } from "../components";
+import { ActivitySpark, TopicDonut } from "../components/ActivityCharts";
 import WorldStrip from "../components/WorldStrip";
 
-type Tab = "world" | "verified" | "projects";
+type Tab = "world" | "verified" | "projects" | "pulse";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "world", label: "全球" },
   { key: "verified", label: "已核实" },
   { key: "projects", label: "项目" },
+  { key: "pulse", label: "脉搏" },
 ];
 
 function OverviewRow({ story }: { story: StoryT }) {
@@ -147,12 +149,35 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
         <WorldStrip country="" onCountry={(code) => navigate(code ? `/feed?country=${code}` : "/feed")} />
       )}
 
+      {tab === "pulse" && (
+        <section className="overview-charts">
+          {!boot && <Loading label="读取脉搏数据" />}
+          {boot && (
+            <>
+              <div className="chart-card">
+                <div className="chart-card-head">
+                  <span className="mono k">7 DAY PULSE</span>
+                  <h2>采集与核实</h2>
+                </div>
+                <ActivitySpark data={boot.activity ?? []} />
+              </div>
+              <div className="chart-card">
+                <div className="chart-card-head">
+                  <span className="mono k">TOPICS</span>
+                  <h2>主题分布</h2>
+                </div>
+                <TopicDonut data={boot.topics ?? []} />
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
       {tab === "verified" && (
         <section className="overview-panel">
           <div className="panel-head">
             <span className="mono k">VERIFIED</span>
             <h2>有证据的事件</h2>
-            <span>可信度优先</span>
           </div>
           {!boot && <Loading label="读取已核实事件" />}
           {boot && verified.length === 0 && <Empty title="还没有可展示的事件" sub="下一轮核查完成后会出现在这里。" />}
@@ -167,7 +192,6 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
           <div className="panel-head">
             <span className="mono k">PROJECT RADAR</span>
             <h2>GitHub 项目</h2>
-            <span>已缓存 · 只读核查</span>
           </div>
           {!projects.data && <Loading label="读取仓库雷达" />}
           {projects.data?.stories.length === 0 && <Empty title="暂无仓库事件" sub="包含 GitHub 链接的事件会进入这里。" />}

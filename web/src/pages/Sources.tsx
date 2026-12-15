@@ -74,9 +74,7 @@ export default function Sources() {
           <div className="hero-kicker">SOURCES</div>
           <h1>信源</h1>
         </div>
-        <p className="page-dek">
-          官方博客、GitHub、arXiv 为一手信源；媒体与社区只作交叉佐证。
-        </p>
+        <p className="page-dek">一手优先 · 媒体交叉佐证</p>
       </div>
 
       {err && <div className="banner error">{err}</div>}
@@ -179,7 +177,6 @@ export default function Sources() {
             })}
           </div>
 
-          <p className="pipeline-line">采集 → 聚类 → 抽取声明 → 引文比对 → 仓库核查 → 中文翻译</p>
         </>
       )}
     </div>

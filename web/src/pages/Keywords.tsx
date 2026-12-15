@@ -45,9 +45,7 @@ export default function Keywords() {
           <h1>关键词图谱</h1>
         </div>
         <p className="page-dek">
-          {graph
-            ? `${graph.roots.length} 个根主题向下生长出派生词。点击节点查看关联事件，或沿共现词继续联想。`
-            : "根主题向下生长出派生词。点击节点查看关联事件，或沿共现词继续联想。"}
+          {graph ? `${graph.roots.length} 个根主题 · 点击节点或共现词继续探索` : "根主题与派生词"}
         </p>
       </div>
 
@@ -72,7 +70,7 @@ export default function Keywords() {
         <div className="kwg-layout">
           <section className="panel kwg-panel">
             <SectionTitle k="TOPOLOGY">关键词网络</SectionTitle>
-            <p className="kwg-sub">节点大小 = 命中事件数 · 实线 = 隶属 · 虚线 = 共现</p>
+            <p className="kwg-sub">节点大小 = 事件数 · 虚线 = 共现</p>
             <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
           </section>
 

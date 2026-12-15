@@ -95,11 +95,48 @@ def bootstrap() -> dict[str, Any]:
             "last_run": _last_run(conn),
             "categories": [r["category"] for r in conn.execute(
                 "SELECT category, COUNT(*) n FROM stories GROUP BY category ORDER BY n DESC")],
+            "activity": _activity(conn),
+            "topics": _topics(conn),
             "worker_live": _worker_live(),
             "cycle_minutes": config.CYCLE_INTERVAL_MIN,
         }
     finally:
         conn.close()
+
+
+def _activity(conn) -> list[dict[str, Any]]:
+    today = datetime.now(UTC).date()
+    days = [(today - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
+    cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+    rows = conn.execute(
+        """SELECT substr(COALESCE(NULLIF(first_published_at,''), first_seen),1,10) day,
+                  COUNT(*) total,
+                  SUM(CASE WHEN status IN ('verified','mostly') THEN 1 ELSE 0 END) verified
+           FROM stories
+           WHERE COALESCE(NULLIF(first_published_at,''), first_seen)>=?
+           GROUP BY day""",
+        (cutoff,),
+    ).fetchall()
+    by_day = {r["day"]: r for r in rows}
+    return [
+        {"day": d, "total": int(by_day[d]["total"]) if d in by_day else 0,
+         "verified": int(by_day[d]["verified"] or 0) if d in by_day else 0}
+        for d in days
+    ]
+
+
+def _topics(conn) -> list[dict[str, Any]]:
+    cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+    rows = conn.execute(
+        """SELECT category name, COUNT(*) count,
+                  SUM(CASE WHEN status IN ('verified','mostly') THEN 1 ELSE 0 END) verified
+           FROM stories
+           WHERE COALESCE(NULLIF(first_published_at,''), first_seen)>=?
+             AND COALESCE(category,'')!=''
+           GROUP BY category ORDER BY count DESC LIMIT 8""",
+        (cutoff,),
+    ).fetchall()
+    return [{"name": r["name"], "count": int(r["count"]), "verified": int(r["verified"] or 0)} for r in rows]
 
 
 def _stats(conn) -> dict[str, Any]:

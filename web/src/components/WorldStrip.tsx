@@ -171,7 +171,6 @@ export default function WorldStrip({
     <section className={`world-strip ${active ? "has-country" : ""}`} aria-label="全球信源分布">
       <div className="world-strip-head">
         <div>
-          <span className="mono k">GLOBAL</span>
           <h2>全球信源</h2>
         </div>
         <div className="world-strip-actions">
@@ -230,10 +229,6 @@ export default function WorldStrip({
               );
             })}
           </svg>
-          <div className="world-strip-caption">
-            <span><i className="legend-dot" />圆圈 = 事件 · 细点 = 信源</span>
-            <span>{mode === "globe" ? "拖动旋转地球" : "连线 = 多国共同报道 · 点击筛选"}</span>
-          </div>
         </div>
 
         <div className="world-strip-side">

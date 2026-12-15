@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Bootstrap, money, nextRunText, useApi } from "./api";
 import { Link } from "./components";
+import { ActivitySpark } from "./components/ActivityCharts";
 import Feed from "./pages/Feed";
 import Overview from "./pages/Overview";
 import Story from "./pages/Story";
@@ -131,12 +132,11 @@ export default function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <Link to="/" className="brand side-brand">
-          <span className="brand-cn">inews</span>
-          <span className="brand-en">EVIDENCE FIRST</span>
-        </Link>
-        <div className="side-topline">
-          <p className="side-dek">多源核查 · 证据优先</p>
+        <div className="side-brand-row">
+          <Link to="/" className="brand side-brand">
+            <span className="brand-cn">inews</span>
+            <span className="brand-en">EVIDENCE FIRST</span>
+          </Link>
           <ThemeToggle theme={theme} onToggle={() => setTheme(theme === "dark" ? "light" : "dark")} />
         </div>
         <SideNav active={active} />
@@ -171,6 +171,7 @@ export default function App() {
               <span>信源健康度</span>
               <span>{sourceHealth}%</span>
             </div>
+            <ActivitySpark data={b.activity ?? []} compact />
           </div>
         )}
         <div className="side-runtime">

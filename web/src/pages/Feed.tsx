@@ -133,14 +133,14 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           {country
             ? `只看 ${country} 信源`
             : sort === "recent"
-              ? "同题归并 · 按最初出现时间排序"
+              ? "按最初出现时间"
               : sort === "importance"
-                ? "同题归并 · 按重要度排序"
+                ? "按重要度"
                 : sort === "verified"
-                  ? "同题归并 · 按可信度排序"
+                  ? "按可信度"
                   : sort === "heat"
-                    ? "同题归并 · 按热度排序"
-                    : "同题归并 · 按争议度排序"}
+                    ? "按热度"
+                    : "按争议度"}
         </div>
       </div>
 

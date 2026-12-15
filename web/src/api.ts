@@ -214,6 +214,8 @@ export type Bootstrap = {
   budget: Budget;
   last_run: Run | null;
   categories: string[];
+  activity: { day: string; total: number; verified: number }[];
+  topics: { name: string; count: number; verified: number }[];
   worker_live: boolean;
   cycle_minutes: number;
 };
