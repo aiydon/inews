@@ -18,6 +18,7 @@ SYSTEM = """你是「inews」的事实核查编辑。你的唯一信息来源是
 7. 若来源不足以下结论，claims 可以少写（至少 2 条），但不要编造；单源官方发布同样至少写 2 条能逐字验证的声明。
 8. 冲突要单独列出，双方都要给原文。
 9. summary 只写已逐字验证的事实，不要写评论；单源时用“官方称/宣布”限定。中文输出。
+10. 若 sources 中存在一手官方来源（is_primary=true），标题和摘要必须以该官方来源为主，采用官方原始表述，不要以后来的媒体/聚合转述作为标题来源，也不要在摘要中强调“某媒体转述了官方内容”。来源已按权威性排序，优先依据排在前面的官方来源。
 输出严格 JSON（无 markdown）：
 {
  "title": "12-30字中文标题，陈述事实、不标题党",
@@ -134,7 +135,7 @@ def _pick_sources(story_id: int, max_n: int = 4) -> list[dict[str, Any]]:
         rows = conn.execute(
             """SELECT i.*, s.name source_name, s.is_primary src_primary, s.weight
                FROM items i JOIN sources s ON s.key=i.source_key
-               WHERE i.story_id=? ORDER BY s.weight DESC, i.is_primary DESC, i.published_at DESC""",
+               WHERE i.story_id=? ORDER BY s.is_primary DESC, s.weight DESC, i.published_at DESC""",
             (story_id,),
         ).fetchall()
         chosen, seen = [], set()

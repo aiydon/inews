@@ -69,8 +69,12 @@ SELECT s.*,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id AND c.status='supported') supported_count,
   (SELECT COUNT(*) FROM repo_checks rc WHERE rc.story_id=s.id) repo_count,
   (SELECT group_concat(name,'|') FROM (
-      SELECT DISTINCT src.name FROM items i JOIN sources src ON src.key=i.source_key
-      WHERE i.story_id=s.id)) source_names
+      SELECT src.name, MAX(src.is_primary) ip, MAX(src.weight) w,
+             MAX(i.published_at) latest
+      FROM items i JOIN sources src ON src.key=i.source_key
+      WHERE i.story_id=s.id
+      GROUP BY src.name
+      ORDER BY ip DESC, w DESC, latest DESC, src.name)) source_names
 FROM stories s
 """
 
@@ -325,7 +329,7 @@ def story_detail(sid: int) -> dict[str, Any]:
         items = [dict(x) for x in conn.execute(
             """SELECT i.*, s.name source_name, s.weight, s.is_primary src_primary, s.home source_home
                FROM items i JOIN sources s ON s.key=i.source_key WHERE i.story_id=?
-               ORDER BY s.weight DESC, i.published_at DESC""", (sid,))]
+               ORDER BY s.is_primary DESC, s.weight DESC, i.published_at DESC, i.id""", (sid,))]
         for it in items:
             if len(it.get("content") or "") > 900:
                 it["content"] = it["content"][:900]

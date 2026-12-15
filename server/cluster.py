@@ -198,6 +198,13 @@ def run_clustering() -> dict[str, int]:
                    first_published_at=? WHERE id=?""",
                 (stat["n"], stat["sc"], heat, stat["earliest"] or s["first_seen"], sid),
             )
+            if stat["is_prim"]:
+                conn.execute(
+                    """UPDATE stories SET wash_risk='low',
+                       wash_detail='含一手官方来源，不判定为洗稿'
+                       WHERE id=? AND wash_risk IN ('medium','high')""",
+                    (sid,),
+                )
         conn.commit()
     finally:
         conn.close()
@@ -422,11 +429,18 @@ async def merge_with_llm() -> dict[str, int]:
 def detect_wash(story_id: int) -> tuple[str, str]:
     conn = db.connect()
     try:
+        has_primary = conn.execute(
+            """SELECT 1 FROM items i JOIN sources s ON s.key=i.source_key
+               WHERE i.story_id=? AND s.is_primary=1 LIMIT 1""",
+            (story_id,),
+        ).fetchone()
+        if has_primary:
+            return "low", "含一手官方来源，不判定为洗稿"
         rows = conn.execute(
             "SELECT i.id,i.source_key,i.title,COALESCE(NULLIF(i.content,''),i.excerpt) content,s.name "
             "FROM items i JOIN sources s ON s.key=i.source_key "
             "WHERE i.story_id=? AND LENGTH(COALESCE(NULLIF(i.content,''),i.excerpt))>150 "
-            "ORDER BY s.weight DESC LIMIT 8", (story_id,)
+            "ORDER BY s.is_primary DESC, s.weight DESC LIMIT 8", (story_id,)
         ).fetchall()
         if len(rows) < 2:
             return "unknown", "可用全文不足，无法做跨源洗稿比对"
