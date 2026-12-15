@@ -52,6 +52,7 @@ SOLO_OFFICIAL_KEYS = frozenset({
     "nvidia_blog",
     "aws_ml",
     "huggingface",
+    "sustech_news",
 })
 
 

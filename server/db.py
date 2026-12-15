@@ -239,6 +239,8 @@ SEED_KEYWORDS = [
     ("算子理论", "基础学科"),
     ("统计", "基础学科"),
     ("statistics", "基础学科"),
+    ("李景治", "学者"),
+    ("Li Jingzhi", "学者"),
     ("招聘就业", "职业"),
     ("招聘", "职业"),
     ("就业", "职业"),
@@ -300,6 +302,9 @@ SEED_KEYWORDS = [
     ("人口", "社会"),
     ("城市", "社会"),
     ("公共安全", "社会"),
+    ("南方科技大学", "高校"),
+    ("南科大", "高校"),
+    ("SUSTech", "高校"),
     ("区域", "顶层主题"),
     ("山东", "区域"),
     ("济南", "区域"),
@@ -352,6 +357,7 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "数学": (
         "反问题", "mathematics", "inverse problem", "统计学", "统计", "statistics",
         "数值计算", "优化理论", "偏微分方程", "概率论", "图论", "算子理论",
+        "李景治", "Li Jingzhi",
     ),
     "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "公共治理"),
     "经济": (
@@ -361,7 +367,10 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "文化": ("影视", "音乐", "艺术", "游戏", "出版", "文学", "动漫", "设计", "短视频", "博物馆"),
     "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人", "计算机"),
     "科学": ("物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑"),
-    "社会": ("教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全"),
+    "社会": (
+        "教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全",
+        "南方科技大学", "南科大", "SUSTech",
+    ),
     "区域": (
         "山东", "济南", "北京", "上海", "广东", "广州", "深圳",
         "湖北", "武汉", "吉林", "长春", "成都", "重庆", "西安",
@@ -731,6 +740,12 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "weight": 0.65, "topic": "其他", "max_items": 15,
     },
     {
+        "key": "sustech_news", "name": "南方科技大学新闻网", "kind": "html_links",
+        "url": "https://newshub.sustech.edu.cn/",
+        "home": "https://newshub.sustech.edu.cn/", "lang": "zh", "is_primary": 1,
+        "weight": 0.75, "topic": "其他", "max_items": 12,
+    },
+    {
         "key": "kr36", "name": "36氪", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/36kr/newsflashes",
         "home": "https://36kr.com/", "lang": "zh", "is_primary": 0,
@@ -779,6 +794,7 @@ SOURCE_COUNTRY = {
     "arxiv_cs": "US", "arxiv_math": "US", "arxiv_stat": "US",
     "gnews_shandong": "CN", "gnews_beijing": "CN", "gnews_shanghai": "CN",
     "gnews_south": "CN", "gnews_central": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
+    "sustech_news": "CN",
     "twz": "US", "defensenews": "US",
 }
 
