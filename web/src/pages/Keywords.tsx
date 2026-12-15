@@ -32,6 +32,7 @@ export default function Keywords() {
   const suggestions = (nodeSuggestions.length ? nodeSuggestions : rootSuggestions).slice(0, 8);
 
   const stats = [
+    { label: "根主题", value: graph?.stats.roots },
     { label: "词条", value: graph?.stats.terms },
     { label: "关系", value: graph?.stats.links },
     { label: "事件", value: graph?.stats.stories },

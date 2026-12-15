@@ -683,8 +683,12 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .budget-facts span { font-size: 9.5px; font-family: var(--mono); color: var(--muted); }
 .budget-facts b { font-size: 16px; font-weight: 600; font-family: var(--serif); }
 
+.cost-tabs { margin-top: 22px; }
+.cost-tab-body { margin-top: 18px; }
+.cost-tab-body > .panel { margin-top: 0; }
 .cost-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
 .cost-grid .panel { margin-top: 26px; }
+.cost-tab-body .cost-grid .panel { margin-top: 0; }
 .spark-wrap { color: var(--accent); padding: 6px 0 2px; }
 .spark { width: 100%; height: 110px; display: block; overflow: visible; }
 .spark-empty { color: var(--muted); font-size: 12px; padding: 36px 0; text-align: center; }
@@ -1299,9 +1303,6 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 
 @media (max-width: 1280px) {
   .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .source-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .source-summary div:nth-child(3) { border-right: 0; }
-  .source-summary-wide { grid-column: 1 / -1; border-top: 1px solid var(--line); border-right: 0 !important; }
 }
 .verdict-card .status-verified { color: #8fd2ac; }
 .verdict-card .status-mostly { color: #e0b15a; }
@@ -1314,12 +1315,12 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
   .overview-stats div:nth-child(odd) { padding-left: 0; }
   .overview-stats div:nth-child(even) { padding-left: 14px; }
   .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .source-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .source-summary div:nth-child(2n) { border-right: 0; }
+  .source-summary-wide { grid-column: 1 / -1; border-top: 1px solid var(--line); border-right: 0; }
 }
 @media (max-width: 620px) {
   .source-grid { grid-template-columns: 1fr; }
-  .source-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .source-summary div:nth-child(2n) { border-right: 0; }
-  .source-summary-wide { grid-column: 1 / -1; }
   .signal-feature { padding: 16px 16px 14px; }
   .signal-mini { padding: 9px 10px; }
 }
