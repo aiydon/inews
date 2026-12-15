@@ -146,6 +146,7 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .side-mark { width: 5px; height: 5px; border-radius: 50%; background: transparent; justify-self: end; }
 .side-link.active .side-mark { background: var(--accent); }
 .side-runtime { margin-top: auto; border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 11px; }
+.sidebar { height: 100vh; height: 100dvh; }
 .side-runtime-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .side-next { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; align-items: baseline; }
 .side-next span { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
@@ -327,7 +328,7 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .page-tabs button b { display: block; font-family: var(--serif); font-size: 15px; font-weight: 700; }
 .page-tabs button span { display: block; font-family: var(--mono); font-size: 8px; margin-top: 1px; }
 .page-tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
-.overview-panel { margin-top: 22px; }
+.overview-panel { margin-top: 18px; }
 .hot-platform-tabs {
   display: flex;
   gap: 6px;
@@ -1176,7 +1177,7 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 14px;
+  grid-template-columns: 22px minmax(0, 1fr);
   gap: 9px;
   align-items: center;
   border: 1px solid var(--line);
@@ -1198,7 +1199,6 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
   overflow: hidden;
 }
 .signal-mini:hover b { color: var(--accent); }
-.signal-arrow { color: var(--line-strong); font-size: 13px; }
 
 .source-summary {
   display: grid;
@@ -1338,17 +1338,13 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 }
 .activity-col em { font-family: var(--mono); font-size: 7.5px; font-style: normal; color: var(--muted-2); }
 .activity-col.on em { color: var(--accent); }
-.activity-spark.compact .activity-bars { height: 52px; gap: 4px; }
-.activity-spark.compact .activity-head,
-.activity-spark.compact .activity-head .k { font-size: 7px; letter-spacing: 0.1em; }
-.activity-spark.compact .activity-fill { max-width: 18px; }
-.activity-spark.compact .activity-col em { font-size: 6.5px; }
 
 .overview-charts {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
   gap: 14px;
   margin-top: 18px;
+  padding-bottom: 8px;
 }
 .chart-card {
   min-width: 0;

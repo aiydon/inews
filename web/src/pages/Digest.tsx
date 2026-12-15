@@ -46,7 +46,7 @@ function DigestCard({ story }: { story: DigestStory }) {
       )}
       <div className="digest-story-foot">
         <span>{story.source_names.slice(0, 4).join(" · ")}</span>
-        <Link to={story.url}>查看证据 →</Link>
+        <Link to={story.url}>查看证据</Link>
       </div>
     </article>
   );
@@ -127,7 +127,7 @@ export default function Digest() {
         {ready && (
           <div className="digest-meta-line">
             <span>{ready.range_label}</span>
-            <span>{ready.story_count} 条精选 / {ready.eligible_count} 条候选</span>
+            <span>{ready.story_count} 条精选，{ready.eligible_count} 条候选</span>
           </div>
         )}
       </div>

@@ -29,19 +29,6 @@ HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
   SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'arxiv%'
 )) """
 
-PROMPT_TEMPLATE = """你是中文新闻短视频策划/编导。
-数据来源接口：GET {api_url}
-输入是接口返回的 JSON digest(period={period}, date={date}, range={range_label}),其中 sections 已按主题归类,每条包含标题、摘要、关键声明 claims、来源和链接。
-请把该时段新闻制作成一条 60-90 秒中文竖屏视频脚本。要求:
-1. 只使用 digest 中的事件和 claims;不要补充外部事实;不要把 unverified 内容说成确定事实。
-2. 按 sections 的主题归类,从每个主题挑选重要事件;总事件数 5-8 个,优先 verified 和重要度高的条目。
-3. 每条包含:主题、标题、1-2 句口播文案、画面建议、来源名称;数字、日期、公司名、模型名必须与输入一致。
-4. 开头 3 秒给出最强钩子,结尾用一句话总结;语言自然、口语化、适合 TTS;不要标题党。
-5. 输出严格 JSON,不要 Markdown 代码围栏或额外解释:
-{{"title":"...","duration_sec":75,"hook":"...","segments":[{{"topic":"...","headline":"...","voiceover":"...","visual":"...","sources":["..."],"story_ids":[1]}}],"sources":[{{"name":"...","url":"..."}}]}}
-6. 只能在 sources 中引用 digest 提供的来源,不要编造链接。"""
-
-
 def normalize_period(period: str) -> str:
     period = (period or "daily").strip().lower()
     if period not in PERIODS:
@@ -81,18 +68,6 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
         "hours": hours,
         "label": label,
     }
-
-
-def build_prompt(period: str = "daily", date: str | None = None) -> str:
-    win = _window(period, date)
-    api_url = f"/api/digest?period={win['period']}&date={win['anchor'].isoformat()}"
-    return (
-        PROMPT_TEMPLATE
-        .replace("{api_url}", api_url)
-        .replace("{period}", win["period"])
-        .replace("{date}", win["anchor"].isoformat())
-        .replace("{range_label}", win["label"])
-    )
 
 
 def _topic_for(keywords: list[Any], category: str) -> str:
@@ -233,6 +208,4 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
         "sections": sections,
         "keywords": top_words,
         "api_url": f"/api/digest?period={period}&date={anchor_date}",
-        "prompt_url": f"/api/digest/prompt?period={period}&date={anchor_date}",
-        "prompt": build_prompt(period, anchor_date),
     }

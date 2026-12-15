@@ -28,12 +28,12 @@ type CostData = {
 type CostTab = "overview" | "purpose" | "stories" | "runs" | "calls";
 
 const PURPOSE_LABEL: Record<string, string> = {
-  verify_story: "事件核查（抽取声明 + 引文）",
-  cluster_merge: "事件二次归并",
-  pair_merge: "跨语言事件配对归并",
-  repo_agent: "仓库深查 · pi agent",
-  repo_fallback: "仓库深查 · API 兜底",
-  translate_story: "标题与摘要翻译",
+  verify_story: "事件核查",
+  cluster_merge: "事件归并",
+  pair_merge: "跨语言事件归并",
+  repo_agent: "仓库深查",
+  repo_fallback: "仓库深查兜底",
+  translate_story: "翻译",
   pair_check: "事件配对检查",
 };
 
@@ -44,7 +44,7 @@ export default function Cost() {
   if (!data) return <Loading label="读取成本账本" />;
   const b = data.budget;
   const tabs: { key: CostTab; label: string; meta: string }[] = [
-    { key: "overview", label: "概览", meta: "趋势与引擎" },
+    { key: "overview", label: "概览", meta: "费用趋势" },
     { key: "purpose", label: "用途", meta: `${data.by_purpose.length} 类` },
     { key: "stories", label: "事件", meta: `${data.stories.length} 条` },
     { key: "runs", label: "循环", meta: `${data.runs.length} 轮` },
@@ -92,9 +92,9 @@ export default function Cost() {
             <b>{num(b.cache_read)}</b>
           </div>
           <div>
-            <span>单价 / 百万 tokens</span>
+            <span>每百万 tokens 单价</span>
             <b>
-              in ¥{b.prices.input} · out ¥{b.prices.output}
+              输入 ¥{b.prices.input} 输出 ¥{b.prices.output}
             </b>
           </div>
         </div>
@@ -125,8 +125,8 @@ export default function Cost() {
                 <Sparkline data={data.daily} height={110} />
               </div>
               <div className="spark-labels">
-                <span>{data.daily[0]?.day || "—"}</span>
-                <span>{data.daily[data.daily.length - 1]?.day || "—"}</span>
+                <span>{data.daily[0]?.day || "暂无"}</span>
+                <span>{data.daily[data.daily.length - 1]?.day || "暂无"}</span>
               </div>
             </section>
             <section className="panel">
@@ -147,7 +147,7 @@ export default function Cost() {
                 ))}
               </div>
               <div className="price-note">
-                输入 ¥{b.prices.input}/M · 输出 ¥{b.prices.output}/M · 缓存读 ¥
+                输入 ¥{b.prices.input}/M，输出 ¥{b.prices.output}/M，缓存读 ¥
                 {b.prices.cache_read}/M，按实际 usage 记账。
               </div>
             </section>
@@ -203,7 +203,7 @@ export default function Cost() {
       {tab === "stories" && (
         <div className="cost-tab-body">
           <section className="panel">
-            <SectionTitle k="按事件">事件成本 Top 20</SectionTitle>
+            <SectionTitle k="按事件">事件成本</SectionTitle>
             <ul className="cost-stories">
               {data.stories.map((s) => (
                 <li key={s.id}>
@@ -258,7 +258,7 @@ export default function Cost() {
       {tab === "calls" && (
         <div className="cost-tab-body">
           <section className="panel">
-            <SectionTitle k="调用流水">调用流水（最近 60 条）</SectionTitle>
+            <SectionTitle k="调用流水">调用流水</SectionTitle>
             <div className="table-scroll">
               <table className="table compact mono-table">
                 <thead>

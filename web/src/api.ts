@@ -198,11 +198,11 @@ export type Run = {
 };
 
 export function nextRunText(run: Run | null): { time: string; hint: string } {
-  if (!run) return { time: "—", hint: "等待首轮" };
+  if (!run) return { time: "暂无", hint: "等待首轮" };
   if (run.status === "running") return { time: "运行中", hint: "正在核查" };
-  if (!run.next_run_at) return { time: "—", hint: "待调度" };
+  if (!run.next_run_at) return { time: "暂无", hint: "待调度" };
   const d = new Date(run.next_run_at);
-  if (Number.isNaN(d.getTime())) return { time: "—", hint: "待调度" };
+  if (Number.isNaN(d.getTime())) return { time: "暂无", hint: "待调度" };
   const diff = Math.round((d.getTime() - Date.now()) / 60000);
   const time = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   if (diff <= 0) return { time, hint: "即将开始" };
@@ -413,9 +413,9 @@ export function storySummary(story: Pick<Story, "summary" | "summary_zh">): stri
 }
 
 export function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return "—";
+  if (!iso) return "暂无";
   const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return "—";
+  if (!Number.isFinite(t)) return "暂无";
   const diff = Date.now() - t;
   const m = Math.round(diff / 60000);
   if (m < 1) return "刚刚";
@@ -428,9 +428,9 @@ export function timeAgo(iso: string | null | undefined): string {
 }
 
 export function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
+  if (!iso) return "暂无";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return "暂无";
   return d.toLocaleString("zh-CN", {
     month: "2-digit",
     day: "2-digit",
@@ -440,7 +440,7 @@ export function fmtDate(iso: string | null | undefined): string {
 }
 
 export function money(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "—";
+  if (n === null || n === undefined) return "暂无";
   if (n === 0) return "¥0";
   if (n < 0.01) return `¥${n.toFixed(4)}`;
   if (n < 1) return `¥${n.toFixed(3)}`;
@@ -448,7 +448,7 @@ export function money(n: number | null | undefined): string {
 }
 
 export function num(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "—";
+  if (n === null || n === undefined) return "暂无";
   if (n >= 1e8) return `${(n / 1e8).toFixed(1)}亿`;
   if (n >= 1e4) return `${(n / 1e4).toFixed(1)}万`;
   return n.toLocaleString("zh-CN");

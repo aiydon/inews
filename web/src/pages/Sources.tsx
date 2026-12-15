@@ -30,7 +30,7 @@ function domainOf(source: Source): string {
   try {
     return new URL(source.home || source.url).hostname.replace(/^www\./, "");
   } catch {
-    return source.home || source.url || "—";
+    return source.home || source.url || "暂无";
   }
 }
 
@@ -150,7 +150,7 @@ export default function Sources() {
                       {s.quality_grade || "C"} · {s.quality_label || "观察"}
                     </span>
                     <span className="source-lang">
-                      {s.country_name || s.country || "—"} · {s.lang.toUpperCase()}
+                      {s.country_name || s.country || "未知"} · {s.lang.toUpperCase()}
                     </span>
                   </div>
                   <h2>{s.name}</h2>
@@ -159,7 +159,7 @@ export default function Sources() {
                     <span className="kind-tag">{KIND_LABEL[s.kind] || s.kind}</span>
                   </div>
                   <a className="source-card-link" href={s.home || s.url} target="_blank" rel="noreferrer">
-                    {domainOf(s)} ↗
+                    {domainOf(s)}
                   </a>
                   <div className="source-card-stats">
                     <div>

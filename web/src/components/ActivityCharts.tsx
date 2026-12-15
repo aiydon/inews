@@ -15,13 +15,7 @@ const TOPIC_COLORS = [
   "#8a5a2b",
 ];
 
-export function ActivitySpark({
-  data,
-  compact = false,
-}: {
-  data: ActivityDay[];
-  compact?: boolean;
-}) {
+export function ActivitySpark({ data }: { data: ActivityDay[] }) {
   const [active, setActive] = useState<number | null>(null);
   const days = data.length ? data : [];
   const max = Math.max(1, ...days.map((d) => d.total));
@@ -29,10 +23,10 @@ export function ActivitySpark({
 
   if (!days.length) return null;
   return (
-    <div className={`activity-spark ${compact ? "compact" : ""}`}>
+    <div className="activity-spark">
       <div className="activity-head">
         <span className="k">近 7 日</span>
-        <span>{current ? `${current.total} 事件 · ${current.verified} 已核实` : "—"}</span>
+        <span>{current ? `${current.total} 事件 · ${current.verified} 已核实` : "暂无"}</span>
       </div>
       <div className="activity-bars" role="group" aria-label="近 7 日事件与核实数量">
         {days.map((d, i) => (

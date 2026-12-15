@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { KeywordGraph, KeywordGraphNode } from "../api";
-// @ts-ignore — Bun inlines the stylesheet as text, keeping the bundle self-contained.
+// @ts-ignore Bun inlines the stylesheet as text so the bundle stays self-contained.
 import graphStyles from "../keyword-graph.css" with { type: "text" };
 
 const ROOT_FALLBACK = [
@@ -340,7 +340,7 @@ export default function KeywordGraph({
             >
               <i style={{ background: r.color }} />
               <span>{r.term}</span>
-              <em>×{r.weight}</em>
+              <em>{r.weight}</em>
             </button>
           ))}
         </div>

@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, digest, geo, wordcloud
+from . import agent_prompt, config, db, digest, geo, wordcloud
 
 app = FastAPI(title="inews", docs_url=None, redoc_url=None)
 
@@ -410,14 +410,12 @@ def digest_view(period: str = "daily", date: str | None = None) -> dict[str, Any
         raise HTTPException(400, str(e)) from None
 
 
-@app.get("/api/digest/prompt")
-def digest_prompt(period: str = "daily", date: str | None = None) -> PlainTextResponse:
-    try:
-        return PlainTextResponse(
-            digest.build_prompt(period, date), media_type="text/plain; charset=utf-8"
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from None
+@app.get("/api/agent/prompt")
+def agent_prompt_view(request: Request) -> PlainTextResponse:
+    origin = str(request.base_url).rstrip("/")
+    return PlainTextResponse(
+        agent_prompt.build_agent_prompt(origin), media_type="text/plain; charset=utf-8"
+    )
 
 
 @app.get("/api/projects")

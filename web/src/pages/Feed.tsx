@@ -24,6 +24,11 @@ const STATUSES = [
   { key: "unverified", label: "待核实" },
 ];
 
+function initialStatus(): string {
+  const value = new URLSearchParams(window.location.search).get("status");
+  return value === null ? "verified" : value;
+}
+
 function initialScore(name: string): number {
   const n = Number(new URLSearchParams(window.location.search).get(name));
   return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
@@ -62,7 +67,7 @@ function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
               热度 <b>{heat}</b>
             </span>
           )}
-          <span className="meta-item">外链 ↗</span>
+          <span className="meta-item">外部链接</span>
         </div>
       </div>
     </article>
@@ -70,7 +75,7 @@ function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
 }
 
 export default function Feed({ boot }: { boot: Bootstrap | null }) {
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(initialStatus);
   const [windowKey, setWindowKey] = useState("week");
   const [category, setCategory] = useState("");
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
@@ -102,6 +107,8 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   }, [status, windowKey, category, debounced, keyword, country, minImportance, minConfidence, sort]);
 
   const { data, error } = useApi<FeedResponse>(path, 30000);
+  const statusLabel = STATUSES.find((item) => item.key === status)?.label;
+  const listTitle = status ? statusLabel || "全部内容" : category || "全部内容";
   const categories = useMemo(() => {
     const list = boot?.categories ?? [];
     return list.includes("热榜") ? list : ["热榜", ...list];
@@ -171,7 +178,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             className="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜索事件 / 声明"
+            placeholder="搜索事件或声明"
             aria-label="搜索"
           />
         </div>
@@ -207,19 +214,19 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
       {(keyword || country || minImportance > 0 || minConfidence > 0) && (
         <div className="active-filter-row">
           <span>当前筛选</span>
-          {keyword && <button onClick={() => setKeyword("")}>关键词 · {keyword} ×</button>}
-          {country && <button onClick={() => setCountry("")}>国家 · {country} ×</button>}
+          {keyword && <button onClick={() => setKeyword("")}>关键词 {keyword} 清除</button>}
+          {country && <button onClick={() => setCountry("")}>国家 {country} 清除</button>}
           {minImportance > 0 && (
-            <button onClick={() => setMinImportance(0)}>重要度 ≥ {minImportance} ×</button>
+            <button onClick={() => setMinImportance(0)}>重要度 ≥ {minImportance} 清除</button>
           )}
           {minConfidence > 0 && (
-            <button onClick={() => setMinConfidence(0)}>可信度 ≥ {minConfidence} ×</button>
+            <button onClick={() => setMinConfidence(0)}>可信度 ≥ {minConfidence} 清除</button>
           )}
         </div>
       )}
 
       <div className="feed-head" id="feed-events">
-        <SectionTitle k={`${data?.total ?? 0} 条`}>全部内容</SectionTitle>
+        <SectionTitle k={`${data?.total ?? 0} 条`}>{listTitle}</SectionTitle>
       </div>
 
       {error && <div className="banner error">{error}</div>}

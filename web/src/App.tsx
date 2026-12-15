@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bootstrap, money, nextRunText, useApi } from "./api";
 import { Link } from "./components";
-import { ActivitySpark } from "./components/ActivityCharts";
 import Agent from "./pages/Agent";
 import Digest from "./pages/Digest";
 import Feed from "./pages/Feed";
@@ -73,10 +72,10 @@ const NAV = [
   { to: "/", label: "总览", key: "overview" },
   { to: "/feed", label: "信息流", key: "feed" },
   { to: "/digest", label: "简报", key: "digest" },
-  { to: "/agent", label: "Agent", key: "agent" },
   { to: "/keywords", label: "关键词", key: "keywords" },
   { to: "/sources", label: "信源", key: "sources" },
   { to: "/cost", label: "成本", key: "cost" },
+  { to: "/agent", label: "Agent", key: "agent" },
 ];
 
 function SideNav({
@@ -152,19 +151,19 @@ export default function App() {
             </div>
             <div className="side-pulse-grid">
               <div>
-                <b>{b.stats.verified_24h ?? "—"}</b>
+                <b>{b.stats.verified_24h ?? "暂无"}</b>
                 <span>24h 已核实</span>
               </div>
               <div>
-                <b>{b.stats.new_24h ?? "—"}</b>
+                <b>{b.stats.new_24h ?? "暂无"}</b>
                 <span>24h 新事件</span>
               </div>
               <div>
-                <b>{b.stats.claims_supported ?? "—"}</b>
+                <b>{b.stats.claims_supported ?? "暂无"}</b>
                 <span>声明有据</span>
               </div>
               <div>
-                <b>{b.stats.sources_ok ?? "—"}</b>
+                <b>{b.stats.sources_ok ?? "暂无"}</b>
                 <span>信源在线</span>
               </div>
             </div>
@@ -175,7 +174,6 @@ export default function App() {
               <span>信源健康度</span>
               <span>{sourceHealth}%</span>
             </div>
-            <ActivitySpark data={b.activity ?? []} compact />
           </div>
         )}
         <div className="side-runtime">
@@ -184,7 +182,7 @@ export default function App() {
               <i />
               {b?.worker_live ? "守护中" : "未运行"}
             </span>
-            <span className="mono dim">第 {b?.last_run?.id ?? "—"} 轮</span>
+            <span className="mono dim">第 {b?.last_run?.id ?? "暂无"} 轮</span>
           </div>
           <div className="side-next">
             <span>下一轮</span>
@@ -192,8 +190,8 @@ export default function App() {
             <em>{next.hint}</em>
           </div>
           <Link to="/cost" className="side-cost">
-            <span>已用 {b ? money(b.budget.spent) : "—"}</span>
-            <span>明细 →</span>
+            <span>已用 {b ? money(b.budget.spent) : "暂无"}</span>
+            <span>查看明细</span>
           </Link>
         </div>
       </aside>

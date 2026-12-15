@@ -1,51 +1,17 @@
-import { useState } from "react";
 import {
   Bootstrap,
-  Story as StoryT,
   nextRunText,
   storySummary,
   storyTitle,
   timeAgo,
 } from "../api";
-import { Empty, Link, Loading, StatusBadge, navigate } from "../components";
+import { Link, Loading, StatusBadge, navigate } from "../components";
 import { ActivitySpark, TopicDonut } from "../components/ActivityCharts";
 import WordCloudPanel from "../components/WordCloud";
 import WorldStrip from "../components/WorldStrip";
 
-type Tab = "world" | "verified" | "pulse" | "wordcloud";
-
-const TABS: { key: Tab; label: string }[] = [
-  { key: "world", label: "全球" },
-  { key: "verified", label: "已核实" },
-  { key: "wordcloud", label: "词云" },
-  { key: "pulse", label: "趋势" },
-];
-
-function OverviewRow({ story }: { story: StoryT }) {
-  return (
-    <Link to={`/story/${story.id}`} className="overview-row">
-      <StatusBadge status={story.status} small solo={story.source_count <= 1} />
-      <div className="overview-row-main">
-        <b>{storyTitle(story)}</b>
-        <p>{storySummary(story)}</p>
-        <span>
-          {story.source_count} 个来源 · {timeAgo(story.first_published_at || story.first_seen)}
-          · 可信度 {story.confidence}
-          {story.keywords.slice(0, 3).map((k) => ` · ${k}`)}
-        </span>
-      </div>
-      <div className="overview-row-score">
-        <b>{Math.round(story.importance)}</b>
-        <span>重要度</span>
-      </div>
-    </Link>
-  );
-}
-
 export default function Overview({ boot }: { boot: Bootstrap | null }) {
-  const [tab, setTab] = useState<Tab>("world");
   const next = nextRunText(boot?.last_run ?? null);
-  const verified = boot?.stories.filter((s) => s.status === "verified" || s.status === "mostly").slice(0, 6) || [];
   const stats = boot?.stats;
   const ranked = (boot?.stories ?? []).filter(
     (s) => s.status === "verified" || s.status === "mostly",
@@ -71,19 +37,19 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
 
       <div className="overview-stats">
         <div>
-          <b>{stats?.verified_24h ?? "—"}</b>
+          <b>{stats?.verified_24h ?? "暂无"}</b>
           <span>24h 已核实</span>
         </div>
         <div>
-          <b>{stats?.new_24h ?? "—"}</b>
+          <b>{stats?.new_24h ?? "暂无"}</b>
           <span>24h 新事件</span>
         </div>
         <div>
-          <b>{stats?.claims_supported ?? "—"}</b>
+          <b>{stats?.claims_supported ?? "暂无"}</b>
           <span>声明有据</span>
         </div>
         <div>
-          <b>{stats?.sources_ok ?? "—"}</b>
+          <b>{stats?.sources_ok ?? "暂无"}</b>
           <span>信源在线</span>
         </div>
       </div>
@@ -111,7 +77,7 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
               <span className="signal-meta-item">
                 {feature.supported_count}/{feature.claim_count} 声明有据
               </span>
-              <span className="signal-read">阅读证据 →</span>
+              <span className="signal-read">阅读证据</span>
             </div>
           </Link>
           <div className="signal-stack">
@@ -124,71 +90,35 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
                   </span>
                   <b>{storyTitle(s)}</b>
                 </div>
-                <span className="signal-arrow">↗</span>
               </Link>
             ))}
           </div>
         </div>
       )}
 
-      <div className="page-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            role="tab"
-            aria-selected={tab === t.key}
-            className={tab === t.key ? "on" : ""}
-            onClick={() => setTab(t.key)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <WorldStrip country="" onCountry={(code) => navigate(code ? `/feed?country=${code}` : "/feed")} />
 
-      {tab === "world" && (
-        <WorldStrip country="" onCountry={(code) => navigate(code ? `/feed?country=${code}` : "/feed")} />
-      )}
+      <WordCloudPanel />
 
-      {tab === "wordcloud" && <WordCloudPanel />}
-
-      {tab === "pulse" && (
+      {!boot && <Loading label="读取趋势数据" />}
+      {boot && (
         <section className="overview-charts">
-          {!boot && <Loading label="读取趋势数据" />}
-          {boot && (
-            <>
-              <div className="chart-card">
-                <div className="chart-card-head">
-                  <span className="mono k">近 7 日</span>
-                  <h2>采集与核实</h2>
-                </div>
-                <ActivitySpark data={boot.activity ?? []} />
-              </div>
-              <div className="chart-card">
-                <div className="chart-card-head">
-                  <span className="mono k">分类</span>
-                  <h2>主题分布</h2>
-                </div>
-                <TopicDonut data={boot.topics ?? []} />
-              </div>
-            </>
-          )}
-        </section>
-      )}
-
-      {tab === "verified" && (
-        <section className="overview-panel">
-          <div className="panel-head">
-              <span className="mono k">已核实</span>
-              <h2>有证据的事件</h2>
+          <div className="chart-card">
+            <div className="chart-card-head">
+              <span className="mono k">近 7 日</span>
+              <h2>事件动态</h2>
+            </div>
+            <ActivitySpark data={boot.activity ?? []} />
           </div>
-          {!boot && <Loading label="读取已核实事件" />}
-          {boot && verified.length === 0 && <Empty title="还没有可展示的事件" sub="下一轮核查完成后会出现在这里。" />}
-          <div className="overview-list">
-            {verified.map((s) => <OverviewRow key={s.id} story={s} />)}
+          <div className="chart-card">
+            <div className="chart-card-head">
+              <span className="mono k">分类</span>
+              <h2>主题分布</h2>
+            </div>
+            <TopicDonut data={boot.topics ?? []} />
           </div>
         </section>
       )}
-
     </div>
   );
 }

@@ -175,7 +175,7 @@ export default function WorldStrip({
         <div className="world-strip-actions">
           {active && (
             <button className="world-clear" onClick={() => onCountry("")}>
-              {active.name} · 清除筛选 ×
+              {active.name} 清除筛选
             </button>
           )}
           <div className="world-toggle">
@@ -223,7 +223,7 @@ export default function WorldStrip({
                   {(labelCodes.has(p.code) || country === p.code) && (
                     <text x={p.x + r + 4} y={p.y + 3} className="world-marker-label">{p.code}</text>
                   )}
-                  <title>{`${p.name} · ${p.stories} 个事件 / ${p.sources} 个信源`}</title>
+                  <title>{`${p.name}，${p.stories} 个事件，${p.sources} 个信源`}</title>
                 </g>
               );
             })}

@@ -55,21 +55,21 @@ function ClaimRow({ c, idx, solo }: { c: Claim; idx: number; solo?: boolean }) {
       {open && (
         <div className="evidence-list">
           {c.evidence.length === 0 && (
-            <div className="evidence empty-ev">模型没有找到可落地的原文引文，该声明按「未见支持」计。</div>
+            <div className="evidence empty-ev">模型没有找到可落地的原文引文，该声明按未见支持计。</div>
           )}
           {c.evidence.map((e) => (
             <div key={e.id} className={`evidence ${e.quote_ok ? "" : "unverified-quote"}`}>
-              <div className="quote">“{e.quote}”</div>
+              <div className="quote">{e.quote}</div>
               <div className="ev-meta">
                 <a href={e.source_url} target="_blank" rel="noreferrer">
-                  {e.source_name} ↗
+                  {e.source_name}
                 </a>
                 {e.quote_ok ? (
-                  <span className="grounded">✓ 原文命中</span>
+                  <span className="grounded">原文命中</span>
                 ) : e.source_name.startsWith("GitHub") ? (
-                  <span className="grounded">✓ 仓库实证</span>
+                  <span className="grounded">仓库实证</span>
                 ) : (
-                  <span className="not-grounded">未逐字命中 · 已降权</span>
+                  <span className="not-grounded">未逐字命中，已降权</span>
                 )}
                 <span className={e.supports ? "supports" : "contradicts"}>
                   {e.supports ? "支持" : "冲突"}
@@ -153,7 +153,7 @@ export default function Story({ id }: { id: number }) {
             <div className="story-original">
               <div className="story-original-head">
                 <span className="k">原文</span>
-                <span>机器翻译 · 原文对照</span>
+                <span>机器翻译 原文对照</span>
               </div>
               {hasTitleOriginal && <p className="original-title">{s.title}</p>}
               {hasSummaryOriginal && <p className="original-summary">{s.summary}</p>}
@@ -210,7 +210,7 @@ export default function Story({ id }: { id: number }) {
         <article className="story-body">
           <div className="story-tabs" role="tablist">
             <button role="tab" aria-selected={tab === "claims"} className={tab === "claims" ? "on" : ""} onClick={() => setTab("claims")}>
-              声明与证据 <b>{s.claims.length}</b>
+              声明 <b>{s.claims.length}</b>
             </button>
             {s.repos.length > 0 && (
               <button role="tab" aria-selected={tab === "repos"} className={tab === "repos" ? "on" : ""} onClick={() => setTab("repos")}>
@@ -246,7 +246,7 @@ export default function Story({ id }: { id: number }) {
                   <div className="repo-head">
                     <div>
                       <a href={r.url} target="_blank" rel="noreferrer" className="repo-name">
-                        {r.repo} ↗
+                        {r.repo}
                       </a>
                       <div className="repo-sub">
                         {r.result?.what_it_is || "仓库已下载并核查"}
@@ -273,11 +273,11 @@ export default function Story({ id }: { id: number }) {
                     </div>
                     <div>
                       <span>License</span>
-                      <b>{r.license || "—"}</b>
+                      <b>{r.license || "暂无"}</b>
                     </div>
                     <div>
                       <span>语言</span>
-                      <b>{r.language || "—"}</b>
+                      <b>{r.language || "暂无"}</b>
                     </div>
                     <div>
                       <span>最近推送</span>
@@ -285,7 +285,7 @@ export default function Story({ id }: { id: number }) {
                     </div>
                     <div>
                       <span>本地缓存</span>
-                      <b>{r.cache_path ? "已下载 ✓" : "仅 API"}</b>
+                      <b>{r.cache_path ? "已下载" : "仅 API"}</b>
                     </div>
                   </div>
                   {r.summary && <p className="repo-summary">{r.summary}</p>}
@@ -302,7 +302,7 @@ export default function Story({ id }: { id: number }) {
                                 : c.verdict === "refuted"
                                   ? "否定"
                                   : "不明确"}{" "}
-                              · {c.evidence}
+                              ，{c.evidence}
                             </span>
                           </div>
                         </div>
@@ -313,12 +313,12 @@ export default function Story({ id }: { id: number }) {
                     <div className="redflags">
                       <span className="mono k">风险点</span>
                       {r.result.red_flags.map((f, i) => (
-                        <p key={i}>! {f}</p>
+                        <p key={i}>{f}</p>
                       ))}
                     </div>
                   )}
                   <div className="repo-cost">
-                    核查成本 {money(r.cost_cny)} · {fmtDate(r.checked_at)} · {r.readme_chars} 字符 README
+                    核查成本 {money(r.cost_cny)}，{fmtDate(r.checked_at)}，{r.readme_chars} 字符 README
                   </div>
                 </div>
               ))}
@@ -336,7 +336,7 @@ export default function Story({ id }: { id: number }) {
                     <span className="src-time">{fmtDate(i.published_at)}</span>
                   </div>
                   <a href={i.url} target="_blank" rel="noreferrer" className="source-title">
-                    {i.title} ↗
+                    {i.title}
                   </a>
                 </div>
               ))}

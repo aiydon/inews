@@ -49,7 +49,7 @@ export default function Keywords() {
       <div className="kwg-stats" aria-label="图谱统计">
         {stats.map((s) => (
           <div className="kwg-stat" key={s.label}>
-            <b>{s.value ?? "—"}</b>
+            <b>{s.value ?? "暂无"}</b>
             <span>{s.label}</span>
           </div>
         ))}
@@ -99,7 +99,7 @@ export default function Keywords() {
                   className="kwg-cta"
                 >
                   <span>筛选此关键词</span>
-                  <span>FEED →</span>
+                  <span>查看信息流</span>
                 </Link>
                 <div className="kwg-suggest">
                   <div className="kwg-suggest-head">
@@ -116,7 +116,7 @@ export default function Keywords() {
                             onClick={() => setSelected(s.term)}
                           >
                             <span>{s.term}</span>
-                            <span>图谱 ×{s.count}</span>
+                            <span>图谱 {s.count}</span>
                           </button>
                         ) : (
                           <Link
@@ -124,14 +124,14 @@ export default function Keywords() {
                             to={`/feed?keyword=${encodeURIComponent(s.term)}`}
                           >
                             <span>{s.term}</span>
-                            <span>候选 ×{s.count}</span>
+                            <span>候选 {s.count}</span>
                           </Link>
                         )
                       ))}
                     </div>
                   ) : (
                     <p className="kwg-suggest-empty">
-                      还没有共现词建议。再跑几轮采集后，与「{selectedNode.term}」同时出现的词会出现在这里。
+                      还没有共现词建议。继续采集后，与 {selectedNode.term} 同时出现的词会显示在这里。
                     </p>
                   )}
                 </div>
