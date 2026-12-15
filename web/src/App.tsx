@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Bootstrap, money, nextRunText, useApi } from "./api";
 import { Link } from "./components";
 import { ActivitySpark } from "./components/ActivityCharts";
+import Digest from "./pages/Digest";
 import Feed from "./pages/Feed";
 import Overview from "./pages/Overview";
 import Story from "./pages/Story";
@@ -70,6 +71,7 @@ function ThemeToggle({
 const NAV = [
   { to: "/", label: "总览", key: "overview" },
   { to: "/feed", label: "信息流", key: "feed" },
+  { to: "/digest", label: "简报", key: "digest" },
   { to: "/keywords", label: "关键词", key: "keywords" },
   { to: "/sources", label: "信源", key: "sources" },
   { to: "/cost", label: "成本", key: "cost" },
@@ -228,11 +230,12 @@ export default function App() {
           )}
           {page === "overview" && <Overview boot={b} />}
           {page === "feed" && <Feed boot={b} />}
+          {page === "digest" && <Digest />}
           {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
           {page === "keywords" && <Keywords />}
           {page === "sources" && <Sources />}
           {page === "cost" && <Cost />}
-          {!["overview", "feed", "story", "keywords", "sources", "cost"].includes(page) && (
+          {!["overview", "feed", "digest", "story", "keywords", "sources", "cost"].includes(page) && (
             <div className="notfound">
               <h1>404</h1>
               <p>此页面不存在。</p>

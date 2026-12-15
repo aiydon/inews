@@ -15,9 +15,10 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 打开 <http://127.0.0.1:8871>。服务默认监听 `0.0.0.0:8871`，同一校园网内可用 `http://<本机局域网 IP>:8871` 访问。
 
-- `/` 总览：全球覆盖、已核实、热点榜、词云、开源项目、趋势六个标签，默认显示地图与多国报道。
+- `/` 总览：全球覆盖、已核实、词云、趋势四个标签，默认显示地图与多国报道。
 - 词云：按 1 小时 / 6 小时 / 24 小时 / 7 天统计可见事件的标题、摘要和标签，使用 `jieba` 分词与仓库内置停用词表，点击热词可筛选信息流。
-- `/feed` 信息流：状态、时间、分类、关键词、国家筛选与事件列表。
+- `/feed` 信息流：统一展示新闻事件、GitHub 开源项目和可持续追踪的多平台热榜条目；支持状态、时间、分类、关键词、国家、重要度/可信度阈值筛选。
+- `/digest` 简报：每日 / 每周新闻汇总，按主题归类，并提供可复制的 agent 视频脚本提示词和 API 入口。
 - `/keywords` 关键词：只读知识图谱，10 个根主题向下派生，共现边表示根主题关联；点击节点或联想词进入信息流筛选。
 - `/story/<id>` 详情：声明与证据、代码仓库、聚合来源分标签查看；左侧全局导航固定，侧栏显示下一轮时间。
 
@@ -134,6 +135,7 @@ server/
   cluster.py      事件聚类、热度、洗稿检测
   verify.py       声明抽取、引文落地、规则判定
   translate.py    批量标题/摘要中文翻译与缓存
+  digest.py       每日 / 每周新闻汇总与视频 agent 提示词
   wordcloud.py    词云分词、停用词过滤、热点词统计与缓存
   resources/      内置停用词表 `stopwords.txt`（随仓库提供，不依赖外部路径）
   repo_verify.py  GitHub 元数据、浅克隆、pi agent
@@ -148,6 +150,9 @@ scripts/          start / stop / status
 ## API
 
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
+- `GET /api/feed?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=&sort=` 统一信息流（事件 + GitHub 项目 + 热榜；热榜历史首次/最近时间和持续次数持久化在 `hot_items`）
+- `GET /api/digest?period=daily|weekly` 每日/每周新闻汇总（按主题归类、关键声明、来源、Top 关键词、视频 agent 提示词）
+- `GET /api/digest/prompt?period=daily|weekly` 返回纯文本视频脚本提示词
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值）
 - `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用）
 - `GET /api/hot-topics` AIHOT 热点榜（来自已同步的开放接口热点榜数据）

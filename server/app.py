@@ -5,10 +5,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, geo, wordcloud
+from . import config, db, digest, geo, wordcloud
 
 app = FastAPI(title="inews", docs_url=None, redoc_url=None)
 
@@ -46,21 +46,7 @@ HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
 
 FIRST_TIME = "COALESCE(NULLIF(s.first_published_at,''), s.first_seen)"
 
-IMPORTANCE_SQL = """ROUND(MIN(100.0, (
-  s.confidence * 0.30
-  + MIN(s.source_count, 8) * 2.5
-  + CASE WHEN EXISTS (
-      SELECT 1 FROM items pi JOIN sources ps ON ps.key=pi.source_key
-      WHERE pi.story_id=s.id AND ps.is_primary=1
-    ) THEN 15 ELSE 0 END
-  + MIN(s.item_count, 20) * 0.5
-  + CASE s.status
-      WHEN 'verified' THEN 15 WHEN 'mostly' THEN 10
-      WHEN 'disputed' THEN 2 ELSE 0 END
-  + 10.0 * MAX(0.0, MIN(1.0,
-      1.0 - (julianday('now') - julianday(COALESCE(NULLIF(s.first_published_at,''), s.first_seen)))
-      * 24.0 / 72.0))
-) * CASE WHEN s.status='disputed' THEN 0.75 ELSE 1.0 END), 1)"""
+IMPORTANCE_SQL = db.IMPORTANCE_SQL
 
 LIST_SQL = f"""
 SELECT s.*,
@@ -89,6 +75,10 @@ def bootstrap() -> dict[str, Any]:
                        WHEN 'disputed' THEN 2 ELSE 3 END, {FIRST_TIME} DESC, s.heat DESC LIMIT 40""",
             ((datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds"),),
         ).fetchall()
+        categories = [r["category"] for r in conn.execute(
+            "SELECT category, COUNT(*) n FROM stories GROUP BY category ORDER BY n DESC")]
+        if "热榜" not in categories:
+            categories.append("热榜")
         return {
             "stories": [_story(r) for r in stories],
             "stats": _stats(conn),
@@ -96,8 +86,7 @@ def bootstrap() -> dict[str, Any]:
             "sources": [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY weight DESC, name")],
             "budget": _budget(conn),
             "last_run": _last_run(conn),
-            "categories": [r["category"] for r in conn.execute(
-                "SELECT category, COUNT(*) n FROM stories GROUP BY category ORDER BY n DESC")],
+            "categories": categories,
             "activity": _activity(conn),
             "topics": _topics(conn),
             "worker_live": _worker_live(),
@@ -262,7 +251,6 @@ def stories(
     if min_importance > 0:
         where.append(f"({IMPORTANCE_SQL}) >= ?")
         args.append(min_importance)
-    where.append(HIDE_PURE_GITHUB)
     if not category and not keyword and not q:
         where.append(HIDE_PURE_ARXIV)
     if window == "today":
@@ -292,6 +280,110 @@ def stories(
         return {"stories": [_story(r) for r in rows], "total": total}
     finally:
         conn.close()
+
+
+@app.get("/api/feed")
+def feed(
+    status: str | None = None,
+    category: str | None = None,
+    keyword: str | None = None,
+    country: str | None = None,
+    q: str | None = None,
+    min_confidence: int = Query(0, ge=0, le=100),
+    min_importance: int = Query(0, ge=0, le=100),
+    window: str = "week",
+    sort: str = "recent",
+    limit: int = Query(40, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    hot_only = category == "热榜"
+    include_hot = (
+        sort == "recent"
+        and not status
+        and min_confidence == 0
+        and min_importance == 0
+        and not country
+        and category in (None, "", "热榜")
+    )
+    story_payload: dict[str, Any] = {"stories": [], "total": 0}
+    if not hot_only:
+        story_payload = stories(
+            status=status,
+            category=category or None,
+            keyword=keyword,
+            country=country,
+            q=q,
+            min_confidence=min_confidence,
+            min_importance=min_importance,
+            window=window,
+            sort=sort,
+            limit=100,
+            offset=0,
+        )
+    hot_items: list[dict[str, Any]] = []
+    if include_hot:
+        conn = db.connect()
+        try:
+            where_hot = ["1=1"]
+            args_hot: list[Any] = []
+            if window == "today":
+                where_hot.append("h.last_seen>=?")
+                args_hot.append((datetime.now(UTC) - timedelta(hours=24)).isoformat(timespec="seconds"))
+            elif window == "3d":
+                where_hot.append("h.last_seen>=?")
+                args_hot.append((datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds"))
+            elif window == "week":
+                where_hot.append("h.last_seen>=?")
+                args_hot.append((datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds"))
+            rows = conn.execute(
+                f"""SELECT h.* FROM hot_items h
+                    JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
+                      ON h.platform=m.platform AND h.last_seen=m.ls
+                    WHERE {' AND '.join(where_hot)}
+                    ORDER BY CASE h.platform
+                        WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
+                        WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
+                        WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.id""",
+                args_hot,
+            ).fetchall()
+        finally:
+            conn.close()
+        needle = (q or keyword or "").strip().casefold()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            item = dict(row)
+            text = f"{item['title']} {item['platform_name']} {item['source']}".casefold()
+            if needle and needle not in text:
+                continue
+            grouped.setdefault(item["platform"], []).append(item)
+        for arr in grouped.values():
+            hot_items.extend(arr if hot_only else arr[:1])
+    hot_entries = [{"kind": "hot", "item": item} for item in hot_items]
+    story_entries = [{"kind": "story", "story": s} for s in story_payload["stories"]]
+    entries = hot_entries + story_entries if include_hot else story_entries
+    total = int(story_payload["total"]) + len(hot_items)
+    return {
+        "items": entries[offset: offset + limit],
+        "total": total,
+        "story_total": story_payload["total"],
+        "hot_total": len(hot_items),
+    }
+
+
+@app.get("/api/digest")
+def digest_view(period: str = "daily") -> dict[str, Any]:
+    try:
+        return digest.build_digest(period)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.get("/api/digest/prompt")
+def digest_prompt(period: str = "daily") -> PlainTextResponse:
+    try:
+        return PlainTextResponse(digest.build_prompt(period), media_type="text/plain; charset=utf-8")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
 
 
 @app.get("/api/projects")

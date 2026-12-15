@@ -173,7 +173,40 @@ CREATE TABLE IF NOT EXISTS runs (
   error TEXT DEFAULT '',
   detail_json TEXT DEFAULT '{}'
 );
+
+CREATE TABLE IF NOT EXISTS hot_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform TEXT NOT NULL,
+  platform_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL DEFAULT '',
+  heat TEXT DEFAULT '',
+  source TEXT DEFAULT '',
+  rank INTEGER NOT NULL DEFAULT 0,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  times_seen INTEGER NOT NULL DEFAULT 1,
+  UNIQUE(platform, title, url)
+);
+CREATE INDEX IF NOT EXISTS idx_hot_items_platform ON hot_items(platform, rank);
+CREATE INDEX IF NOT EXISTS idx_hot_items_last ON hot_items(last_seen);
 """
+
+IMPORTANCE_SQL = """ROUND(MIN(100.0, (
+  s.confidence * 0.30
+  + MIN(s.source_count, 8) * 2.5
+  + CASE WHEN EXISTS (
+      SELECT 1 FROM items pi JOIN sources ps ON ps.key=pi.source_key
+      WHERE pi.story_id=s.id AND ps.is_primary=1
+    ) THEN 15 ELSE 0 END
+  + MIN(s.item_count, 20) * 0.5
+  + CASE s.status
+      WHEN 'verified' THEN 15 WHEN 'mostly' THEN 10
+      WHEN 'disputed' THEN 2 ELSE 0 END
+  + 10.0 * MAX(0.0, MIN(1.0,
+      1.0 - (julianday('now') - julianday(COALESCE(NULLIF(s.first_published_at,''), s.first_seen)))
+      * 24.0 / 72.0))
+) * CASE WHEN s.status='disputed' THEN 0.75 ELSE 1.0 END), 1)"""
 
 
 def now() -> str:

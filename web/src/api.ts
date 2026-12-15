@@ -261,6 +261,71 @@ export type WordCloudData = {
   generated_at: string;
 };
 
+export type HotFeedItem = {
+  id: number;
+  platform: string;
+  platform_name: string;
+  title: string;
+  url: string;
+  heat: string;
+  source: string;
+  rank: number;
+  first_seen: string;
+  last_seen: string;
+  times_seen: number;
+};
+
+export type FeedEntry =
+  | { kind: "story"; story: Story }
+  | { kind: "hot"; item: HotFeedItem };
+
+export type FeedResponse = {
+  items: FeedEntry[];
+  total: number;
+  story_total: number;
+  hot_total: number;
+};
+
+export type DigestStory = {
+  id: number;
+  title: string;
+  summary: string;
+  topic: string;
+  category: string;
+  status: string;
+  confidence: number;
+  importance: number;
+  source_count: number;
+  published_at: string;
+  url: string;
+  primary_url: string;
+  source_names: string[];
+  keywords: string[];
+  claims: string[];
+};
+
+export type DigestSection = {
+  topic: string;
+  stories: DigestStory[];
+  importance: number;
+};
+
+export type DigestData = {
+  period: "daily" | "weekly";
+  label: string;
+  window_hours: number;
+  start: string;
+  end: string;
+  generated_at: string;
+  story_count: number;
+  eligible_count: number;
+  sections: DigestSection[];
+  keywords: { term: string; weight: number; count: number }[];
+  api_url: string;
+  prompt_url: string;
+  prompt: string;
+};
+
 export type Bootstrap = {
   stories: Story[];
   stats: Record<string, number>;

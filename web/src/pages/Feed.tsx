@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bootstrap, Story as StoryT, useApi } from "../api";
+import {
+  Bootstrap,
+  FeedResponse,
+  HotFeedItem,
+  num,
+  timeAgo,
+  useApi,
+} from "../api";
 import { Empty, Loading, SectionTitle, StoryCard } from "../components";
 
 const WINDOWS = [
@@ -20,6 +27,32 @@ const STATUSES = [
 function initialScore(name: string): number {
   const n = Number(new URLSearchParams(window.location.search).get(name));
   return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
+}
+
+function HotFeedRow({ item }: { item: HotFeedItem }) {
+  const heatNumber = Number(item.heat);
+  const heat = item.heat
+    ? Number.isFinite(heatNumber)
+      ? num(heatNumber)
+      : item.heat
+    : "";
+  const meta = [
+    item.source,
+    heat ? `热度 ${heat}` : "实时热榜",
+    item.times_seen > 1 ? `持续 ${item.times_seen} 次` : "",
+    item.heat ? timeAgo(item.last_seen) : "",
+  ].filter(Boolean).join(" · ");
+  return (
+    <a className="feed-hot-row" href={item.url} target="_blank" rel="noreferrer">
+      <span className="feed-hot-platform">{item.platform_name}</span>
+      <span className="hot-rank">{String(item.rank).padStart(2, "0")}</span>
+      <div className="feed-hot-main">
+        <b>{item.title}</b>
+        <span>{meta}</span>
+      </div>
+      <span className="hot-arrow">↗</span>
+    </a>
+  );
 }
 
 export default function Feed({ boot }: { boot: Bootstrap | null }) {
@@ -50,11 +83,15 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     if (minImportance > 0) p.set("min_importance", String(minImportance));
     if (minConfidence > 0) p.set("min_confidence", String(minConfidence));
     p.set("sort", sort);
-    p.set("limit", "40");
-    return `/api/stories?${p.toString()}`;
+    p.set("limit", category === "热榜" ? "200" : "40");
+    return `/api/feed?${p.toString()}`;
   }, [status, windowKey, category, debounced, keyword, country, minImportance, minConfidence, sort]);
 
-  const { data, error } = useApi<{ stories: StoryT[]; total: number }>(path, 30000);
+  const { data, error } = useApi<FeedResponse>(path, 30000);
+  const categories = useMemo(() => {
+    const list = boot?.categories ?? [];
+    return list.includes("热榜") ? list : ["热榜", ...list];
+  }, [boot?.categories]);
 
   useEffect(() => {
     const u = new URL(window.location.href);
@@ -102,7 +139,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           </select>
           <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="分类">
             <option value="">全部分类</option>
-            {boot?.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           <select value={keyword} onChange={(e) => setKeyword(e.target.value)} aria-label="关键词">
             <option value="">全部关键词</option>
@@ -169,16 +206,22 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
       )}
 
       <div className="feed-head" id="feed-events">
-        <SectionTitle k={`${data?.total ?? 0} EVENTS`}>经整理的事件</SectionTitle>
+        <SectionTitle k={`${data?.total ?? 0} 条`}>全部内容</SectionTitle>
       </div>
 
       {error && <div className="banner error">{error}</div>}
-      {!data && !error && <Loading label="正在读取事件" />}
-      {data && data.stories.length === 0 && (
-        <Empty title="还没有符合条件的事件" sub="后台循环会自动采集；关键词筛选只影响当前视图。" />
+      {!data && !error && <Loading label="正在读取信息流" />}
+      {data && data.items.length === 0 && (
+        <Empty title="还没有符合条件的内容" sub="后台循环会自动采集；筛选只影响当前视图。" />
       )}
       <div className="story-list">
-        {data?.stories.map((s) => <StoryCard key={s.id} story={s} />)}
+        {data?.items.map((entry) =>
+          entry.kind === "story" ? (
+            <StoryCard key={`story-${entry.story.id}`} story={entry.story} />
+          ) : (
+            <HotFeedRow key={`hot-${entry.item.id}`} item={entry.item} />
+          ),
+        )}
       </div>
     </div>
   );

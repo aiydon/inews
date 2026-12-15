@@ -1,29 +1,23 @@
 import { useState } from "react";
 import {
   Bootstrap,
-  HotLists,
-  HotTopic,
   Story as StoryT,
   nextRunText,
-  num,
   storySummary,
   storyTitle,
   timeAgo,
-  useApi,
 } from "../api";
 import { Empty, Link, Loading, StatusBadge, navigate } from "../components";
 import { ActivitySpark, TopicDonut } from "../components/ActivityCharts";
 import WordCloudPanel from "../components/WordCloud";
 import WorldStrip from "../components/WorldStrip";
 
-type Tab = "world" | "verified" | "projects" | "pulse" | "hot" | "wordcloud";
+type Tab = "world" | "verified" | "pulse" | "wordcloud";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "world", label: "全球" },
   { key: "verified", label: "已核实" },
-  { key: "hot", label: "热点榜" },
   { key: "wordcloud", label: "词云" },
-  { key: "projects", label: "开源项目" },
   { key: "pulse", label: "趋势" },
 ];
 
@@ -50,11 +44,6 @@ function OverviewRow({ story }: { story: StoryT }) {
 
 export default function Overview({ boot }: { boot: Bootstrap | null }) {
   const [tab, setTab] = useState<Tab>("world");
-  const [hotSource, setHotSource] = useState("aihot");
-  const projects = useApi<{ stories: StoryT[] }>("/api/projects", 60000);
-  const hot = useApi<{ topics: HotTopic[]; fetched_at: string | null }>("/api/hot-topics", 60000);
-  const hotLists = useApi<HotLists>("/api/hotlists", 60000);
-  const activeHotPlatform = hotLists.data?.platforms.find((p) => p.key === hotSource) ?? null;
   const next = nextRunText(boot?.last_run ?? null);
   const verified = boot?.stories.filter((s) => s.status === "verified" || s.status === "mostly").slice(0, 6) || [];
   const stats = boot?.stats;
@@ -158,127 +147,6 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
         <WorldStrip country="" onCountry={(code) => navigate(code ? `/feed?country=${code}` : "/feed")} />
       )}
 
-      {tab === "hot" && (
-        <section className="overview-panel hot-panel">
-          <div className="panel-head">
-            <span className="mono k">实时热榜</span>
-            <h2>热点榜</h2>
-            <span>
-              {timeAgo(hotSource === "aihot" ? hot.data?.fetched_at : hotLists.data?.fetched_at)}更新
-            </span>
-          </div>
-          <div className="hot-platform-tabs" role="tablist" aria-label="热榜来源">
-            <button
-              role="tab"
-              aria-selected={hotSource === "aihot"}
-              className={hotSource === "aihot" ? "on" : ""}
-              onClick={() => setHotSource("aihot")}
-            >
-              AIHOT
-            </button>
-            {(hotLists.data?.platforms ?? []).map((p) => (
-              <button
-                key={p.key}
-                role="tab"
-                aria-selected={hotSource === p.key}
-                className={hotSource === p.key ? "on" : ""}
-                onClick={() => setHotSource(p.key)}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-          {hotSource === "aihot" ? (
-            <>
-              {!hot.data && <Loading label="读取 AIHOT 热点榜" />}
-              {hot.data && hot.data.topics.length === 0 && (
-                <Empty title="暂无热点" sub="等待下一轮同步 AIHOT 热点榜。" />
-              )}
-              {hot.data && hot.data.topics.length > 0 && (
-                <div className="hot-list">
-                  {hot.data.topics.map((t) => {
-                    const body = (
-                      <>
-                        <span className="hot-rank">{String(t.rank).padStart(2, "0")}</span>
-                        <div className="hot-main">
-                          <b>{t.title}</b>
-                          <span className="hot-meta">
-                            {t.source} · {t.source_count} 个信源 · {t.signal_count} 条信号 · {t.participant_count} 人参与 · {timeAgo(t.latest_at)}
-                          </span>
-                          <div className="hot-sources">
-                            {t.source_names.slice(0, 4).map((name) => (
-                              <em key={name}>{name}</em>
-                            ))}
-                            {t.source_names.length > 4 && <em>+{t.source_names.length - 4}</em>}
-                          </div>
-                        </div>
-                        <span className="hot-arrow">↗</span>
-                      </>
-                    );
-                    return t.local_story_id ? (
-                      <Link key={`${t.rank}-${t.id}`} to={`/story/${t.local_story_id}`} className="hot-row">
-                        {body}
-                      </Link>
-                    ) : (
-                      <a
-                        key={`${t.rank}-${t.id}`}
-                        href={t.story_url || t.aihot_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hot-row"
-                      >
-                        {body}
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {!hotLists.data && <Loading label="读取全网热榜" />}
-              {activeHotPlatform?.error && (
-                <Empty title="该热榜暂时不可用" sub={activeHotPlatform.error} />
-              )}
-              {activeHotPlatform && !activeHotPlatform.error && activeHotPlatform.items.length === 0 && (
-                <Empty title="暂无条目" sub="等待下一轮热榜刷新。" />
-              )}
-              {activeHotPlatform && activeHotPlatform.items.length > 0 && (
-                <div className="hot-list">
-                  {activeHotPlatform.items.map((item) => {
-                    const heatNumber = Number(item.heat);
-                    const heat = item.heat
-                      ? Number.isFinite(heatNumber)
-                        ? num(heatNumber)
-                        : item.heat
-                      : "";
-                    return (
-                      <a
-                        key={`${item.rank}-${item.title}`}
-                        href={item.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hot-row hot-row-platform"
-                      >
-                        <span className="hot-rank">{String(item.rank).padStart(2, "0")}</span>
-                        <div className="hot-main">
-                          <b>{item.title}</b>
-                          <span className="hot-meta">
-                            {item.source ? `${item.source} · ` : ""}
-                            {heat ? `热度 ${heat}` : "实时热榜"}
-                          </span>
-                        </div>
-                        <span className="hot-arrow">↗</span>
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-        </section>
-      )}
-
       {tab === "wordcloud" && <WordCloudPanel />}
 
       {tab === "pulse" && (
@@ -319,19 +187,6 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
         </section>
       )}
 
-      {tab === "projects" && (
-        <section className="overview-panel">
-          <div className="panel-head">
-              <span className="mono k">开源项目</span>
-              <h2>GitHub 项目</h2>
-          </div>
-          {!projects.data && <Loading label="读取仓库雷达" />}
-          {projects.data?.stories.length === 0 && <Empty title="暂无仓库事件" sub="包含 GitHub 链接的事件会进入这里。" />}
-          <div className="overview-list">
-            {projects.data?.stories.map((s) => <OverviewRow key={s.id} story={s} />)}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

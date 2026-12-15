@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -183,9 +184,35 @@ async def refresh() -> dict[str, Any]:
         follow_redirects=True, timeout=httpx.Timeout(20, connect=8), headers=HEADERS
     ) as client:
         results = await asyncio.gather(*(_fetch_platform(client, p) for p in PLATFORMS))
-    payload = {"fetched_at": db.now(), "platforms": results}
+    now = db.now()
+    payload = {"fetched_at": now, "platforms": results}
     conn = db.connect()
     try:
+        for platform in results:
+            for it in platform.get("items") or []:
+                title = str(it.get("title") or "").strip()
+                if not title:
+                    continue
+                conn.execute(
+                    """INSERT INTO hot_items(platform,platform_name,title,url,heat,source,rank,
+                       first_seen,last_seen,times_seen)
+                       VALUES(?,?,?,?,?,?,?,?,?,1)
+                       ON CONFLICT(platform,title,url) DO UPDATE SET
+                         platform_name=excluded.platform_name,
+                         heat=excluded.heat, source=excluded.source,
+                         rank=excluded.rank, last_seen=excluded.last_seen,
+                         times_seen=hot_items.times_seen+1""",
+                    (
+                        platform["key"], platform.get("name") or platform["key"], title,
+                        str(it.get("url") or ""), str(it.get("heat") or ""),
+                        str(it.get("source") or ""), int(it.get("rank") or 0),
+                        now, now,
+                    ),
+                )
+        prune_cutoff = (
+            datetime.now(UTC) - timedelta(days=30)
+        ).isoformat(timespec="seconds")
+        conn.execute("DELETE FROM hot_items WHERE last_seen < ?", (prune_cutoff,))
         db.meta_set(conn, "hotlists_json", json.dumps(payload, ensure_ascii=False))
     finally:
         conn.close()
