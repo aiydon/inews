@@ -13,14 +13,16 @@ import {
 } from "../api";
 import { Empty, Link, Loading, StatusBadge, navigate } from "../components";
 import { ActivitySpark, TopicDonut } from "../components/ActivityCharts";
+import WordCloudPanel from "../components/WordCloud";
 import WorldStrip from "../components/WorldStrip";
 
-type Tab = "world" | "verified" | "projects" | "pulse" | "hot";
+type Tab = "world" | "verified" | "projects" | "pulse" | "hot" | "wordcloud";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "world", label: "全球" },
   { key: "verified", label: "已核实" },
   { key: "hot", label: "热点榜" },
+  { key: "wordcloud", label: "词云" },
   { key: "projects", label: "开源项目" },
   { key: "pulse", label: "趋势" },
 ];
@@ -276,6 +278,8 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
           )}
         </section>
       )}
+
+      {tab === "wordcloud" && <WordCloudPanel />}
 
       {tab === "pulse" && (
         <section className="overview-charts">

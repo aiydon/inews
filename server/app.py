@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, geo
+from . import config, db, geo, wordcloud
 
 app = FastAPI(title="inews", docs_url=None, redoc_url=None)
 
@@ -379,6 +379,14 @@ def cost() -> dict[str, Any]:
                        FROM stories s WHERE s.cost_cny>0 ORDER BY s.cost_cny DESC LIMIT 20""")]}
     finally:
         conn.close()
+
+
+@app.get("/api/wordcloud")
+def wordcloud_view(
+    hours: int = Query(24, ge=1, le=168),
+    limit: int = Query(60, ge=10, le=120),
+) -> dict[str, Any]:
+    return wordcloud.build_wordcloud(hours=hours, limit=limit)
 
 
 @app.get("/api/hotlists")

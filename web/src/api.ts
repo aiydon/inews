@@ -248,6 +248,19 @@ export type HotTopic = {
   fetched_at: string;
 };
 
+export type WordCloudTerm = {
+  term: string;
+  weight: number;
+  count: number;
+};
+
+export type WordCloudData = {
+  hours: number;
+  story_count: number;
+  terms: WordCloudTerm[];
+  generated_at: string;
+};
+
 export type Bootstrap = {
   stories: Story[];
   stats: Record<string, number>;
