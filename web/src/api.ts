@@ -160,6 +160,14 @@ export type Source = {
   last_error: string | null;
   item_count: number;
   items?: number;
+  items_30d?: number;
+  items_7d?: number;
+  active_days_30d?: number;
+  latest_published?: string | null;
+  age_days?: number | null;
+  quality_grade?: "A" | "B" | "C" | "D";
+  quality_score?: number;
+  quality_label?: string;
 };
 
 export type Budget = {

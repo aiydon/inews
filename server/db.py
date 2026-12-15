@@ -577,12 +577,6 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "weight": 0.55, "topic": "文化", "max_items": 25,
     },
     {
-        "key": "globaltimes", "name": "环球时报", "kind": "rss",
-        "url": "https://www.globaltimes.cn/rss/outbrain.xml",
-        "home": "https://www.globaltimes.cn", "lang": "en", "is_primary": 0,
-        "weight": 0.5, "topic": "政治", "max_items": 20,
-    },
-    {
         "key": "kimi_blog", "name": "Kimi · 月之暗面", "kind": "html_links",
         "url": "https://www.kimi.com/blog/", "home": "https://www.kimi.com/blog/",
         "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 8,
@@ -803,7 +797,7 @@ SOURCE_COUNTRY = {
     "deepmind": "GB", "nature": "GB", "sifted": "GB",
     "decoder": "DE", "techeu": "BE", "techinasia": "SG", "aimindia": "IN",
     "npr_politics": "US", "politico": "US", "npr_business": "US", "cnbc_economy": "US",
-    "npr_culture": "US", "variety": "US", "globaltimes": "CN",
+    "npr_culture": "US", "variety": "US",
     "kimi_blog": "CN", "minimax_blog": "CN", "zhidx": "CN",
     "deepseek_updates": "CN", "qwen_blog": "CN",
     "chinanews_china": "CN", "chinanews_world": "CN", "chinanews_finance": "CN",

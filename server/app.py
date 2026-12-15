@@ -489,17 +489,66 @@ def world() -> dict[str, Any]:
         conn.close()
 
 
+def _source_quality(row: dict[str, Any], now: datetime) -> dict[str, Any]:
+    latest = row.get("latest_published")
+    age_days: float | None = None
+    if latest:
+        try:
+            dt = datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+            age_days = max(0.0, (now - dt).total_seconds() / 86400)
+        except ValueError:
+            pass
+    total = int(row.get("items") or 0)
+    i30 = int(row.get("items_30d") or 0)
+    fresh = (
+        30 if age_days is not None and age_days <= 1
+        else 25 if age_days is not None and age_days <= 3
+        else 20 if age_days is not None and age_days <= 7
+        else 10 if age_days is not None and age_days <= 14
+        else 0
+    )
+    frequency = (
+        30 if i30 >= 30 else 25 if i30 >= 15 else 20 if i30 >= 8
+        else 12 if i30 >= 3 else 5 if i30 >= 1 else 0
+    )
+    authority = 30 if row.get("is_primary") else round(float(row.get("weight") or 0) * 25)
+    reliability = 10 if row.get("last_status") == "ok" and not row.get("last_error") else 0
+    score = min(100, fresh + frequency + authority + reliability)
+    grade = "A" if score >= 80 else "B" if score >= 60 else "C" if score >= 40 else "D"
+    if not row.get("is_primary") and total <= 1:
+        grade = "D"
+    label = {"A": "优质", "B": "稳定", "C": "观察", "D": "低质"}[grade]
+    return {
+        "quality_grade": grade,
+        "quality_score": score,
+        "quality_label": label,
+        "age_days": round(age_days, 1) if age_days is not None else None,
+    }
+
+
 @app.get("/api/sources")
 def sources() -> list[dict[str, Any]]:
     conn = db.connect()
     try:
+        now = datetime.now(UTC)
+        cutoff30 = (now - timedelta(days=30)).isoformat(timespec="seconds")
+        cutoff7 = (now - timedelta(days=7)).isoformat(timespec="seconds")
         rows = conn.execute(
-            """SELECT s.*, (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key) items
-               FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""").fetchall()
+            """SELECT s.*,
+                      (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key) items,
+                      (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key AND i.published_at>=?) items_30d,
+                      (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key AND i.published_at>=?) items_7d,
+                      (SELECT COUNT(DISTINCT substr(i.published_at,1,10)) FROM items i
+                       WHERE i.source_key=s.key AND i.published_at>=?) active_days_30d,
+                      (SELECT MAX(i.published_at) FROM items i WHERE i.source_key=s.key) latest_published
+               FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""",
+            (cutoff30, cutoff7, cutoff30),
+        ).fetchall()
         out = []
         for r in rows:
             d = dict(r)
             d["country_name"] = geo.COUNTRIES.get(d.get("country", ""), {}).get("name", d.get("country", ""))
+            d.update(_source_quality(d, now))
             out.append(d)
         return out
     finally:

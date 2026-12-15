@@ -144,6 +144,12 @@ export default function Sources() {
                       {s.last_status === "ok" ? "在线" : s.last_status === "error" ? "异常" : "未运行"}
                     </span>
                     <span className="source-topic">{s.topic || "其他"}</span>
+                    <span
+                      className={`quality-badge grade-${s.quality_grade || "C"}`}
+                      title={`质量分 ${s.quality_score ?? "-"} · 近 30 日 ${s.items_30d ?? 0} 条 · ${s.active_days_30d ?? 0} 天有更新`}
+                    >
+                      {s.quality_grade || "C"} · {s.quality_label || "观察"}
+                    </span>
                     <span className="source-lang">
                       {s.country_name || s.country || "—"} · {s.lang.toUpperCase()}
                     </span>
@@ -162,12 +168,12 @@ export default function Sources() {
                       <span>条入库</span>
                     </div>
                     <div>
-                      <b>{timeAgo(s.last_run_at)}</b>
-                      <span>最近采集</span>
+                      <b>{s.items_30d ?? 0}</b>
+                      <span>30 日更新</span>
                     </div>
                     <div>
-                      <b>{s.weight.toFixed(2)}</b>
-                      <span>权重</span>
+                      <b>{timeAgo(s.last_run_at)}</b>
+                      <span>最近采集</span>
                     </div>
                   </div>
                   {s.last_error && <div className="source-error">{s.last_error}</div>}

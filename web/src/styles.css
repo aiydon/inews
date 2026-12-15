@@ -1248,6 +1248,11 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .source-state.err { color: var(--red); }
 .source-state.err i { background: var(--red); }
 .source-topic { color: var(--muted); border: 1px solid var(--line-strong); padding: 0 5px; font-size: 8px; }
+.quality-badge { font-size: 8px; padding: 1px 5px; border: 1px solid currentColor; font-family: var(--mono); white-space: nowrap; }
+.quality-badge.grade-A { color: var(--green); }
+.quality-badge.grade-B { color: var(--blue); }
+.quality-badge.grade-C { color: var(--amber); }
+.quality-badge.grade-D { color: var(--red); }
 .source-lang { margin-left: auto; color: var(--muted-2); }
 .source-card h2 { margin: 0; font-family: var(--serif); font-size: 17px; line-height: 1.35; font-weight: 700; }
 .source-card-tags { display: flex; gap: 5px; flex-wrap: wrap; }

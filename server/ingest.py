@@ -286,6 +286,27 @@ async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[d
     raise RuntimeError("feed fetch failed")
 
 
+_HTML_DATE_RE = re.compile(r"(20\d{2})[-/年.](\d{1,2})[-/月.](\d{1,2})")
+
+
+def _html_context_date(node: Any) -> str:
+    cur = node
+    for _ in range(3):
+        cur = getattr(cur, "parent", None)
+        if cur is None:
+            break
+        text = cur.get_text(" ", strip=True)
+        if len(text) > 360:
+            break
+        m = _HTML_DATE_RE.search(text)
+        if m:
+            try:
+                return parse_date(f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}")
+            except Exception:
+                pass
+    return ""
+
+
 def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
     soup = BeautifulSoup(html_text, "lxml")
     base = source["url"]
@@ -314,6 +335,8 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         if m:
             published = parse_date(m.group(1))
             title = re.sub(r"\s+" + re.escape(m.group(1)) + r".*$", "", title).strip()
+        if not published:
+            published = _html_context_date(a)
         title = re.sub(r"\s+Learn More\s*>?$", "", title, flags=re.I).strip()
         if len(title) < 8:
             continue
@@ -322,7 +345,7 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         out.append({
             "url": url, "title": title, "excerpt": "",
-            "published_at": published or db.now(),
+            "published_at": published,
             "external_id": p.path,
         })
         if len(out) >= limit:
@@ -330,10 +353,65 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-async def fetch_html_links(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+def _article_date(html_text: str) -> str:
+    m = re.search(r'"datePublished"\s*:\s*"([^"]+)"', html_text)
+    if m:
+        try:
+            return parse_date(m.group(1))
+        except Exception:
+            pass
+    soup = BeautifulSoup(html_text, "lxml")
+    for sel in (
+        'meta[property="article:published_time"]',
+        'meta[name="pubdate"]', 'meta[name="publishdate"]', 'meta[name="date"]',
+    ):
+        el = soup.select_one(sel)
+        if el and el.get("content"):
+            try:
+                return parse_date(el["content"])
+            except Exception:
+                pass
+    for el in soup.find_all(class_=re.compile(r"(date|time|publish)", re.I)):
+        text = el.get_text(" ", strip=True)
+        if not text or len(text) > 120:
+            continue
+        m = _HTML_DATE_RE.search(text)
+        if m:
+            try:
+                return parse_date(f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}")
+            except Exception:
+                pass
+    return ""
+
+
+async def fetch_html_links(
+    client: httpx.AsyncClient,
+    source: dict[str, Any],
+    known: set[str] | None = None,
+) -> list[dict[str, Any]]:
     r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
     r.raise_for_status()
-    return _html_links(r.text, source)
+    rows = _html_links(r.text, source)
+    missing = [row for row in rows if not row.get("published_at") and row["url"] not in (known or set())]
+    if missing:
+        sem = asyncio.Semaphore(4)
+
+        async def fill_date(row: dict[str, Any]) -> None:
+            async with sem:
+                try:
+                    rr = await client.get(
+                        row["url"], headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
+                    )
+                    rr.raise_for_status()
+                    row["published_at"] = _article_date(rr.text)
+                except Exception:
+                    pass
+
+        await asyncio.gather(*(fill_date(row) for row in missing))
+    for row in rows:
+        if not row.get("published_at"):
+            row["published_at"] = db.now()
+    return rows
 
 
 async def fetch_markdown_updates(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
@@ -550,7 +628,12 @@ async def ingest_all() -> dict[str, Any]:
                     if kind == "rss":
                         rows = await fetch_rss(client, source)
                     elif kind == "html_links":
-                        rows = await fetch_html_links(client, source)
+                        known = {
+                            r["url"] for r in conn.execute(
+                                "SELECT url FROM items WHERE source_key=?", (source["key"],)
+                            )
+                        }
+                        rows = await fetch_html_links(client, source, known)
                     elif kind == "markdown_updates":
                         rows = await fetch_markdown_updates(client, source)
                     elif kind == "hackernews":
