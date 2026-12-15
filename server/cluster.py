@@ -123,7 +123,7 @@ def run_clustering() -> dict[str, int]:
         source_topics = {
             r["key"]: r["topic"]
             for r in conn.execute("SELECT key,topic FROM sources")
-            if (r["topic"] or "") in ("政治", "经济", "文化")
+            if (r["topic"] or "") in db.ROOT_TERMS and r["topic"] != "AI"
         }
         index: list[dict[str, Any]] = []
         for s in stories:

@@ -186,7 +186,7 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
 def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
     parsed = feedparser.parse(xml)
     out = []
-    cutoff = datetime.now(UTC) - timedelta(days=5)
+    cutoff = datetime.now(UTC) - timedelta(days=7)
     limit = int(source.get("max_items") or 80)
     for e in parsed.entries[: max(limit, 1)]:
         title = e.get("title", "")
@@ -216,9 +216,18 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
-    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT}, follow_redirects=True)
-    r.raise_for_status()
-    return _feed_entries(r.content, source)
+    for attempt in range(2):
+        try:
+            r = await client.get(
+                source["url"], headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
+            )
+            r.raise_for_status()
+            return _feed_entries(r.content, source)
+        except (httpx.TimeoutException, httpx.TransportError):
+            if attempt == 1:
+                raise
+            await asyncio.sleep(0.5)
+    raise RuntimeError("feed fetch failed")
 
 
 def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
@@ -402,7 +411,9 @@ async def ingest_all() -> dict[str, Any]:
     headers = {"User-Agent": config.USER_AGENT}
     load_topic_terms()
 
-    async with httpx.AsyncClient(follow_redirects=True, timeout=45, headers=headers) as client:
+    async with httpx.AsyncClient(
+        follow_redirects=True, timeout=httpx.Timeout(30, connect=10), headers=headers
+    ) as client:
         async def run_source(source: dict[str, Any]) -> None:
             nonlocal stats
             started = time.monotonic()
@@ -442,11 +453,13 @@ async def ingest_all() -> dict[str, Any]:
                 conn.rollback()
                 conn.execute(
                     "UPDATE sources SET last_run_at=?, last_status='error', last_error=? WHERE key=?",
-                    (db.now(), str(e)[:400], source["key"]),
+                    (db.now(), f"{type(e).__name__}: {e}"[:400], source["key"]),
                 )
                 conn.commit()
                 stats["sources"][source["key"]] = {"error": str(e)[:300]}
-                stats["errors"].append(f"{source['key']}: {str(e)[:200]}")
+                stats["errors"].append(
+                    f"{source['key']}: {type(e).__name__}: {str(e)[:180]}"
+                )
             finally:
                 conn.close()
 

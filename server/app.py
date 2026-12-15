@@ -504,7 +504,7 @@ def health() -> dict[str, Any]:
         conn.close()
 
 
-ROOT_TERMS = ["AI", "数学", "政治", "经济", "文化"]
+ROOT_TERMS = list(db.ROOT_TERMS)
 
 
 def _story_tags(raw: Any) -> list[str]:
@@ -591,7 +591,11 @@ def keyword_graph() -> dict[str, Any]:
     term_hits: dict[str, int] = {}
     root_hits: dict[str, int] = {}
     pair_hits: dict[tuple[str, str], int] = {}
-    suggestions: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
+    root_candidates: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
+    root_related: dict[str, dict[str, int]] = {root: {} for root in ROOT_TERMS}
+    node_candidates: dict[str, dict[str, int]] = {}
+    node_related: dict[str, dict[str, int]] = {}
+    candidate_labels: dict[str, str] = {}
     story_count = 0
 
     for row in story_rows:
@@ -607,11 +611,41 @@ def keyword_graph() -> dict[str, Any]:
         for i, a in enumerate(present):
             for b in present[i + 1:]:
                 pair_hits[(a, b)] = pair_hits.get((a, b), 0) + 1
+
+        untracked: list[str] = []
+        seen_candidates: set[str] = set()
+        for tag in tags:
+            key = tag.casefold()
+            if len(tag) >= 2 and key not in tracked and key not in seen_candidates:
+                seen_candidates.add(key)
+                candidate_labels.setdefault(key, tag)
+                untracked.append(key)
+
+        matched_terms: list[str] = []
+        for nt in tag_norm:
+            for term in norm_terms.get(nt, ()):
+                if term not in matched_terms:
+                    matched_terms.append(term)
+        derived_matched = [term for term in matched_terms if term not in ROOT_TERMS]
+
         for root in present:
-            bucket = suggestions[root]
-            for tag in tags:
-                if len(tag) >= 2 and tag.casefold() not in tracked:
-                    bucket[tag] = bucket.get(tag, 0) + 1
+            bucket = root_candidates[root]
+            for key in untracked:
+                bucket[key] = bucket.get(key, 0) + 1
+            related = root_related[root]
+            for term in matched_terms:
+                if term != root:
+                    related[term] = related.get(term, 0) + 1
+
+        for anchor in derived_matched:
+            candidates = node_candidates.setdefault(anchor, {})
+            for key in untracked:
+                candidates[key] = candidates.get(key, 0) + 1
+            related = node_related.setdefault(anchor, {})
+            for other in derived_matched:
+                if other != anchor:
+                    related[other] = related.get(other, 0) + 1
+
         for nt in tag_norm:
             for term in norm_terms.get(nt, ()):
                 term_hits[term] = term_hits.get(term, 0) + 1
@@ -629,9 +663,27 @@ def keyword_graph() -> dict[str, Any]:
 
     out_suggestions: list[dict[str, Any]] = []
     for root in ROOT_TERMS:
-        ranked = sorted(suggestions[root].items(), key=lambda kv: (-kv[1], kv[0]))
-        for term, count in ranked[:8]:
-            out_suggestions.append({"term": term, "root": root, "count": count})
+        candidate_ranked = sorted(root_candidates.get(root, {}).items(),
+                                  key=lambda kv: (-kv[1], kv[0]))
+        for key, count in candidate_ranked[:4]:
+            out_suggestions.append({"term": candidate_labels.get(key, key), "anchor": root,
+                                    "count": count, "tracked": False})
+        related_ranked = sorted(root_related.get(root, {}).items(),
+                                key=lambda kv: (-kv[1], kv[0]))
+        for term, count in related_ranked[:4]:
+            out_suggestions.append({"term": term, "anchor": root,
+                                    "count": count, "tracked": True})
+    for anchor in sorted(node_candidates.keys() | node_related.keys()):
+        related_ranked = sorted(node_related.get(anchor, {}).items(),
+                                key=lambda kv: (-kv[1], kv[0]))
+        for term, count in related_ranked[:4]:
+            out_suggestions.append({"term": term, "anchor": anchor,
+                                    "count": count, "tracked": True})
+        candidate_ranked = sorted(node_candidates.get(anchor, {}).items(),
+                                  key=lambda kv: (-kv[1], kv[0]))
+        for key, count in candidate_ranked[:4]:
+            out_suggestions.append({"term": candidate_labels.get(key, key), "anchor": anchor,
+                                    "count": count, "tracked": False})
 
     return {
         "nodes": nodes,

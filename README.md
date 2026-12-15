@@ -73,18 +73,21 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 | OpenAI、Google、NVIDIA、AWS、Hugging Face（hf-mirror）、The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Hacker News、arXiv、GitHub |
-| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选 |
+| 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、arXiv、GitHub |
+| 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Science News、Quanta、Techmeme、Hacker News |
+| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客 |
+| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会） |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
-| 政治 | NPR 政治、Politico 政治、环球时报 |
-| 经济 | NPR 商业、CNBC 经济 |
-| 文化 | NPR 文化、Variety 娱乐 |
+| 政治 | NPR 政治、Politico 政治、中国新闻网国际、环球时报 |
+| 经济 | NPR 商业、CNBC 经济、中国新闻网财经 |
+| 文化 | NPR 文化、Variety 娱乐、中国新闻网文化 |
+| 科学 | Nature、Science、Science News、Quanta、Ars Technica Science |
+| 社会 | 中国新闻网国内、中国新闻网社会 |
 
-补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek 的一手发布页（无 RSS 时用官方索引/更新日志解析），保留量子位、IT之家、智东西等中文媒体做交叉佐证；AIHOT 精选接入其 RSS（旧域名转发到 aihot.news），补足 X 早期信号；X 本身因无稳定公开接口未直接接入。
+补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
-补充测试（2026-12-13）：Hugging Face 官方 feed 直连被重置，已改用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。GitHub、arXiv 已在采集链路中。
+补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。GitHub、arXiv 已在采集链路中。
 
 ## 成本
 
@@ -100,7 +103,9 @@ flowchart LR
 
 关键词由后台维护，`/keywords` 只读展示为知识图谱；点击节点或右侧「继续联想」把信息流切到该词，属于纯前端筛选，不写库、不触发采集。
 
-图谱根主题：AI、数学、政治、经济、文化。派生词包括人工智能、大模型、LLM、OpenAI、Anthropic、DeepSeek、Google DeepMind、Gemini、Claude、AGI、智能体、多模态、开源模型、算力、英伟达、AI 芯片、具身智能、AI 监管、反问题、招聘就业、政策、国际关系、地缘政治、选举、影视、音乐、艺术、游戏、出版等。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
+图谱根主题：AI、数学、政治、经济、文化、科技、科学、社会。二级词覆盖 AI 技术/安全/产品、数学基础学科、政治制度与外交、经济金融与就业、文化内容形态、科技基础设施、科学学科、社会民生等 80+ 词条。根主题命中汇总其所有子孙；根主题之间的虚线来自事件共现。
+
+右侧「继续联想」同时提供两类结果：**图谱**（与当前节点共现的已收录词，点击可在图谱中继续跳转）和**候选**（事件中高频出现但尚未收录的标签，点击可直接筛选信息流）。关键词集合变化时，会一次性把新增关键词回填到历史事件标签中。
 
 关键词参与：
 

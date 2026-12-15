@@ -195,14 +195,12 @@
   font-size: 15px;
   font-weight: 700;
   fill: var(--ink);
-  pointer-events: none;
 }
 .kwg-node-label {
   font-family: var(--sans);
   font-size: 10.5px;
   letter-spacing: 0.01em;
   fill: var(--muted);
-  pointer-events: none;
   transition: fill 0.15s;
 }
 .kwg-node.on .kwg-node-label { fill: var(--ink-2); }
@@ -346,22 +344,32 @@
   letter-spacing: 0.1em;
   color: var(--muted);
 }
-.kwg-suggest-list a {
+.kwg-suggest-list a,
+.kwg-suggest-list button {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+  width: 100%;
   padding: 7px 0;
+  border: 0;
   border-bottom: 1px dashed var(--line);
+  background: transparent;
+  font: inherit;
   font-size: 12px;
   color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
 }
-.kwg-suggest-list a:hover { color: var(--accent); }
-.kwg-suggest-list a span:last-child {
+.kwg-suggest-list a:hover,
+.kwg-suggest-list button:hover { color: var(--accent); }
+.kwg-suggest-list a span:last-child,
+.kwg-suggest-list button span:last-child {
   font-family: var(--mono);
   font-size: 9px;
   color: var(--muted);
 }
+
 .kwg-suggest-empty {
   margin: 10px 0 0;
   font-size: 10.5px;

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 from typing import Any
@@ -212,43 +214,111 @@ SEED_KEYWORDS = [
     ("AI 芯片", "产业"),
     ("具身智能", "前沿"),
     ("AI 监管", "政策"),
+    ("推理模型", "技术方向"),
+    ("AI 安全", "安全与治理"),
+    ("AI 对齐", "安全与治理"),
+    ("AI 评测", "评测"),
+    ("AI 编程", "应用"),
+    ("视频生成", "应用"),
+    ("图像生成", "应用"),
+    ("世界模型", "前沿"),
+    ("数据中心", "基础设施"),
     ("数学", "顶层主题"),
     ("反问题", "基础学科"),
+    ("mathematics", "基础学科"),
+    ("inverse problem", "基础学科"),
+    ("统计学", "基础学科"),
+    ("数值计算", "基础学科"),
+    ("优化理论", "基础学科"),
+    ("偏微分方程", "基础学科"),
+    ("概率论", "基础学科"),
+    ("图论", "基础学科"),
+    ("算子理论", "基础学科"),
     ("招聘就业", "职业"),
     ("招聘", "职业"),
     ("就业", "职业"),
-    ("mathematics", "基础学科"),
-    ("inverse problem", "基础学科"),
     ("hiring", "职业"),
     ("jobs", "职业"),
     ("recruiting", "职业"),
     ("政治", "顶层主题"),
-    ("经济", "顶层主题"),
-    ("文化", "顶层主题"),
     ("政策", "政治"),
     ("国际关系", "政治"),
     ("地缘政治", "政治"),
     ("选举", "政治"),
+    ("外交", "政治"),
+    ("立法", "政治"),
+    ("军事", "政治"),
+    ("公共治理", "政治"),
+    ("经济", "顶层主题"),
+    ("金融市场", "经济"),
+    ("创业投资", "经济"),
+    ("消费", "经济"),
+    ("供应链", "经济"),
+    ("货币政策", "经济"),
+    ("房地产", "经济"),
+    ("文化", "顶层主题"),
     ("影视", "文化"),
     ("音乐", "文化"),
     ("艺术", "文化"),
     ("游戏", "文化"),
     ("出版", "文化"),
+    ("文学", "文化"),
+    ("动漫", "文化"),
+    ("设计", "文化"),
+    ("短视频", "文化"),
+    ("博物馆", "文化"),
+    ("科技", "顶层主题"),
+    ("半导体", "科技"),
+    ("消费电子", "科技"),
+    ("通信", "科技"),
+    ("航天", "科技"),
+    ("量子计算", "科技"),
+    ("网络安全", "科技"),
+    ("云计算", "科技"),
+    ("机器人", "科技"),
+    ("科学", "顶层主题"),
+    ("物理", "科学"),
+    ("化学", "科学"),
+    ("生物", "科学"),
+    ("医学研究", "科学"),
+    ("天文", "科学"),
+    ("气候", "科学"),
+    ("神经科学", "科学"),
+    ("基因编辑", "科学"),
+    ("社会", "顶层主题"),
+    ("教育", "社会"),
+    ("健康", "社会"),
+    ("医疗", "社会"),
+    ("环境", "社会"),
+    ("法律", "社会"),
+    ("人口", "社会"),
+    ("城市", "社会"),
+    ("公共安全", "社会"),
 ]
 
-ROOT_TERMS = ("AI", "数学", "政治", "经济", "文化")
+ROOT_TERMS = ("AI", "数学", "政治", "经济", "文化", "科技", "科学", "社会")
 
 # root term -> derived children
 KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "AI": (
         "人工智能", "大模型", "LLM", "OpenAI", "Anthropic", "DeepSeek", "Google DeepMind",
         "Gemini", "Claude", "AGI", "智能体", "多模态", "开源模型", "算力", "英伟达",
-        "AI 芯片", "具身智能", "AI 监管",
+        "AI 芯片", "具身智能", "AI 监管", "推理模型", "AI 安全", "AI 对齐", "AI 评测",
+        "AI 编程", "视频生成", "图像生成", "世界模型", "数据中心",
     ),
-    "数学": ("反问题", "mathematics", "inverse problem"),
-    "经济": ("招聘就业", "招聘", "就业", "hiring", "jobs", "recruiting"),
-    "政治": ("政策", "国际关系", "地缘政治", "选举"),
-    "文化": ("影视", "音乐", "艺术", "游戏", "出版"),
+    "数学": (
+        "反问题", "mathematics", "inverse problem", "统计学", "数值计算", "优化理论",
+        "偏微分方程", "概率论", "图论", "算子理论",
+    ),
+    "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "军事", "公共治理"),
+    "经济": (
+        "招聘就业", "招聘", "就业", "hiring", "jobs", "recruiting",
+        "金融市场", "创业投资", "消费", "供应链", "货币政策", "房地产",
+    ),
+    "文化": ("影视", "音乐", "艺术", "游戏", "出版", "文学", "动漫", "设计", "短视频", "博物馆"),
+    "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人"),
+    "科学": ("物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑"),
+    "社会": ("教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全"),
 }
 
 # kind: rss | html_links | markdown_updates | hackernews | arxiv | github
@@ -259,11 +329,9 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "aihot", "name": "AIHOT · 精选", "kind": "rss",
-        # aihot.news/feed.xml is not reachable from every network; the legacy
-        # host serves the same feed and redirects readers to aihot.news.
-        "url": "https://aihot.virxact.com/feed.xml",
+        "url": "https://aihot.news/feed.xml",
         "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.65,
-        "max_items": 40,
+        "max_items": 50,
     },
     {
         "key": "theverge_ai", "name": "The Verge · AI", "kind": "rss",
@@ -462,6 +530,84 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://api-docs.deepseek.com/updates/",
         "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 8,
     },
+    {
+        "key": "qwen_blog", "name": "Qwen · 研究博客", "kind": "rss",
+        "url": "https://qwen.ai/research/rss?language=zh-CN",
+        "home": "https://qwen.ai/research", "lang": "zh", "is_primary": 1, "weight": 1.0,
+        "topic": "AI", "max_items": 12,
+    },
+    {
+        "key": "msr", "name": "Microsoft Research", "kind": "rss",
+        "url": "https://www.microsoft.com/en-us/research/feed/",
+        "home": "https://www.microsoft.com/en-us/research/", "lang": "en", "is_primary": 1,
+        "weight": 0.85, "topic": "AI", "max_items": 10,
+    },
+    {
+        "key": "apple_ml", "name": "Apple Machine Learning Research", "kind": "rss",
+        "url": "https://machinelearning.apple.com/rss.xml",
+        "home": "https://machinelearning.apple.com/", "lang": "en", "is_primary": 1,
+        "weight": 0.85, "topic": "AI", "max_items": 10,
+    },
+    {
+        "key": "mit_news_ai", "name": "MIT News · AI", "kind": "rss",
+        "url": "https://news.mit.edu/rss/topic/artificial-intelligence2",
+        "home": "https://news.mit.edu/topic/artificial-intelligence2", "lang": "en",
+        "is_primary": 0, "weight": 0.8, "topic": "AI", "max_items": 10,
+    },
+    {
+        "key": "quanta", "name": "Quanta Magazine", "kind": "rss",
+        "url": "https://www.quantamagazine.org/feed/",
+        "home": "https://www.quantamagazine.org/", "lang": "en", "is_primary": 0,
+        "weight": 0.8, "topic": "科学", "max_items": 10,
+    },
+    {
+        "key": "sciencenews", "name": "Science News", "kind": "rss",
+        "url": "https://www.sciencenews.org/feed",
+        "home": "https://www.sciencenews.org/", "lang": "en", "is_primary": 0,
+        "weight": 0.7, "topic": "科学", "max_items": 10,
+    },
+    {
+        "key": "ars_science", "name": "Ars Technica · Science", "kind": "rss",
+        "url": "https://arstechnica.com/science/feed/",
+        "home": "https://arstechnica.com/science/", "lang": "en", "is_primary": 0,
+        "weight": 0.7, "topic": "科学", "max_items": 10,
+    },
+    {
+        "key": "chinanews_china", "name": "中国新闻网 · 国内", "kind": "rss",
+        "url": "https://www.chinanews.com.cn/rss/china.xml",
+        "home": "https://www.chinanews.com.cn/china/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "社会", "max_items": 12,
+    },
+    {
+        "key": "chinanews_world", "name": "中国新闻网 · 国际", "kind": "rss",
+        "url": "https://www.chinanews.com.cn/rss/world.xml",
+        "home": "https://www.chinanews.com.cn/world/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "政治", "max_items": 12,
+    },
+    {
+        "key": "chinanews_finance", "name": "中国新闻网 · 财经", "kind": "rss",
+        "url": "https://www.chinanews.com.cn/rss/finance.xml",
+        "home": "https://www.chinanews.com.cn/cj/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "经济", "max_items": 12,
+    },
+    {
+        "key": "chinanews_culture", "name": "中国新闻网 · 文化", "kind": "rss",
+        "url": "https://www.chinanews.com.cn/rss/culture.xml",
+        "home": "https://www.chinanews.com.cn/culture/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "文化", "max_items": 12,
+    },
+    {
+        "key": "chinanews_society", "name": "中国新闻网 · 社会", "kind": "rss",
+        "url": "https://www.chinanews.com.cn/rss/society.xml",
+        "home": "https://www.chinanews.com.cn/society/", "lang": "zh", "is_primary": 0,
+        "weight": 0.65, "topic": "社会", "max_items": 12,
+    },
+    {
+        "key": "techmeme", "name": "Techmeme", "kind": "rss",
+        "url": "https://www.techmeme.com/feed.xml",
+        "home": "https://www.techmeme.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.65, "topic": "科技", "max_items": 15,
+    },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -478,7 +624,11 @@ SOURCE_COUNTRY = {
     "npr_politics": "US", "politico": "US", "npr_business": "US", "cnbc_economy": "US",
     "npr_culture": "US", "variety": "US", "globaltimes": "CN",
     "kimi_blog": "CN", "minimax_blog": "CN", "zhidx": "CN",
-    "deepseek_updates": "CN",
+    "deepseek_updates": "CN", "qwen_blog": "CN",
+    "chinanews_china": "CN", "chinanews_world": "CN", "chinanews_finance": "CN",
+    "chinanews_culture": "CN", "chinanews_society": "CN",
+    "msr": "US", "apple_ml": "US", "mit_news_ai": "US",
+    "quanta": "US", "sciencenews": "US", "ars_science": "US", "techmeme": "US",
 }
 
 
@@ -527,6 +677,54 @@ def _purge_legacy_zhihu(conn: sqlite3.Connection) -> None:
                WHERE id=?""",
             (remaining["title"], remaining["excerpt"] or "", remaining["url"], sid, sid, sid),
         )
+
+
+def _retag_story_keywords(conn: sqlite3.Connection) -> None:
+    """Backfill newly added keywords onto existing stories once per keyword set change."""
+    rows = conn.execute(
+        "SELECT term FROM keywords WHERE enabled=1 ORDER BY id"
+    ).fetchall()
+    terms = [str(r["term"]).strip() for r in rows if str(r["term"]).strip()]
+    signature = hashlib.sha1("\n".join(terms).encode()).hexdigest()
+    if meta_get(conn, "keyword_tag_sig", "") == signature:
+        return
+    added_total = 0
+    for story in conn.execute(
+        "SELECT id,title,summary,keywords_json FROM stories"
+    ).fetchall():
+        tags = json_load(story["keywords_json"], [])
+        if not isinstance(tags, list):
+            tags = []
+        clean = [str(t)[:40] for t in tags if isinstance(t, str) and t.strip()]
+        known = {t.casefold() for t in clean}
+        text = f"{story['title'] or ''} {story['summary'] or ''}"
+        low = text.lower()
+        added = 0
+        for term in terms:
+            if len(clean) >= 12:
+                break
+            key = term.casefold()
+            if len(term) < 2 or key in known:
+                continue
+            if term.isascii():
+                hit = re.search(
+                    rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", text, re.I
+                ) is not None
+            else:
+                hit = key in low
+            if hit:
+                clean.append(term)
+                known.add(key)
+                added += 1
+        if added:
+            conn.execute(
+                "UPDATE stories SET keywords_json=? WHERE id=?",
+                (json.dumps(clean, ensure_ascii=False), story["id"]),
+            )
+            added_total += added
+    meta_set(conn, "keyword_tag_sig", signature)
+    if added_total:
+        conn.commit()
 
 
 def seed(conn: sqlite3.Connection) -> None:
@@ -592,6 +790,7 @@ def seed(conn: sqlite3.Connection) -> None:
              SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, s["key"]),
         )
     _purge_legacy_zhihu(conn)
+    _retag_story_keywords(conn)
     conn.commit()
 
 

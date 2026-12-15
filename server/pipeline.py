@@ -63,6 +63,12 @@ async def run_cycle() -> dict:
     conn = db.connect()
     run_id = 0
     try:
+        conn.execute(
+            """UPDATE runs SET status='error', finished_at=?,
+               error=CASE WHEN COALESCE(error,'')='' THEN 'interrupted' ELSE error END
+               WHERE status='running'""",
+            (db.now(),),
+        )
         run_id = int(conn.execute(
             "INSERT INTO runs(started_at,status) VALUES(?, 'running')", (db.now(),)
         ).lastrowid)

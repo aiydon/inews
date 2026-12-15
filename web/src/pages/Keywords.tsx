@@ -23,12 +23,13 @@ export default function Keywords() {
       ? selectedNode.term
       : selectedNode.parent
     : (graph?.roots[0] ?? "");
-  const suggestions = graph
-    ? graph.suggestions
-        .filter((s) => s.root === activeRoot)
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 8)
+  const nodeSuggestions = graph
+    ? graph.suggestions.filter((s) => s.anchor === selectedNode?.term)
     : [];
+  const rootSuggestions = graph
+    ? graph.suggestions.filter((s) => s.anchor === activeRoot)
+    : [];
+  const suggestions = (nodeSuggestions.length ? nodeSuggestions : rootSuggestions).slice(0, 8);
 
   const stats = [
     { label: "词条", value: graph?.stats.terms },
@@ -44,7 +45,9 @@ export default function Keywords() {
           <h1>关键词图谱</h1>
         </div>
         <p className="page-dek">
-          五个根主题向下生长出派生词。点击节点查看关联事件，或沿共现词继续联想。
+          {graph
+            ? `${graph.roots.length} 个根主题向下生长出派生词。点击节点查看关联事件，或沿共现词继续联想。`
+            : "根主题向下生长出派生词。点击节点查看关联事件，或沿共现词继续联想。"}
         </p>
       </div>
 
@@ -107,23 +110,34 @@ export default function Keywords() {
                 <div className="kwg-suggest">
                   <div className="kwg-suggest-head">
                     <b>继续联想</b>
-                    <span>{activeRoot} · 共现未收录</span>
+                    <span>{selectedNode.term} · 共现联想</span>
                   </div>
                   {suggestions.length ? (
                     <div className="kwg-suggest-list">
                       {suggestions.map((s) => (
-                        <Link
-                          key={`${s.root}:${s.term}`}
-                          to={`/feed?keyword=${encodeURIComponent(s.term)}`}
-                        >
-                          <span>{s.term}</span>
-                          <span>×{s.count}</span>
-                        </Link>
+                        s.tracked ? (
+                          <button
+                            key={`${s.anchor}:${s.term}:tracked`}
+                            type="button"
+                            onClick={() => setSelected(s.term)}
+                          >
+                            <span>{s.term}</span>
+                            <span>图谱 ×{s.count}</span>
+                          </button>
+                        ) : (
+                          <Link
+                            key={`${s.anchor}:${s.term}:candidate`}
+                            to={`/feed?keyword=${encodeURIComponent(s.term)}`}
+                          >
+                            <span>{s.term}</span>
+                            <span>候选 ×{s.count}</span>
+                          </Link>
+                        )
                       ))}
                     </div>
                   ) : (
                     <p className="kwg-suggest-empty">
-                      还没有共现词建议。再跑几轮采集后，与「{activeRoot}」同时出现的未收录标签会出现在这里。
+                      还没有共现词建议。再跑几轮采集后，与「{selectedNode.term}」同时出现的词会出现在这里。
                     </p>
                   )}
                 </div>

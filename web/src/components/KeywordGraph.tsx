@@ -3,14 +3,18 @@ import type { KeywordGraph, KeywordGraphNode } from "../api";
 // @ts-ignore — Bun inlines the stylesheet as text, keeping the bundle self-contained.
 import graphStyles from "../keyword-graph.css" with { type: "text" };
 
-const ROOT_FALLBACK = ["AI", "数学", "政治", "经济", "文化"];
-const PALETTE = ["#c0431f", "#2f5368", "#1f6b4a", "#9c6a10", "#76506b"];
+const ROOT_FALLBACK = ["AI", "数学", "政治", "经济", "文化", "科技", "科学", "社会"];
+const PALETTE = [
+  "#c0431f", "#2f5368", "#1f6b4a", "#9c6a10", "#76506b",
+  "#3f6f89", "#8a5a2b", "#5f6f34",
+];
 const CENTER_X = 460;
 const CENTER_Y = 330;
 const ROOT_RADIUS = 110;
-const INNER_RADIUS = 152;
-const OUTER_RADIUS = 200;
-const SINGLE_RADIUS = 180;
+const INNER_RADIUS = 148;
+const MID_RADIUS = 178;
+const OUTER_RADIUS = 208;
+const SINGLE_RADIUS = 178;
 const SECTOR_GAP = (Math.PI * 2 * 5) / 360;
 const CHILD_LABEL_MAX = 10;
 
@@ -20,6 +24,7 @@ type PlacedNode = KeywordGraphNode & {
   angle: number;
   root: string;
   color: string;
+  rank?: number;
 };
 
 type ParentEdge = {
@@ -125,19 +130,22 @@ function buildLayout(data: KeywordGraph) {
 
     const sector = sectors[rootIndex];
     const childSpan = sector.span * 0.9;
-    const twoRings = children.length > 8;
+    const ringCount = children.length > 16 ? 3 : children.length > 8 ? 2 : 1;
     const step = children.length > 1 ? childSpan / (children.length - 1) : 0;
     let childIndex = 0;
 
     children.forEach((node, i) => {
       // Alternate radii for large clusters so adjacent labels are not only
       // angularly separated but also offset by a full ring gap.
-      const ringIndex = twoRings ? i % 2 : 0;
-      const radius = twoRings
-        ? ringIndex === 0
-          ? INNER_RADIUS
-          : OUTER_RADIUS
-        : SINGLE_RADIUS;
+      const ringIndex = ringCount > 1 ? i % ringCount : 0;
+      const radius =
+        ringCount === 3
+          ? [INNER_RADIUS, MID_RADIUS, OUTER_RADIUS][ringIndex]
+          : ringCount === 2
+            ? ringIndex === 0
+              ? INNER_RADIUS
+              : OUTER_RADIUS
+            : SINGLE_RADIUS;
       const angle =
         children.length > 1 ? sector.center - childSpan / 2 + i * step : sector.center;
       const placed: PlacedNode = {
@@ -147,6 +155,7 @@ function buildLayout(data: KeywordGraph) {
         angle,
         root: root.term,
         color: root.color,
+        rank: i,
       };
       childNodes.push(placed);
       parentEdges.push({
@@ -237,14 +246,15 @@ export default function KeywordGraph({
           className="kwg-svg"
           viewBox="0 0 920 660"
           role="img"
-          aria-label="关键词知识图谱：五个根主题及其派生词"
+          aria-label={`关键词知识图谱：${roots.length} 个根主题及其派生词`}
         >
           <desc>
-            五个根主题以实心节点显示，派生词以空心节点显示；虚线连接共现的根主题。
+            {roots.length} 个根主题以实心节点显示，派生词以空心节点显示；虚线连接共现的根主题。
           </desc>
 
           <circle className="kwg-ring" cx={CENTER_X} cy={CENTER_Y} r={ROOT_RADIUS} />
           <circle className="kwg-ring" cx={CENTER_X} cy={CENTER_Y} r={INNER_RADIUS} />
+          <circle className="kwg-ring" cx={CENTER_X} cy={CENTER_Y} r={MID_RADIUS} />
           <circle className="kwg-ring" cx={CENTER_X} cy={CENTER_Y} r={OUTER_RADIUS} />
 
           <g className="kwg-edges">
@@ -275,6 +285,11 @@ export default function KeywordGraph({
                 : 3.5 + Math.min(3.5, Math.sqrt(node.hits ?? 0) * 0.7);
               const labelDeg = (node.angle * 180) / Math.PI;
               const flipped = labelDeg > 90 || labelDeg < -90;
+              const labelVisible =
+                rootNode ||
+                node.term === selectedNode?.term ||
+                (activeRoot === node.root && (node.rank ?? 99) < 10) ||
+                (!selectedNode && (node.hits ?? 0) > 0);
 
               return (
                 <g
@@ -313,7 +328,7 @@ export default function KeywordGraph({
                     >
                       {truncate(node.term, 10)}
                     </text>
-                  ) : (
+                  ) : labelVisible ? (
                     <text
                       className="kwg-node-label"
                       transform={`rotate(${(flipped ? labelDeg + 180 : labelDeg).toFixed(1)})`}
@@ -323,7 +338,7 @@ export default function KeywordGraph({
                     >
                       {truncate(node.term, CHILD_LABEL_MAX)}
                     </text>
-                  )}
+                  ) : null}
                 </g>
               );
             })}

@@ -124,8 +124,9 @@ export type KeywordGraphEdge = {
 
 export type KeywordGraphSuggestion = {
   term: string;
-  root: string;
+  anchor: string;
   count: number;
+  tracked: boolean;
 };
 
 export type KeywordGraph = {
