@@ -321,11 +321,8 @@ export default function KeywordGraph({
           >
             <circle className="kwg-hub-ring" cx={CENTER_X} cy={CENTER_Y} r={46} stroke={activeColor} />
             <circle className="kwg-hub-core" cx={CENTER_X} cy={CENTER_Y} r={35} stroke={activeColor} />
-            <text className="kwg-hub-term" x={CENTER_X} y={CENTER_Y - 1}>
+            <text className="kwg-hub-term" x={CENTER_X} y={CENTER_Y + 7}>
               {activeRoot}
-            </text>
-            <text className="kwg-hub-hits" x={CENTER_X} y={CENTER_Y + 16}>
-              {rootNode?.hits ?? 0} 事件
             </text>
           </g>
         </svg>

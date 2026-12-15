@@ -39,16 +39,19 @@ export function Link({
   children,
   className,
   onClick,
+  title,
 }: {
   to: string;
   children: React.ReactNode;
   className?: string;
   onClick?: () => void;
+  title?: string;
 }) {
   return (
     <a
       href={to}
       className={className}
+      title={title}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
@@ -62,6 +65,10 @@ export function Link({
 }
 
 export function StoryCard({ story }: { story: Story }) {
+  const translated = Boolean(
+    (story.title_zh && story.title_zh !== story.title) ||
+      (story.summary_zh && story.summary_zh !== story.summary),
+  );
   return (
     <article className={`story-card s-${story.status}`}>
       <div className="card-body">
@@ -69,9 +76,18 @@ export function StoryCard({ story }: { story: Story }) {
           <StatusBadge status={story.status} small solo={story.source_count <= 1} />
           <span className="cat">{story.category}</span>
           <span className="sep">/</span>
-          <span className="time" title="事件最初出现时间">{timeAgo(story.first_published_at || story.first_seen)}</span>
-          <WashFlag risk={story.wash_risk} detail={story.wash_detail} />
-        </div>
+            <span className="time" title="事件最初出现时间">{timeAgo(story.first_published_at || story.first_seen)}</span>
+            <WashFlag risk={story.wash_risk} detail={story.wash_detail} />
+            {translated && (
+              <Link
+                to={`/story/${story.id}?original=1`}
+                className="trans-link"
+                title="查看原文对照"
+              >
+                对照原文
+              </Link>
+            )}
+          </div>
         <Link to={`/story/${story.id}`} className="card-title">
           {storyTitle(story)}
         </Link>

@@ -40,14 +40,11 @@ export default function Keywords() {
 
   return (
     <div className="page keywords-page kwg-page">
-      <div className="page-head compact">
+      <div className="page-head compact single">
         <div>
           <div className="hero-kicker">WATCHLIST</div>
           <h1>关键词图谱</h1>
         </div>
-        <p className="page-dek">
-          {graph ? `${graph.roots.length} 个根主题 · 点击节点或共现词继续探索` : "根主题与派生词"}
-        </p>
       </div>
 
       <div className="kwg-stats" aria-label="图谱统计">
@@ -71,7 +68,6 @@ export default function Keywords() {
         <div className="kwg-layout">
           <section className="panel kwg-panel">
             <SectionTitle k="TOPOLOGY">关键词网络</SectionTitle>
-            <p className="kwg-sub">节点大小 = 事件数 · 虚线 = 共现</p>
             <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
           </section>
 

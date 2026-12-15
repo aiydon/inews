@@ -69,12 +69,11 @@ export default function Sources() {
 
   return (
     <div className="page sources-page">
-      <div className="page-head compact">
+      <div className="page-head compact single">
         <div>
           <div className="hero-kicker">SOURCES</div>
           <h1>信源</h1>
         </div>
-        <p className="page-dek">一手优先 · 媒体交叉佐证</p>
       </div>
 
       {err && <div className="banner error">{err}</div>}

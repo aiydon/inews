@@ -86,6 +86,9 @@ function ClaimRow({ c, idx, solo }: { c: Claim; idx: number; solo?: boolean }) {
 export default function Story({ id }: { id: number }) {
   const { data: s, error } = useApi<StoryDetail>(`/api/stories/${id}`, 30000);
   const [tab, setTab] = useState<"claims" | "repos" | "sources">("claims");
+  const [showOriginal, setShowOriginal] = useState(
+    () => new URLSearchParams(window.location.search).get("original") === "1",
+  );
 
   useEffect(() => {
     if (s && s.claims.length === 0 && s.repos.length > 0) setTab("repos");
@@ -106,6 +109,9 @@ export default function Story({ id }: { id: number }) {
   const grounded = s.claims.flatMap((c) => c.evidence).filter((e) => e.quote_ok).length;
   const uniqueSources = Array.from(new Set(s.items.map((i) => i.source_name)));
   const domains = uniqueSources.length;
+  const hasTitleOriginal = Boolean(s.title_zh && s.title && s.title_zh !== s.title);
+  const hasSummaryOriginal = Boolean(s.summary_zh && s.summary && s.summary_zh !== s.summary);
+  const hasOriginal = hasTitleOriginal || hasSummaryOriginal;
 
   const timeline = [
     ...(s.first_published_at && s.first_published_at !== s.first_seen
@@ -130,21 +136,40 @@ export default function Story({ id }: { id: number }) {
             <span className="cat">{s.category}</span>
             <WashFlag risk={s.wash_risk} detail={s.wash_detail} />
             <span className="time" title="合并前的最早发布时间">最初出现 {timeAgo(s.first_published_at || s.first_seen)}</span>
+            {hasOriginal && (
+              <button
+                type="button"
+                className="text-toggle"
+                aria-expanded={showOriginal}
+                onClick={() => setShowOriginal((v) => !v)}
+              >
+                {showOriginal ? "收起原文" : "对照原文"}
+              </button>
+            )}
           </div>
           <h1>{storyTitle(s)}</h1>
           {storySummary(s) && <p className="story-dek">{storySummary(s)}</p>}
+          {showOriginal && hasOriginal && (
+            <div className="story-original">
+              <div className="story-original-head">
+                <span className="k">ORIGINAL</span>
+                <span>机器翻译 · 原文对照</span>
+              </div>
+              {hasTitleOriginal && <p className="original-title">{s.title}</p>}
+              {hasSummaryOriginal && <p className="original-summary">{s.summary}</p>}
+            </div>
+          )}
           <div className="story-sources-line">
             {uniqueSources.slice(0, 4).map((name) => <span key={name}>{name}</span>)}
             {uniqueSources.length > 4 && <span className="dim">+{uniqueSources.length - 4}</span>}
             <span className="dim">·</span>
-            <span>{s.items.length} 篇 / {uniqueSources.length} 源</span>
+            <span>{s.items.length} 篇报道</span>
             <span className="story-cost">核查 {money(s.cost_cny)}</span>
           </div>
         </div>
         <div className="verdict-card">
           <div className="verdict-top">
             <span className="mono k">VERDICT</span>
-            <span className="verdict-status">{solo && s.status === "verified" ? "一手核实" : STATUS_LABEL[s.status]}</span>
           </div>
           <div className="verdict-score">
             <b>{s.confidence}</b>
@@ -199,11 +224,6 @@ export default function Story({ id }: { id: number }) {
 
           {tab === "claims" && (
           <section className="block">
-            <div className="block-head">
-              <span className="mono k">CLAIMS</span>
-              <h2>可核查声明与证据</h2>
-              <span className="block-note">引文逐字比对原文；未命中不计入支持。</span>
-            </div>
             <div className="claims">
               {s.claims.length === 0 && (repoOnly ? (
                 <div className="repo-only-note">
@@ -221,11 +241,6 @@ export default function Story({ id }: { id: number }) {
 
           {tab === "repos" && s.repos.length > 0 && (
             <section className="block">
-              <div className="block-head">
-                <span className="mono k">REPOSITORY</span>
-                <h2>代码仓库实证</h2>
-                <span className="block-note">克隆到本地缓存，只读检查源码与 README。</span>
-              </div>
               {s.repos.map((r) => (
                 <div key={r.id} className={`repo-card rv-${r.verdict}`}>
                   <div className="repo-head">
@@ -312,11 +327,6 @@ export default function Story({ id }: { id: number }) {
 
           {tab === "sources" && (
           <section className="block">
-            <div className="block-head">
-              <span className="mono k">SOURCES</span>
-              <h2>聚合来源</h2>
-              <span className="block-note">一手信源单独标记。</span>
-            </div>
             <div className="source-list">
               {s.items.map((i) => (
                 <div key={i.id} className={`source-item ${i.src_primary ? "primary" : ""}`}>

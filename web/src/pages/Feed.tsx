@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Bootstrap, Story as StoryT, nextRunText, useApi } from "../api";
+import { Bootstrap, Story as StoryT, useApi } from "../api";
 import { Empty, Loading, SectionTitle, StoryCard } from "../components";
 
 const WINDOWS = [
@@ -46,7 +46,6 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   }, [status, windowKey, category, debounced, keyword, country, sort]);
 
   const { data, error } = useApi<{ stories: StoryT[]; total: number }>(path, 30000);
-  const next = nextRunText(boot?.last_run ?? null);
 
   useEffect(() => {
     const u = new URL(window.location.href);
@@ -65,10 +64,6 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         <div>
           <div className="hero-kicker">LIVE · 按事件聚合</div>
           <h1>信息流</h1>
-        </div>
-        <div className="feed-head-note">
-          <span className="next-inline">下一轮 <b>{next.time}</b> · {next.hint}</span>
-          <span>{data?.total ?? "—"} 条事件 · 每 30 分钟更新</span>
         </div>
       </header>
 
@@ -129,19 +124,6 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
 
       <div className="feed-head" id="feed-events">
         <SectionTitle k={`${data?.total ?? 0} EVENTS`}>经整理的事件</SectionTitle>
-        <div className="feed-note">
-          {country
-            ? `只看 ${country} 信源`
-            : sort === "recent"
-              ? "按最初出现时间"
-              : sort === "importance"
-                ? "按重要度"
-                : sort === "verified"
-                  ? "按可信度"
-                  : sort === "heat"
-                    ? "按热度"
-                    : "按争议度"}
-        </div>
       </div>
 
       {error && <div className="banner error">{error}</div>}
