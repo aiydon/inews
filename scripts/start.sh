@@ -18,7 +18,7 @@ if [[ -f data/run/api.pid ]] && alive "$(cat data/run/api.pid)"; then
   echo "API already running (pid $(cat data/run/api.pid))"
 else
   rm -f data/run/api.pid
-  setsid uv run uvicorn server.app:app --host 127.0.0.1 --port "$PORT" \
+  setsid uv run uvicorn server.app:app --host 0.0.0.0 --port "$PORT" \
     >> data/logs/api.log 2>&1 &
   echo $! > data/run/api.pid
   echo "API starting (pid $(cat data/run/api.pid), port $PORT)"
