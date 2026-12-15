@@ -15,7 +15,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 打开 <http://127.0.0.1:8871>。服务默认监听 `0.0.0.0:8871`，同一校园网内可用 `http://<本机局域网 IP>:8871` 访问。
 
-- `/` 总览：全球覆盖、已核实、项目、脉搏四个标签，默认显示地图与多国报道。
+- `/` 总览：全球覆盖、已核实、热点榜、开源项目、趋势五个标签，默认显示地图与多国报道。
 - `/feed` 信息流：状态、时间、分类、关键词、国家筛选与事件列表。
 - `/keywords` 关键词：只读知识图谱，10 个根主题向下派生，共现边表示根主题关联；点击节点或联想词进入信息流筛选。
 - `/story/<id>` 详情：声明与证据、代码仓库、聚合来源分标签查看；左侧全局导航固定，侧栏显示下一轮时间。
@@ -78,7 +78,7 @@ flowchart LR
 | 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS） |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Science News、Quanta、Techmeme、Hacker News |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT 精选、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像） |
+| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像） |
 | 中国 · 地区关注 | 地区观察 RSS：山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
@@ -91,7 +91,7 @@ flowchart LR
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
-补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条；旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。南方科技大学官网与新闻网、数学系主页均未发现 RSS/Atom（`/feed/` 404、`?feed=rss2` 返回 HTML），改用新闻网与数学系新闻动态 HTML 索引采集。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
+补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条，但 RSS 只包含编辑精选，未入选的公开动态不会出现在 RSS。已补充调用 AIHOT 官方开放接口 `GET /api/v1/items?mode=all&window=24h&limit=100&by=published` 同步全部动态，以及 `GET /api/v1/hot-topics` 同步热点榜（User-Agent `aihot-api/2.0.0`，控制调用频率，不做网页抓取）。旧域名会自动 301 到新域名。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。南方科技大学官网与新闻网、数学系主页均未发现 RSS/Atom（`/feed/` 404、`?feed=rss2` 返回 HTML），改用新闻网与数学系新闻动态 HTML 索引采集。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。
 
 ## 成本
 
@@ -144,6 +144,7 @@ scripts/          start / stop / status
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值）
 - `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用）
+- `GET /api/hot-topics` AIHOT 热点榜（来自已同步的开放接口热点榜数据）
 - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
 - `GET /api/cost` 成本账本
 - `GET /api/keyword-graph` 关键词知识图谱（节点、父子/共现边、联想词）

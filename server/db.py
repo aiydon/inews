@@ -395,6 +395,18 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "max_items": 50,
     },
     {
+        "key": "aihot_all", "name": "AIHOT · 全部动态", "kind": "aihot_items",
+        "url": "https://aihot.news/api/v1/items?mode=all&window=24h&limit=100&by=published",
+        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.6,
+        "max_items": 100,
+    },
+    {
+        "key": "aihot_hot", "name": "AIHOT · 热点榜", "kind": "aihot_hot",
+        "url": "https://aihot.news/api/v1/hot-topics",
+        "home": "https://aihot.news/hot", "lang": "zh", "is_primary": 0, "weight": 0.65,
+        "max_items": 10,
+    },
+    {
         "key": "theverge_ai", "name": "The Verge · AI", "kind": "rss",
         "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
         "home": "https://www.theverge.com/ai-artificial-intelligence", "lang": "en", "is_primary": 0, "weight": 0.8,
@@ -781,7 +793,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
 
 # Country centroid markers are maintained in server/geo.py.
 SOURCE_COUNTRY = {
-    "qbitai": "CN", "aihot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
+    "qbitai": "CN", "aihot": "CN", "aihot_all": "CN", "aihot_hot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
     "ifanr": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",

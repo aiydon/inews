@@ -360,6 +360,25 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
 .page-tabs button span { display: block; font-family: var(--mono); font-size: 8px; margin-top: 1px; }
 .page-tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
 .overview-panel { margin-top: 22px; }
+.hot-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.hot-row {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 18px;
+  gap: 12px;
+  align-items: start;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+.hot-row:hover { background: var(--surface-hover); padding-left: 8px; padding-right: 8px; margin: 0 -8px; }
+.hot-rank { font-family: var(--serif); font-size: 25px; line-height: 1; color: var(--accent); font-weight: 800; padding-top: 3px; }
+.hot-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.hot-main b { font-family: var(--serif); font-size: 18px; line-height: 1.4; }
+.hot-meta { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.hot-sources { display: flex; flex-wrap: wrap; gap: 5px; }
+.hot-sources em { font-style: normal; font-size: 10px; color: var(--muted); border: 1px solid var(--line); padding: 1px 6px; }
+.hot-arrow { color: var(--muted-2); font-size: 15px; padding-top: 4px; }
+.hot-row:hover .hot-arrow { color: var(--accent); }
 .panel-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
 .panel-head h2 { font-family: var(--serif); font-size: 23px; margin: 0; }
 .panel-head > span:last-child { margin-left: auto; font-family: var(--mono); font-size: 9px; color: var(--muted); }

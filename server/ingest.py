@@ -188,7 +188,7 @@ def source_rows(conn) -> list[dict[str, Any]]:
 
 def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: str = "",
                content: str = "", author: str = "", published_at: str | None = None,
-               external_id: str = "", raw: str = "") -> int | None:
+               external_id: str = "", raw: str = "", refresh: bool = False) -> int | None:
     title = clean_text(title, 400)
     if not title or not url:
         return None
@@ -197,7 +197,15 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
         return None
     existing = conn.execute("SELECT id FROM items WHERE canonical_url=?", (cu,)).fetchone()
     if existing:
-        if content:
+        if refresh:
+            conn.execute(
+                """UPDATE items SET title=?, excerpt=?, content=?, author=?, published_at=?,
+                   external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
+                (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
+                 published_at or db.now(), external_id, fingerprint(title), norm_title(title),
+                 raw[:6000], existing["id"]),
+            )
+        elif content:
             conn.execute(
                 "UPDATE items SET content=CASE WHEN length(content)<length(?) THEN ? ELSE content END WHERE id=?",
                 (content, content, existing["id"]),
@@ -422,6 +430,76 @@ async def fetch_arxiv(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     return out
 
 
+AIHOT_API_USER_AGENT = "aihot-api/2.0.0"
+
+
+async def _aihot_json(client: httpx.AsyncClient, url: str) -> dict[str, Any]:
+    last: Exception | None = None
+    for attempt in range(2):
+        try:
+            r = await client.get(url, headers={"User-Agent": AIHOT_API_USER_AGENT})
+            r.raise_for_status()
+            data = r.json()
+            return data if isinstance(data, dict) else {}
+        except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as e:
+            last = e
+            if attempt == 0:
+                await asyncio.sleep(0.5)
+    if last is not None:
+        raise last
+    return {}
+
+
+async def fetch_aihot_items(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    data = await _aihot_json(client, source["url"])
+    out: list[dict[str, Any]] = []
+    limit = int(source.get("max_items") or 100)
+    for it in (data.get("items") or [])[:limit]:
+        links = it.get("links") or {}
+        url = links.get("aihot") or (f"https://aihot.news/items/{it.get('id','')}" if it.get("id") else "")
+        title = clean_text(it.get("title") or "", 400)
+        if not url or not title:
+            continue
+        summary = clean_text(it.get("summary") or "", 2000)
+        reason = clean_text(it.get("reason") or "", 600)
+        content = "\n".join(p for p in (summary, reason) if p)
+        out.append({
+            "url": url, "title": title, "excerpt": summary, "content": content,
+            "author": ((it.get("source") or {}).get("name") or ""),
+            "published_at": parse_date(it.get("publishedAt") or it.get("discoveredAt")),
+            "external_id": str(it.get("id") or ""),
+            "raw": json.dumps(it, ensure_ascii=False),
+        })
+    return out
+
+
+async def fetch_aihot_hot(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    data = await _aihot_json(client, source["url"])
+    out: list[dict[str, Any]] = []
+    for it in (data.get("items") or [])[: int(source.get("max_items") or 10)]:
+        links = it.get("links") or {}
+        url = links.get("story") or links.get("aihot") or ""
+        title = clean_text(it.get("title") or "", 400)
+        if not url or not title:
+            continue
+        rank = int(it.get("rank") or 0)
+        source_count = int(it.get("sourceCount") or 0)
+        signal_count = int(it.get("signalCount") or 0)
+        participant_count = int(it.get("participantCount") or 0)
+        names = [str(x) for x in (it.get("sourceNames") or []) if x]
+        excerpt = (f"热点榜 #{rank} · {source_count} 个信源 · "
+                   f"{signal_count} 条信号 · {participant_count} 人参与")
+        content = excerpt + ("\n" + " / ".join(names[:12]) if names else "")
+        out.append({
+            "url": url, "title": title, "excerpt": excerpt, "content": content,
+            "author": "AIHOT 热点榜",
+            "published_at": parse_date(it.get("latestAt") or it.get("discoveredAt")),
+            "external_id": str(it.get("storyPublicId") or it.get("id") or ""),
+            "raw": json.dumps(it, ensure_ascii=False),
+        })
+    return out
+
+
 async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     week = (datetime.now(UTC) - timedelta(days=10)).strftime("%Y-%m-%d")
     q = f"created:>{week} (AI OR LLM OR agent OR model) in:name,description stars:>30"
@@ -481,11 +559,16 @@ async def ingest_all() -> dict[str, Any]:
                         rows = await fetch_arxiv(client)
                     elif kind == "github":
                         rows = await fetch_github(client)
+                    elif kind == "aihot_items":
+                        rows = await fetch_aihot_items(client, source)
+                    elif kind == "aihot_hot":
+                        rows = await fetch_aihot_hot(client, source)
                     else:
                         rows = []
                 new = 0
+                refresh = kind in {"aihot_items", "aihot_hot"}
                 for row in rows:
-                    if store_item(conn, source=source, **row):
+                    if store_item(conn, source=source, refresh=refresh, **row):
                         new += 1
                 conn.execute(
                     """UPDATE sources SET last_run_at=?, last_status='ok', last_error='',

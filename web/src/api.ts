@@ -202,6 +202,24 @@ export function nextRunText(run: Run | null): { time: string; hint: string } {
   return { time, hint: `约 ${Math.round(diff / 60)} 小时后` };
 }
 
+export type HotTopic = {
+  rank: number;
+  id: string;
+  story_public_id: string;
+  title: string;
+  source: string;
+  source_count: number;
+  signal_count: number;
+  participant_count: number;
+  source_names: string[];
+  latest_at: string;
+  aihot_url: string;
+  original_url: string;
+  story_url: string;
+  local_story_id: number | null;
+  fetched_at: string;
+};
+
 export type Bootstrap = {
   stories: Story[];
   stats: Record<string, number>;

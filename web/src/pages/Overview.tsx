@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Bootstrap,
+  HotTopic,
   Story as StoryT,
   nextRunText,
   storySummary,
@@ -12,11 +13,12 @@ import { Empty, Link, Loading, StatusBadge, navigate } from "../components";
 import { ActivitySpark, TopicDonut } from "../components/ActivityCharts";
 import WorldStrip from "../components/WorldStrip";
 
-type Tab = "world" | "verified" | "projects" | "pulse";
+type Tab = "world" | "verified" | "projects" | "pulse" | "hot";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "world", label: "全球" },
   { key: "verified", label: "已核实" },
+  { key: "hot", label: "热点榜" },
   { key: "projects", label: "开源项目" },
   { key: "pulse", label: "趋势" },
 ];
@@ -45,6 +47,7 @@ function OverviewRow({ story }: { story: StoryT }) {
 export default function Overview({ boot }: { boot: Bootstrap | null }) {
   const [tab, setTab] = useState<Tab>("world");
   const projects = useApi<{ stories: StoryT[] }>("/api/projects", 60000);
+  const hot = useApi<{ topics: HotTopic[]; fetched_at: string | null }>("/api/hot-topics", 60000);
   const next = nextRunText(boot?.last_run ?? null);
   const verified = boot?.stories.filter((s) => s.status === "verified" || s.status === "mostly").slice(0, 6) || [];
   const stats = boot?.stats;
@@ -155,6 +158,59 @@ export default function Overview({ boot }: { boot: Bootstrap | null }) {
 
       {tab === "world" && (
         <WorldStrip country="" onCountry={(code) => navigate(code ? `/feed?country=${code}` : "/feed")} />
+      )}
+
+      {tab === "hot" && (
+        <section className="overview-panel hot-panel">
+          <div className="panel-head">
+            <span className="mono k">AIHOT · 热点榜</span>
+            <h2>当前热点</h2>
+            {hot.data?.fetched_at && <span>{timeAgo(hot.data.fetched_at)}更新</span>}
+          </div>
+          {!hot.data && <Loading label="读取 AIHOT 热点榜" />}
+          {hot.data && hot.data.topics.length === 0 && (
+            <Empty title="暂无热点" sub="等待下一轮同步 AIHOT 热点榜。" />
+          )}
+          {hot.data && hot.data.topics.length > 0 && (
+            <div className="hot-list">
+              {hot.data.topics.map((t) => {
+                const body = (
+                  <>
+                    <span className="hot-rank">{String(t.rank).padStart(2, "0")}</span>
+                    <div className="hot-main">
+                      <b>{t.title}</b>
+                      <span className="hot-meta">
+                        {t.source} · {t.source_count} 个信源 · {t.signal_count} 条信号 · {t.participant_count} 人参与 · {timeAgo(t.latest_at)}
+                      </span>
+                      <div className="hot-sources">
+                        {t.source_names.slice(0, 4).map((name) => (
+                          <em key={name}>{name}</em>
+                        ))}
+                        {t.source_names.length > 4 && <em>+{t.source_names.length - 4}</em>}
+                      </div>
+                    </div>
+                    <span className="hot-arrow">↗</span>
+                  </>
+                );
+                return t.local_story_id ? (
+                  <Link key={`${t.rank}-${t.id}`} to={`/story/${t.local_story_id}`} className="hot-row">
+                    {body}
+                  </Link>
+                ) : (
+                  <a
+                    key={`${t.rank}-${t.id}`}
+                    href={t.story_url || t.aihot_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hot-row"
+                  >
+                    {body}
+                  </a>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
 
       {tab === "pulse" && (

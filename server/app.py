@@ -377,6 +377,45 @@ def cost() -> dict[str, Any]:
         conn.close()
 
 
+@app.get("/api/hot-topics")
+def hot_topics() -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, story_id, url, raw, fetched_at FROM items WHERE source_key='aihot_hot'"
+        ).fetchall()
+        topics: list[dict[str, Any]] = []
+        for r in rows:
+            raw = _j(r["raw"], {})
+            if not isinstance(raw, dict):
+                continue
+            links = raw.get("links") or {}
+            topics.append({
+                "rank": int(raw.get("rank") or 999),
+                "id": raw.get("id") or "",
+                "story_public_id": raw.get("storyPublicId") or "",
+                "title": raw.get("title") or "",
+                "source": (raw.get("source") or {}).get("name") or "",
+                "source_count": int(raw.get("sourceCount") or 0),
+                "signal_count": int(raw.get("signalCount") or 0),
+                "participant_count": int(raw.get("participantCount") or 0),
+                "source_names": [str(x) for x in (raw.get("sourceNames") or []) if x],
+                "latest_at": raw.get("latestAt") or "",
+                "aihot_url": links.get("aihot") or r["url"],
+                "original_url": links.get("original") or "",
+                "story_url": links.get("story") or "",
+                "local_story_id": r["story_id"],
+                "fetched_at": r["fetched_at"],
+            })
+        topics.sort(key=lambda x: (x["rank"], x["title"]))
+        return {
+            "topics": topics[:10],
+            "fetched_at": max((t["fetched_at"] for t in topics), default=None),
+        }
+    finally:
+        conn.close()
+
+
 @app.get("/api/world")
 def world() -> dict[str, Any]:
     conn = db.connect()
