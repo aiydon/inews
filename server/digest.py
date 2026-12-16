@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as day_cls
@@ -13,16 +14,44 @@ PERIODS = {
     "weekly": ("每周", 24 * 7),
 }
 TZ = ZoneInfo("Asia/Shanghai")
-CATEGORY_DOMAIN = {
-    "模型发布": "AI",
-    "产品应用": "AI",
-    "硬件算力": "AI",
-    "开源项目": "AI",
-    "公司商业": "经济",
-    "政策监管": "政治",
-    "研究论文": "科学",
-    "观点分析": "社会",
-}
+AI_CATEGORIES = {"模型发布", "产品应用", "硬件算力", "开源项目"}
+FINANCE_CATEGORIES = {"财经", "经济", "公司商业"}
+TECH_CATEGORIES = {"研究论文", "科技", "科学", "数学"}
+POLITICS_CATEGORIES = {"政治", "政策监管", "军事"}
+CULTURE_CATEGORIES = {"文化"}
+AI_TERMS = (
+    "人工智能", "大模型", "多模态", "智能体", "具身智能", "大语言模型",
+    "生成式", "机器学习", "深度学习", "神经网络", "模型发布", "ai", "llm",
+    "openai", "anthropic", "deepseek", "gemini", "claude", "deepmind",
+    "agi", "gpt", "copilot", "codex", "nvidia", "英伟达", "算力",
+)
+FINANCE_TERMS = (
+    "财经", "金融", "量化投资", "量化交易", "量化私募", "量化金融", "量化研究",
+    "量化策略", "因子投资", "统计套利", "高频交易", "算法交易", "对冲基金",
+    "投资组合", "风险管理", "a股", "港股", "美股", "债券", "期货", "期权",
+    "基金", "券商", "财报", "ipo", "央行", "降息", "降准", "汇率", "黄金",
+    "大宗商品", "融资", "抵押", "估值", "股价", "营收", "净利润", "市值",
+    "证券", "银行", "保险",
+)
+TECH_TERMS = (
+    "半导体", "芯片", "量子计算", "量子", "通信", "航天", "卫星", "火箭",
+    "飞船", "发射", "双星", "机器人", "网络安全", "云计算", "计算机", "物理",
+    "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑", "论文",
+)
+POLITICS_TERMS = (
+    "政策", "监管", "政府", "国务院", "人大", "政协", "外交", "选举", "议会",
+    "国防", "军队", "军事", "军工", "地缘", "国际关系", "领导人", "习近平",
+    "特朗普", "白宫", "国台办", "制裁", "关税", "冲突", "战争",
+)
+CULTURE_TERMS = (
+    "影视", "电影", "音乐", "艺术", "游戏", "出版", "文学", "动漫", "设计",
+    "短视频", "博物馆", "综艺", "演出", "戏曲", "非遗", "汉字",
+)
+SOCIAL_TERMS = (
+    "地震", "救灾", "抗震", "救援", "事故", "学校", "教育", "医疗", "健康",
+    "医院", "环境", "法律", "人口", "城市", "安全", "交通", "警方", "法院",
+    "天气", "气象", "灾区", "民生",
+)
 HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
   SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'arxiv%'
 ) AND NOT EXISTS (
@@ -70,26 +99,42 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
     }
 
 
+def _has_term(text: str, terms: tuple[str, ...]) -> bool:
+    for term in terms:
+        needle = term.casefold()
+        if needle.isascii():
+            if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", text):
+                return True
+        elif needle in text:
+            return True
+    return False
+
+
 def _domain_for(
+    title: str,
+    summary: str,
     keywords: list[Any],
     category: str,
     term_domains: dict[str, str] | None = None,
 ) -> str:
+    text = (title or "").casefold()
     values = {str(k).strip() for k in keywords if isinstance(k, str)}
     keyword_domains = {
         term_domains.get(k, "") for k in values
     } if term_domains else set()
-    if "财经" in keyword_domains and category in ("经济", "其他", "公司商业", ""):
+    cat = (category or "").strip()
+    if cat in AI_CATEGORIES or _has_term(text, AI_TERMS) or "AI" in keyword_domains:
+        return "AI"
+    if cat in FINANCE_CATEGORIES or _has_term(text, FINANCE_TERMS):
         return "财经"
-    if category in CATEGORY_DOMAIN:
-        return CATEGORY_DOMAIN[category]
-    if category in db.ROOT_TERMS:
-        return category
-    for root in db.ROOT_TERMS:
-        if root in values:
-            return root
-    if "财经" in keyword_domains:
-        return "财经"
+    if cat in TECH_CATEGORIES or _has_term(text, TECH_TERMS):
+        return "科技"
+    if _has_term(text, SOCIAL_TERMS):
+        return "社会"
+    if cat in POLITICS_CATEGORIES or _has_term(text, POLITICS_TERMS):
+        return "政治"
+    if cat in CULTURE_CATEGORIES or _has_term(text, CULTURE_TERMS):
+        return "文化"
     return "社会"
 
 
@@ -123,16 +168,7 @@ def _keyword_domains(rows: list[Any]) -> dict[str, str]:
 
 
 def _domain_for_title(title: str, term_domains: dict[str, str]) -> str:
-    text = (title or "").casefold()
-    if not text:
-        return "社会"
-    for root in sorted(db.ROOT_TERMS, key=len, reverse=True):
-        if root.casefold() in text:
-            return root
-    for term in sorted(term_domains, key=len, reverse=True):
-        if len(term) >= 2 and term.casefold() in text:
-            return term_domains[term]
-    return "社会"
+    return _domain_for(title, "", [], "", term_domains)
 
 
 def _source_names(raw: str | None) -> list[str]:
@@ -191,7 +227,11 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
                 keywords = []
-            topic = _domain_for(keywords, str(r["category"] or ""), term_domains)
+            title = str(r["title_zh"] or r["title"] or "")
+            summary = str(r["summary_zh"] or r["summary"] or "")
+            topic = _domain_for(
+                title, summary, keywords, str(r["category"] or ""), term_domains
+            )
             if topic_counts.get(topic, 0) >= per_topic:
                 continue
             claims = [
@@ -203,8 +243,8 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
             ]
             selected.append({
                 "id": r["id"],
-                "title": str(r["title_zh"] or r["title"] or ""),
-                "summary": str(r["summary_zh"] or r["summary"] or ""),
+                "title": title,
+                "summary": summary,
                 "topic": topic,
                 "domain": topic,
                 "category": str(r["category"] or ""),
