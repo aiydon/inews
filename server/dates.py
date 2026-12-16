@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -64,28 +65,50 @@ def _parse_iso(value: Any) -> datetime | None:
     return dt.astimezone(UTC)
 
 
+def canonical_iso(value: Any) -> str:
+    dt = _parse_iso(value)
+    return dt.isoformat(timespec="seconds") if dt else ""
+
+
 def _same_timestamp(a: Any, b: Any) -> bool:
     da, db = _parse_iso(a), _parse_iso(b)
     return da is not None and db is not None and da == db
 
 
-def infer_item_date(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Classify an item's stored dates without mutating legacy rows.
+def date_precision(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if re.search(r"\d{1,2}:\d{2}", text):
+        return "datetime"
+    if re.search(r"(20\d{2})[-/.\u5e74]\d{1,2}[-/.\u6708]\d{1,2}", text):
+        return "date"
+    if re.search(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2}\b", text, re.I):
+        return "date"
+    return "datetime" if _parse_iso(text) else ""
 
-    Explicit provenance columns win. Legacy rows without provenance are treated as
-    reliable unless published_at exactly equals fetched_at, which is the historical
-    fallback pattern and is surfaced as suspect instead of silently trusted.
+
+def infer_item_date(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Classify an item's stored dates consistently with SQL date filtering.
+
+    Explicit provenance wins. Legacy rows are reliable unless a valid
+    published_at normalizes to the same instant as fetched_at (the historical
+    fallback pattern). source_updated_at is retained as update history and does
+    not erase a distinct published_at.
     """
-    published = str(row.get("published_at") or "").strip()
-    fetched = str(row.get("fetched_at") or "").strip()
-    updated = str(row.get("source_updated_at") or "").strip()
+    published_raw = str(row.get("published_at") or "").strip()
+    fetched_raw = str(row.get("fetched_at") or "").strip()
+    updated_raw = str(row.get("source_updated_at") or "").strip()
+    published = canonical_iso(published_raw)
+    fetched = canonical_iso(fetched_raw)
+    updated = canonical_iso(updated_raw)
     status = str(row.get("date_status") or "").strip().lower()
     source = str(row.get("date_source") or "").strip()
     if status not in VALID_DATE_STATUSES:
         status = ""
     if not status:
         if published:
-            if fetched and _same_timestamp(published, fetched):
+            if fetched and published == fetched:
                 status = FALLBACK
                 source = source or "legacy_fetch_fallback"
             else:
@@ -94,6 +117,9 @@ def infer_item_date(row: Mapping[str, Any]) -> dict[str, Any]:
         elif updated:
             status = UPDATED_ONLY
             source = source or "legacy_updated_only"
+        elif published_raw:
+            status = MISSING
+            source = source or "invalid_published_at"
         else:
             status = MISSING
             source = source or "unknown"
@@ -102,35 +128,38 @@ def infer_item_date(row: Mapping[str, Any]) -> dict[str, Any]:
         source = source or "missing_published_value"
     reliable = status == RELIABLE and bool(published)
     return {
-        "published_at": published,
+        "published_at": published_raw,
         "effective_published_at": published if reliable else "",
-        "source_updated_at": updated,
-        "fetched_at": fetched,
+        "source_updated_at": updated_raw,
+        "source_updated_at_effective": updated,
+        "fetched_at": fetched_raw,
+        "fetched_at_effective": fetched,
         "date_status": status,
         "date_source": source,
+        "date_precision": str(row.get("date_precision") or date_precision(published_raw)),
         "date_reliable": reliable,
     }
 
 
 def reliable_date_sql(alias: str = "i") -> str:
-    """SQL expression returning a trustworthy publish timestamp or NULL."""
+    """SQL expression returning a UTC-normalized trustworthy publish timestamp."""
     a = alias
     return f"""CASE
       WHEN COALESCE({a}.published_at,'')='' THEN NULL
       WHEN COALESCE({a}.date_status,'') IN ('missing','updated_only','fallback') THEN NULL
       WHEN COALESCE({a}.date_status,'')=''
-           AND COALESCE({a}.fetched_at,'')!=''
-           AND ({a}.published_at={a}.fetched_at
-                OR COALESCE(NULLIF({a}.source_updated_at,''),'')!='')
+           AND julianday({a}.published_at) IS NOT NULL
+           AND julianday({a}.fetched_at) IS NOT NULL
+           AND julianday({a}.published_at)=julianday({a}.fetched_at)
         THEN NULL
-      ELSE {a}.published_at END"""
+      ELSE strftime('%Y-%m-%dT%H:%M:%S+00:00', {a}.published_at) END"""
 
 
 def aggregate_story_date(items: Sequence[Mapping[str, Any]], first_seen: str = "") -> dict[str, Any]:
     infos = [infer_item_date(it) for it in items]
     reliable = sorted(i["effective_published_at"] for i in infos if i["effective_published_at"])
-    fetched = sorted(i["fetched_at"] for i in infos if i.get("fetched_at"))
-    discovered = fetched[0] if fetched else (first_seen or "")
+    fetched = sorted(i["fetched_at_effective"] for i in infos if i.get("fetched_at_effective"))
+    discovered = fetched[0] if fetched else canonical_iso(first_seen)
     statuses = {i["date_status"] for i in infos}
     if reliable:
         status = RELIABLE
@@ -160,6 +189,9 @@ def aggregate_story_date(items: Sequence[Mapping[str, Any]], first_seen: str = "
 
 def discovery_date_sql(story_alias: str = "s") -> str:
     return (
-        f"COALESCE((SELECT MIN(COALESCE(NULLIF(i.fetched_at,''), {story_alias}.first_seen)) "
-        f"FROM items i WHERE i.story_id={story_alias}.id), {story_alias}.first_seen)"
+        f"COALESCE((SELECT MIN(COALESCE("
+        f"strftime('%Y-%m-%dT%H:%M:%S+00:00', i.fetched_at), "
+        f"strftime('%Y-%m-%dT%H:%M:%S+00:00', {story_alias}.first_seen))) "
+        f"FROM items i WHERE i.story_id={story_alias}.id), "
+        f"strftime('%Y-%m-%dT%H:%M:%S+00:00', {story_alias}.first_seen))"
     )

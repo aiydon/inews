@@ -79,9 +79,9 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 · 官方/研究 | OpenAI、Anthropic Newsroom、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Meta AI / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS |
+| 美国 · 官方/研究 | OpenAI、Anthropic Newsroom、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Meta AI / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS、Runway Dev Changelog、Cursor Changelog、Google Gemini API 发布记录、Hugging Face Transformers Releases、Ollama Releases |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Science、Science News、Quanta、Techmeme、Hacker News、Fortune、ZDNET、Android Authority、MacRumors、The Hollywood Reporter |
-| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
+| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、字节跳动 Seed 博客、智谱 ZCode 更新记录、硅基流动更新公告、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
 | 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像）、Sixth Tone |
 | 中国 · 地区关注 | 地区观察 RSS：山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder、France 24 |
@@ -171,7 +171,8 @@ scripts/          start / stop / status
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算；事件带 `media_count/video_count/cover_url/cover_kind` 摘要字段，不含完整 `media`）
 - `GET /api/feed?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=&sort=` 统一信息流（事件 + GitHub 项目 + 热榜；每条 item 都包含 `kind/title/summary/category/status/importance/confidence/published_at/url/source_names`，事件条目额外带 `media_count/video_count/cover_url/cover_kind` 摘要字段，热榜条目同样带四个零值/空摘要字段；结构体里保留 `story` / `hot` 原始对象且 `story` 内也带相同媒体摘要；GitHub 项目摘要来自 README；热榜历史首次/最近时间和持续次数持久化在 `hot_items`）
 - `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周精简简报（保留旧默认日期和字段；按可信发布日期、领域归类、关键声明、来源、媒体数组，含 GitHub 项目与热榜；每个事件的 `media` 最多 12 项）
-- `GET /api/digest/candidates?date=YYYY-MM-DD&topic=AI&status=verified,mostly&sort=diverse&limit=50&offset=0` 完整选题候选池。默认日期为北京时间昨天，完整窗口内先领域判断、日期可信度过滤、去重、状态统计，再排序分页；返回 `total`、`total_before_pagination`、`count`、`has_more`、事件列表和 `stats`。日期待查用 `mode=date_review` 或 `GET /api/digest/date-review` 按首次发现日读取。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md)。
+- `GET /api/digest/candidates?date=YYYY-MM-DD&topic=AI&status=verified,mostly&sort=diverse&limit=50&offset=0` 完整选题候选池。默认日期为北京时间昨天，完整窗口内先领域判断、核心/边缘相关性过滤、日期可信度过滤、同状态去重、跨标题同公告可逆分组、状态统计，再排序分页；返回 `snapshot_version`、`total`、`total_before_pagination`、`count`、`has_more`、事件列表和分阶段 `stats`。支持 `relevance=core|edge|all`、`view=list`/`light=1`。日期待查用 `mode=date_review` 或 `GET /api/digest/date-review` 按首次发现日读取。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md) 和 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
+- `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单（修正前后独立来源数、建议状态、原因和优先复查标记，不修改数据）
 - `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口、日期可信度、候选分页和输出规范
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值；每项带 `media_count/video_count/cover_url/cover_kind` 摘要，不含完整 `media`）
 - `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用；事件条目带媒体摘要字段）
@@ -188,7 +189,9 @@ scripts/          start / stop / status
 
 - 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
 - 日期的可信度与核实状态分开计算。无可信发布日期的事件不进入候选默认主榜，按首次发现日进入日期待查列表；当前生产快照仅对 8 条 Kimi 旧记录运行了只读预览，未执行批量日期改写。`make date-preview` 可复现预览，`uv run python -m server.date_audit apply` 与 `rollback --run <id>` 可回滚。
-- `make test` 运行离线回归测试；测试覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、跨源重复、同厂商独立事件、稳定排序、空结果、状态隔离和 400 条其他领域前置的 73 条 AI 分页。
+- `make test` 运行离线回归测试（当前 19 项）；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表和日期/身份审计回滚。
+- 历史 verified 的独立来源复核结果当前为 219 条中 71 条建议状态变化；优先复查集 64 条（同源 53、独立 6、无法判定 5）。这些是当前快照的只读诊断，不直接批量改写历史状态。
+- 信源试采、预算影响、迁移与回滚步骤、下游调用示例和七天快照对照见 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 默认监听 `0.0.0.0` 供校园网访问；API 为只读且无鉴权，请勿做公网端口转发。如需公网部署，请在前面加反向代理与访问控制。
 - `data/`、`.env` 已在 `.gitignore` 中；公开仓库前不要把本地数据库、日志、API key 或缓存提交进去。

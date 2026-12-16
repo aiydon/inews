@@ -172,6 +172,44 @@ def _domain_for_title(title: str, term_domains: dict[str, str]) -> str:
     return _domain_for(title, "", [], "", term_domains)
 
 
+def assess_relevance(
+    title: str,
+    summary: str,
+    keywords: list[Any],
+    category: str,
+    term_domains: dict[str, str] | None,
+    topic: str,
+) -> dict[str, Any]:
+    """Return core/edge relevance with explicit hit reasons.
+
+    A generic AI watchlist tag or an incidental background mention in the
+    summary is not enough to make a non-AI story a core AI item.
+    """
+    title_text = (title or "").casefold()
+    summary_text = (summary or "").casefold()
+    values = [str(k).strip() for k in keywords if isinstance(k, str) and str(k).strip()]
+    keyword_domains = {term_domains.get(k, "") for k in values} if term_domains else set()
+    cat = (category or "").strip()
+    if topic != "AI":
+        return {"relevance": "core", "reasons": [f"topic:{topic}"]}
+    reasons: list[str] = []
+    if cat in AI_CATEGORIES:
+        reasons.append(f"category:{cat}")
+    if _has_term(title_text, AI_TERMS):
+        reasons.append("title_ai_term")
+    if "AI" in keyword_domains:
+        reasons.append("ai_domain_keyword")
+    if _has_term(summary_text, AI_TERMS):
+        reasons.append("summary_ai_term")
+    if any(str(k).casefold() in {t.casefold() for t in AI_TERMS} for k in values):
+        reasons.append("generic_ai_tag")
+    if reasons:
+        if "category:" in " ".join(reasons) or "title_ai_term" in reasons:
+            return {"relevance": "core", "reasons": reasons}
+        return {"relevance": "edge", "reasons": reasons}
+    return {"relevance": "none", "reasons": []}
+
+
 def _source_names(raw: str | None) -> list[str]:
     return [x for x in (raw or "").split("|") if x]
 

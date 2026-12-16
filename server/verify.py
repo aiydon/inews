@@ -5,7 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import cluster, db, ingest, llm
+from . import cluster, db, ingest, llm, provenance
 
 SYSTEM = """你是「inews」的事实核查编辑。你的唯一信息来源是用户提供的 source 列表。
 硬性规则：
@@ -57,6 +57,12 @@ SOLO_OFFICIAL_KEYS = frozenset({
     "huggingface",
     "sustech_news",
     "sustech_math",
+    "runway_dev",
+    "cursor_changelog",
+    "seed_blog",
+    "gemini_api_changelog",
+    "zcode_changelog",
+    "siliconflow_updates",
 })
 
 
@@ -80,6 +86,25 @@ def _has_solo_official(conn, sid: int) -> bool:
         (sid, *keys),
     ).fetchone()
     return row is not None
+
+
+def _potential_independent_sources(conn, sid: int) -> int:
+    rows = conn.execute(
+        """SELECT i.*, s.name source_name, s.is_primary src_primary
+           FROM items i LEFT JOIN sources s ON s.key=i.source_key
+           WHERE i.story_id=?""",
+        (sid,),
+    ).fetchall()
+    entries = []
+    for row in rows:
+        item = dict(row)
+        prov = provenance.resolve_item_provenance(item)
+        entries.append({
+            **prov,
+            "item_id": item.get("id"),
+            "is_primary": bool(item.get("src_primary") or item.get("is_primary")),
+        })
+    return len(provenance.independent_origins(entries))
 
 
 def choose_stories(limit: int) -> list[dict[str, Any]]:
@@ -126,9 +151,12 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             ).fetchone() is None
             if pure_github and (r["source_count"] or 0) < 2:
                 continue
+            solo_official = _has_solo_official(conn, r["id"])
             # A solo official post can verify its own announcement. Solo
             # media/repository items still cannot satisfy the cross-source rule, so they are skipped.
-            if (r["source_count"] or 0) < 2 and not _has_solo_official(conn, r["id"]):
+            if (r["source_count"] or 0) < 2 and not solo_official:
+                continue
+            if not solo_official and _potential_independent_sources(conn, r["id"]) < 2:
                 continue
             if r["status"] == "unverified" or (r["n"] >= 2 and not verified_at):
                 out.append(dict(r))
@@ -138,9 +166,6 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             -(s["heat"] or 0),
             s["id"],
         ))
-        if not out:
-            out = [dict(r) for r in rows if not r["verified_at"] and (r["source_count"] or 0) >= 2]
-            out.sort(key=lambda s: (-(s["heat"] or 0), s["id"]))
         return out[:limit]
     finally:
         conn.close()
@@ -188,7 +213,11 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
         "story_title": story["title"],
         "sources": [
             {
-                "index": i, "name": s["source_name"], "url": s["canonical_url"],
+                "index": i, "name": s["source_name"],
+                "url": s["canonical_url"],
+                "original_url": provenance.resolve_item_provenance(s).get("original_url") or "",
+                "publisher": provenance.resolve_item_provenance(s).get("publisher_key") or "",
+                "channel": s["source_key"],
                 "title": s["title"], "published_at": s["published_at"],
                 "is_primary": bool(s["src_primary"]), "text": s["text"],
             }
@@ -217,13 +246,10 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
             all_claims = [{"text": story["title"], "importance": 2, "evidence": []}]
 
         claim_stats: list[dict[str, Any]] = []
+        source_prov = {int(s["id"]): provenance.resolve_item_provenance(s) for s in sources}
         for c in all_claims[:8]:
             importance = int(c.get("importance") or 2)
-            status, conf, domains, primary_n = "unsupported", 20, 0, 0
-            first_party_n = 0
-            detail_ev = []
-            seen_domains: set[str] = set()
-            contradictory_domains: set[str] = set()
+            detail_ev: list[tuple[dict[str, Any], str, bool, bool]] = []
             for ev in (c.get("evidence") or [])[:6]:
                 try:
                     idx = int(ev.get("source"))
@@ -233,46 +259,37 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
                 quote = str(ev.get("quote") or "")[:1200]
                 ok = quote_grounded(quote, (src.get("text") or "") + "\n" + (src.get("title") or ""))
                 supports = bool(ev.get("supports", True))
-                if ok:
-                    seen_domains.add(src["source_key"])
-                    if src["src_primary"]:
-                        primary_n += 1
-                    if src["src_primary"] and src["source_key"] in SOLO_OFFICIAL_KEYS:
-                        first_party_n += 1
-                    if not supports and len(src.get("text") or "") >= 200:
-                        contradictory_domains.add(src["source_key"])
                 detail_ev.append((src, quote, ok, supports))
-            domains = len(seen_domains)
-            contradicted = len(contradictory_domains) >= 2
-            if contradicted:
-                status, conf = "contradicted", 75
-            elif domains >= 2:
-                status, conf = "supported", 88 if primary_n else 78
-            elif domains == 1 and first_party_n >= 1:
-                # First-party announcement: the source is authoritative for
-                # what it says, even when no second outlet repeats it.
-                status, conf = "supported", 82
-            elif domains == 1:
-                status, conf = "partly", 55
-            else:
-                status, conf = "unsupported", 25
             cur = conn.execute(
                 """INSERT INTO claims(story_id,text,importance,status,confidence,
                    support_count,source_count,note,checked_at)
                    VALUES(?,?,?,?,?,?,?,?,?)""",
-                (sid, str(c["text"])[:1000], importance, status, conf,
-                 sum(1 for e in detail_ev if e[2] and e[3]), domains,
+                (sid, str(c["text"])[:1000], importance, "unsupported", 20,
+                 sum(1 for e in detail_ev if e[2] and e[3]), 0,
                  str(c.get("note") or "")[:500], db.now()),
             )
             cid = int(cur.lastrowid)
             for src, quote, ok, supports in detail_ev:
+                prov = source_prov.get(int(src["id"]), {})
                 conn.execute(
                     """INSERT INTO evidence(claim_id,item_id,source_url,source_name,quote,quote_ok,
-                       supports,created_at) VALUES(?,?,?,?,?,?,?,?)""",
+                       supports,origin_url,publisher,publisher_key,origin_key,channel_key,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (cid, src["id"], src["canonical_url"], src["source_name"],
-                     quote[:1500], int(ok), int(supports), db.now()),
+                     quote[:1500], int(ok), int(supports), prov.get("original_url") or "",
+                     prov.get("publisher") or "", prov.get("publisher_key") or "",
+                     prov.get("origin_key") or "", prov.get("channel_key") or "", db.now()),
                 )
-            claim_stats.append({"status": status, "importance": importance, "id": cid})
+            claim_stats.append({"id": cid})
+        refreshed_claims = _refresh_claim_verdicts(conn, sid)
+        for stat in claim_stats:
+            item = next((x for x in refreshed_claims if x["id"] == stat["id"]), None)
+            if item:
+                stat.update({"status": item["status"], "importance": int(
+                    next((r["importance"] for r in conn.execute(
+                        "SELECT importance FROM claims WHERE id=?", (stat["id"],)
+                    ).fetchall()), 1)
+                )})
 
         verdict = evaluate_story(conn, sid)
         status = verdict["status"]
@@ -295,9 +312,12 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
         conn.execute(
             """UPDATE stories SET title=?,summary=?,title_zh='',summary_zh='',translated_at=NULL,
                category=?,status=?,confidence=?,wash_risk=?,
-               wash_detail=?,keywords_json=?,verified_at=?,cost_cny=cost_cny+? WHERE id=?""",
+               wash_detail=?,keywords_json=?,verified_at=?,cost_cny=cost_cny+?,
+               independent_source_count=?,verification_reason=?,verification_kind=? WHERE id=?""",
             (title, summary, category, status, confidence, wash_risk, wash_detail,
-             json.dumps(kws, ensure_ascii=False), db.now(), max(0.0, cost_after - cost_before), sid),
+             json.dumps(kws, ensure_ascii=False), db.now(), max(0.0, cost_after - cost_before),
+             int(verdict.get("independent_sources") or 0), str(verdict.get("reason") or ""),
+             str(verdict.get("verification_kind") or ""), sid),
         )
         conn.commit()
         return {"ok": True, "story_id": sid, "status": status, "claims": len(claim_stats),
@@ -306,74 +326,196 @@ async def verify_story(story: dict[str, Any]) -> dict[str, Any]:
         conn.close()
 
 
-def evaluate_story(conn, sid: int) -> dict[str, Any]:
-    """Apply the deterministic verdict to already stored claims/evidence.
+OFFICIAL_PUBLISHERS = frozenset({
+    provenance.SOURCE_PUBLISHER.get(k, k) for k in SOLO_OFFICIAL_KEYS
+}) | frozenset(SOLO_OFFICIAL_KEYS)
 
-    Kept separate from the LLM call so rule changes can be replayed over the
-    archive without paying for another verification pass.
-    """
+
+def _evidence_provenance(conn, claim_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """SELECT e.id eid, e.item_id, e.source_url e_source_url, e.source_name e_source_name,
+                  e.quote, e.quote_ok, e.supports, e.origin_url e_origin_url,
+                  e.publisher e_publisher, e.publisher_key e_publisher_key,
+                  e.origin_key e_origin_key, e.channel_key e_channel_key,
+                  i.id iid, i.source_key, i.url, i.canonical_url, i.original_url,
+                  i.publisher, i.publisher_key, i.origin_key, i.raw, i.author, i.story_id,
+                  s.name s_name, s.is_primary s_primary
+           FROM evidence e
+           LEFT JOIN items i ON i.id=e.item_id
+           LEFT JOIN sources s ON s.key=i.source_key
+           WHERE e.claim_id=? ORDER BY e.id""",
+        (claim_id,),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        item = {
+            "source_key": d.get("source_key") or d.get("e_channel_key") or "",
+            "url": d.get("url") or "",
+            "canonical_url": d.get("canonical_url") or "",
+            "original_url": d.get("original_url") or d.get("e_origin_url") or "",
+            "publisher": d.get("publisher") or d.get("e_publisher") or d.get("e_source_name") or "",
+            "publisher_key": d.get("publisher_key") or d.get("e_publisher_key") or "",
+            "origin_key": d.get("origin_key") or d.get("e_origin_key") or "",
+            "raw": d.get("raw") or "",
+            "author": d.get("author") or "",
+            "source_name": d.get("s_name") or d.get("e_source_name") or "",
+            "src_primary": d.get("s_primary"),
+        }
+        prov = provenance.resolve_item_provenance(item)
+        original_url = prov.get("original_url") or d.get("e_origin_url") or ""
+        publisher_key = prov.get("publisher_key") or d.get("e_publisher_key") or ""
+        origin_key = prov.get("origin_key") or d.get("e_origin_key") or ""
+        channel_key = prov.get("channel_key") or d.get("e_channel_key") or d.get("source_key") or ""
+        source_name = d.get("s_name") or d.get("e_source_name") or channel_key
+        is_primary = bool(d.get("s_primary")) or publisher_key in OFFICIAL_PUBLISHERS
+        out.append({
+            "evidence_id": int(d.get("eid") or 0),
+            "item_id": d.get("item_id") or d.get("iid"),
+            "story_id": d.get("story_id"),
+            "channel_key": channel_key,
+            "source_key": d.get("source_key") or channel_key,
+            "source_name": source_name,
+            "source_url": d.get("e_source_url") or original_url or "",
+            "original_url": original_url,
+            "publisher": d.get("publisher") or d.get("e_publisher") or source_name,
+            "publisher_key": publisher_key,
+            "origin_key": origin_key,
+            "known": bool(origin_key and publisher_key),
+            "is_primary": is_primary,
+            "quote": d.get("quote") or "",
+            "quote_ok": bool(d.get("quote_ok")),
+            "supports": bool(d.get("supports")),
+        })
+    return out
+
+
+def _assess_claim_evidence(conn, claim_id: int) -> dict[str, Any]:
+    evidence = _evidence_provenance(conn, claim_id)
+    supporting = [e for e in evidence if e["quote_ok"] and e["supports"]]
+    contradicting = [e for e in evidence if e["quote_ok"] and not e["supports"]]
+    independent_support = provenance.independent_origins(supporting)
+    independent_contradiction = provenance.independent_origins(contradicting)
+    channel_keys = sorted({e["channel_key"] for e in supporting if e["channel_key"]})
+    official_support = [e for e in independent_support if e["is_primary"]]
+    non_official_support = [e for e in independent_support if not e["is_primary"]]
+    indep_n = len(independent_support)
+    contra_n = len(independent_contradiction)
+    if contra_n >= 2:
+        status, confidence = "contradicted", 75
+        reason = f"contradicted: {contra_n} independent origins explicitly dispute this claim"
+    elif indep_n >= 2:
+        status, confidence = "supported", 88 if official_support else 78
+        reason = f"supported: {indep_n} independent supporting origins"
+    elif indep_n == 1 and official_support:
+        status, confidence = "supported", 82
+        reason = "supported: single first-party official statement; official self-report"
+    elif indep_n == 1:
+        status, confidence = "partly", 55
+        reason = "partly: only one independent origin supports this claim"
+    else:
+        status, confidence = "unsupported", 25
+        if supporting:
+            reason = "unsupported: supporting evidence shares origin or publisher, or provenance unknown"
+        elif contradicting:
+            reason = "unsupported: only contradicting or non-supporting quotes"
+        else:
+            reason = "unsupported: no quote-grounded supporting evidence"
+    return {
+        "status": status,
+        "confidence": confidence,
+        "support_count": len(supporting),
+        "source_count": len(channel_keys),
+        "independent_support_count": indep_n,
+        "contradiction_count": contra_n,
+        "support_origins": independent_support,
+        "official_count": len(official_support),
+        "non_official_count": len(non_official_support),
+        "official_only": bool(official_support and not non_official_support),
+        "reason": reason,
+    }
+
+
+def _refresh_claim_verdicts(conn, sid: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id,status,importance FROM claims WHERE story_id=? ORDER BY id", (sid,)
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        assessment = _assess_claim_evidence(conn, int(row["id"]))
+        conn.execute(
+            """UPDATE claims SET status=?,confidence=?,support_count=?,source_count=?,
+               independent_support_count=?,support_origins_json=?,contradiction_count=?,
+               reason=? WHERE id=?""",
+            (assessment["status"], assessment["confidence"], assessment["support_count"],
+             assessment["source_count"], assessment["independent_support_count"],
+             json.dumps(assessment["support_origins"], ensure_ascii=False),
+             assessment["contradiction_count"], assessment["reason"], int(row["id"])),
+        )
+        out.append({"id": int(row["id"]), "importance": int(row["importance"]), **assessment})
+    return out
+
+
+def evaluate_story(conn, sid: int) -> dict[str, Any]:
+    """Apply the deterministic evidence rule consistently across all callers."""
     rows = conn.execute(
         "SELECT id,status,importance FROM claims WHERE story_id=? ORDER BY id", (sid,)
     ).fetchall()
     if not rows:
         return {"status": "unverified", "confidence": 12, "domains": 0,
-                "grounded": 0, "supported": 0, "ratio": 0.0}
-
-    total_w = sum(c["importance"] for c in rows) or 1
-    supported_w = sum(c["importance"] for c in rows if c["status"] == "supported")
-    n_supported = sum(1 for c in rows if c["status"] == "supported")
-    disputed = any(c["status"] == "contradicted" for c in rows)
+                "grounded": 0, "supported": 0, "ratio": 0.0,
+                "independent_sources": 0, "reason": "no_claims",
+                "verification_kind": "", "claims": []}
+    assessments = [
+        {"id": int(c["id"]), "importance": int(c["importance"]),
+         **_assess_claim_evidence(conn, int(c["id"]))}
+        for c in rows
+    ]
+    total_w = sum(c["importance"] for c in assessments) or 1
+    supported_rows = [c for c in assessments if c["status"] == "supported"]
+    supported_w = sum(c["importance"] for c in supported_rows)
+    n_supported = len(supported_rows)
+    partly_rows = [c for c in assessments if c["status"] == "partly"]
+    qualified_w = supported_w + sum(c["importance"] for c in partly_rows)
+    qualified_ratio = qualified_w / total_w
+    disputed = any(c["status"] == "contradicted" for c in assessments)
     ratio = supported_w / total_w
-
-    grounded_ev = 0
-    primary_grounded = 0
-    domains: set[str] = set()
-    for c in rows:
-        ev = conn.execute(
-            """SELECT e.quote_ok,e.supports,COALESCE(s.key,e.source_name) domain,s.is_primary
-               FROM evidence e
-               LEFT JOIN items i ON i.id=e.item_id
-               LEFT JOIN sources s ON s.key=i.source_key
-               WHERE e.claim_id=? AND e.quote_ok=1""",
-            (c["id"],),
-        ).fetchall()
-        for e in ev:
-            if e["domain"]:
-                domains.add(e["domain"])
-            if e["supports"]:
-                grounded_ev += 1
-                if e["is_primary"]:
-                    primary_grounded += 1
-
-    has_primary = conn.execute(
-        """SELECT 1 FROM items i JOIN sources s ON s.key=i.source_key
-           WHERE i.story_id=? AND s.is_primary=1 LIMIT 1""",
-        (sid,),
-    ).fetchone() is not None
-    solo_official = len(domains) == 1 and next(iter(domains)) in SOLO_OFFICIAL_KEYS
+    qualified_rows = [*supported_rows, *partly_rows]
+    max_independent = max((c["independent_support_count"] for c in qualified_rows), default=0)
+    grounded_ev = sum(c["support_count"] for c in assessments)
+    supporting_channels = {
+        str(origin.get("channel_key") or "")
+        for c in assessments for origin in c["support_origins"]
+        if origin.get("channel_key")
+    }
+    any_official = any(c["official_count"] >= 1 for c in qualified_rows)
+    any_non_official = any(c["non_official_count"] >= 1 for c in qualified_rows)
+    solo_official = bool(any_official and max_independent <= 1 and not any_non_official)
 
     if disputed:
         status = "disputed"
-    elif n_supported >= 1 and len(domains) >= 2 and has_primary and ratio >= 0.3:
+        kind = "conflict"
+    elif n_supported >= 1 and max_independent >= 2 and ratio >= 0.3:
         status = "verified"
-    elif n_supported >= 2 and len(domains) >= 3 and ratio >= 0.5:
+        kind = "independent_verification"
+    elif solo_official and n_supported >= 1 and ratio >= 0.5:
         status = "verified"
-    # Two independent outlets quoting the same fact is enough without a
-    # first-party source; requiring three made most corroborated stories stall.
-    elif n_supported >= 2 and len(domains) >= 2 and ratio >= 0.5:
-        status = "verified"
-    # A first-party announcement is authoritative for what the company says.
-    elif solo_official and n_supported >= 1 and primary_grounded >= 1 and ratio >= 0.5:
-        status = "verified"
+        kind = "official_self_report"
     elif n_supported >= 1 and ratio >= 0.2:
         status = "mostly"
-    elif len(domains) >= 2 and grounded_ev >= 2:
+        kind = "single_origin"
+    elif partly_rows and qualified_ratio >= 0.2:
         status = "mostly"
+        kind = "single_origin"
+    elif len(supporting_channels) >= 2 and grounded_ev >= 2:
+        status = "mostly"
+        kind = "single_origin"
     else:
         status = "unverified"
+        kind = ""
 
     wash_risk, _ = cluster.detect_wash(sid)
-    confidence = int(round(45 * ratio + 12 * min(len(domains), 4)
+    confidence = int(round(45 * ratio + 12 * min(max_independent, 4)
                            + (8 if wash_risk == "low" else 0)
                            - (12 if wash_risk == "high" else 0)))
     confidence = max(5, min(96, confidence))
@@ -383,8 +525,22 @@ def evaluate_story(conn, sid: int) -> dict[str, Any]:
         confidence = max(confidence, 45)
     elif status == "disputed":
         confidence = max(confidence, 35)
-    return {"status": status, "confidence": confidence, "domains": len(domains),
-            "grounded": grounded_ev, "supported": n_supported, "ratio": ratio}
+    reason = (
+        f"{status}: supported={n_supported}/{len(assessments)}, "
+        f"max_independent={max_independent}, ratio={ratio:.2f}, kind={kind or 'none'}"
+    )
+    return {
+        "status": status,
+        "confidence": confidence,
+        "domains": len(supporting_channels),
+        "grounded": grounded_ev,
+        "supported": n_supported,
+        "ratio": round(ratio, 4),
+        "independent_sources": max_independent,
+        "reason": reason,
+        "verification_kind": kind,
+        "claims": assessments,
+    }
 
 
 def promote_verdicts() -> dict[str, int]:
@@ -403,8 +559,10 @@ def promote_verdicts() -> dict[str, int]:
                 continue
             conn.execute(
                 """UPDATE stories SET status='verified',confidence=MAX(confidence,?),
-                   verified_at=COALESCE(verified_at,?) WHERE id=?""",
-                (verdict["confidence"], db.now(), r["id"]),
+                   verified_at=COALESCE(verified_at,?), independent_source_count=?,
+                   verification_reason=?, verification_kind=? WHERE id=?""",
+                (verdict["confidence"], db.now(), verdict["independent_sources"],
+                 verdict["reason"], verdict["verification_kind"], r["id"]),
             )
             promoted.append((r["id"], r["status"]))
         conn.commit()

@@ -67,9 +67,20 @@ CREATE TABLE IF NOT EXISTS items (
   media_attempts INTEGER NOT NULL DEFAULT 0,
   date_status TEXT DEFAULT '',
   date_source TEXT DEFAULT '',
-  source_updated_at TEXT DEFAULT ''
+  source_updated_at TEXT DEFAULT '',
+  original_url TEXT DEFAULT '',
+  publisher TEXT DEFAULT '',
+  publisher_key TEXT DEFAULT '',
+  origin_key TEXT DEFAULT '',
+  raw_url TEXT DEFAULT '',
+  request_url TEXT DEFAULT '',
+  item_key TEXT DEFAULT '',
+  section_anchor TEXT DEFAULT '',
+  date_precision TEXT DEFAULT '',
+  published_at_raw TEXT DEFAULT '',
+  source_discovered_at TEXT DEFAULT ''
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_items_url ON items(canonical_url);
+CREATE INDEX IF NOT EXISTS idx_items_canonical_url ON items(canonical_url);
 CREATE INDEX IF NOT EXISTS idx_items_story ON items(story_id);
 CREATE INDEX IF NOT EXISTS idx_items_pub ON items(published_at);
 
@@ -125,7 +136,10 @@ CREATE TABLE IF NOT EXISTS stories (
   first_published_at TEXT DEFAULT '',
   updated_at TEXT NOT NULL,
   verified_at TEXT,
-  translated_at TEXT
+  translated_at TEXT,
+  independent_source_count INTEGER NOT NULL DEFAULT 0,
+  verification_reason TEXT DEFAULT '',
+  verification_kind TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_stories_updated ON stories(updated_at);
 
@@ -138,6 +152,10 @@ CREATE TABLE IF NOT EXISTS claims (
   confidence INTEGER NOT NULL DEFAULT 30,
   support_count INTEGER NOT NULL DEFAULT 0,
   source_count INTEGER NOT NULL DEFAULT 0,
+  independent_support_count INTEGER NOT NULL DEFAULT 0,
+  support_origins_json TEXT DEFAULT '[]',
+  contradiction_count INTEGER NOT NULL DEFAULT 0,
+  reason TEXT DEFAULT '',
   note TEXT DEFAULT '',
   checked_at TEXT
 );
@@ -152,6 +170,11 @@ CREATE TABLE IF NOT EXISTS evidence (
   quote TEXT DEFAULT '',
   quote_ok INTEGER NOT NULL DEFAULT 0,
   supports INTEGER NOT NULL DEFAULT 1,
+  origin_url TEXT DEFAULT '',
+  publisher TEXT DEFAULT '',
+  publisher_key TEXT DEFAULT '',
+  origin_key TEXT DEFAULT '',
+  channel_key TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_evidence_claim ON evidence(claim_id);
@@ -554,11 +577,57 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "openai", "name": "OpenAI News", "kind": "rss", "url": "https://openai.com/news/rss.xml",
         "home": "https://openai.com/news", "lang": "en", "is_primary": 1, "weight": 1.0,
     },
-    {
-        "key": "anthropic_news", "name": "Anthropic Newsroom", "kind": "html_links",
-        "url": "https://www.anthropic.com/news", "home": "https://www.anthropic.com/news",
-        "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 12,
-    },
+ {
+ "key": "anthropic_news", "name": "Anthropic Newsroom", "kind": "html_links",
+ "url": "https://www.anthropic.com/news", "home": "https://www.anthropic.com/news",
+ "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 12,
+ },
+ {
+ "key": "runway_dev", "name": "Runway Dev Changelog", "kind": "rss",
+ "url": "https://docs.dev.runwayml.com/changelog.xml",
+ "home": "https://docs.dev.runwayml.com/changelog/", "lang": "en", "is_primary": 1,
+ "weight": 0.8, "topic": "AI", "max_items": 25,
+ },
+ {
+ "key": "cursor_changelog", "name": "Cursor Changelog", "kind": "rss",
+ "url": "https://cursor.com/changelog/rss.xml",
+ "home": "https://cursor.com/changelog", "lang": "en", "is_primary": 1,
+ "weight": 0.7, "topic": "AI", "max_items": 30,
+ },
+ {
+ "key": "seed_blog", "name": "字节跳动 Seed 博客", "kind": "html_links",
+ "url": "https://seed.bytedance.com/zh/", "home": "https://seed.bytedance.com/zh/",
+ "lang": "zh", "is_primary": 1, "weight": 0.85, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "gemini_api_changelog", "name": "Google Gemini API 更新记录", "kind": "gemini_changelog",
+ "url": "https://aistudio.google.com/docs/changelog",
+ "home": "https://aistudio.google.com/docs/changelog", "lang": "en", "is_primary": 1,
+ "weight": 0.85, "topic": "AI", "max_items": 40,
+ },
+ {
+ "key": "zcode_changelog", "name": "智谱 ZCode 版本记录", "kind": "zcode_changelog",
+ "url": "https://zcode.z.ai/en/changelog", "home": "https://zcode.z.ai/en/changelog",
+ "lang": "en", "is_primary": 1, "weight": 0.7, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "siliconflow_updates", "name": "硅基流动更新公告", "kind": "siliconflow_updates",
+ "url": "https://docs.siliconflow.cn/docs/release-notes/overview",
+ "home": "https://docs.siliconflow.cn/docs/release-notes/overview", "lang": "zh",
+ "is_primary": 1, "weight": 0.75, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "ollama_releases", "name": "Ollama Releases", "kind": "github_releases",
+ "url": "https://api.github.com/repos/ollama/ollama/releases?per_page=30",
+ "home": "https://github.com/ollama/ollama/releases", "lang": "en", "is_primary": 0,
+ "weight": 0.55, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "transformers_releases", "name": "Transformers Releases", "kind": "github_releases",
+ "url": "https://api.github.com/repos/huggingface/transformers/releases?per_page=30",
+ "home": "https://github.com/huggingface/transformers/releases", "lang": "en",
+ "is_primary": 0, "weight": 0.55, "topic": "AI", "max_items": 20,
+ },
     {
         "key": "google_ai", "name": "Google · The Keyword AI", "kind": "rss",
         "url": "https://blog.google/technology/ai/rss/",
@@ -972,7 +1041,9 @@ SOURCE_COUNTRY = {
     "qbitai": "CN", "aihot": "CN", "aihot_all": "CN", "aihot_hot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
     "ifanr": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
-    "anthropic_news": "US",
+    "anthropic_news": "US", "runway_dev": "US", "cursor_changelog": "US",
+ "seed_blog": "CN", "gemini_api_changelog": "US", "zcode_changelog": "CN",
+ "siliconflow_updates": "CN", "ollama_releases": "US", "transformers_releases": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",
     "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US",
     "huggingface": "US",
@@ -1135,6 +1206,32 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE items ADD COLUMN date_source TEXT DEFAULT ''")
     if "source_updated_at" not in icols:
         conn.execute("ALTER TABLE items ADD COLUMN source_updated_at TEXT DEFAULT ''")
+    for col, ddl in (
+        ("original_url", "TEXT DEFAULT ''"),
+        ("publisher", "TEXT DEFAULT ''"),
+        ("publisher_key", "TEXT DEFAULT ''"),
+        ("origin_key", "TEXT DEFAULT ''"),
+        ("raw_url", "TEXT DEFAULT ''"),
+        ("request_url", "TEXT DEFAULT ''"),
+        ("item_key", "TEXT DEFAULT ''"),
+        ("section_anchor", "TEXT DEFAULT ''"),
+        ("date_precision", "TEXT DEFAULT ''"),
+        ("published_at_raw", "TEXT DEFAULT ''"),
+        ("source_discovered_at", "TEXT DEFAULT ''"),
+    ):
+        if col not in icols:
+            conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
+    # Existing databases had a global unique index on canonical_url; changelog
+    # entries legitimately share one page URL with different stable identities.
+    conn.execute("DROP INDEX IF EXISTS idx_items_url")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_items_canonical_url ON items(canonical_url)")
+    conn.execute(
+        """UPDATE items SET item_key = source_key || ':url:' || canonical_url
+           WHERE COALESCE(item_key,'')='' AND COALESCE(canonical_url,'')!=''"""
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_items_item_key ON items(item_key) WHERE item_key != ''"
+    )
     mcols = {r[1] for r in conn.execute("PRAGMA table_info(media)")}
     if "duration" not in mcols:
         conn.execute("ALTER TABLE media ADD COLUMN duration REAL DEFAULT 0")
@@ -1154,6 +1251,32 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE stories ADD COLUMN summary_zh TEXT DEFAULT ''")
     if "translated_at" not in scols:
         conn.execute("ALTER TABLE stories ADD COLUMN translated_at TEXT")
+    for col, ddl in (
+        ("independent_source_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("verification_reason", "TEXT DEFAULT ''"),
+        ("verification_kind", "TEXT DEFAULT ''"),
+    ):
+        if col not in scols:
+            conn.execute(f"ALTER TABLE stories ADD COLUMN {col} {ddl}")
+    ccols = {r[1] for r in conn.execute("PRAGMA table_info(claims)")}
+    for col, ddl in (
+        ("independent_support_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("support_origins_json", "TEXT DEFAULT '[]'"),
+        ("contradiction_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("reason", "TEXT DEFAULT ''"),
+    ):
+        if col not in ccols:
+            conn.execute(f"ALTER TABLE claims ADD COLUMN {col} {ddl}")
+    ecols = {r[1] for r in conn.execute("PRAGMA table_info(evidence)")}
+    for col, ddl in (
+        ("origin_url", "TEXT DEFAULT ''"),
+        ("publisher", "TEXT DEFAULT ''"),
+        ("publisher_key", "TEXT DEFAULT ''"),
+        ("origin_key", "TEXT DEFAULT ''"),
+        ("channel_key", "TEXT DEFAULT ''"),
+    ):
+        if col not in ecols:
+            conn.execute(f"ALTER TABLE evidence ADD COLUMN {col} {ddl}")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_stories_first_published ON stories(first_published_at)"
     )
@@ -1166,9 +1289,11 @@ def seed(conn: sqlite3.Connection) -> None:
                 WHEN COALESCE(i.published_at,'')='' THEN NULL
                 WHEN COALESCE(i.date_status,'') IN ('missing','updated_only','fallback') THEN NULL
                 WHEN COALESCE(i.date_status,'')=''
-                     AND COALESCE(i.fetched_at,'')!=''
-                     AND i.published_at=i.fetched_at THEN NULL
-                ELSE i.published_at END)
+                     AND julianday(i.published_at) IS NOT NULL
+                     AND julianday(i.fetched_at) IS NOT NULL
+                     AND julianday(i.published_at)=julianday(i.fetched_at) THEN NULL
+                WHEN julianday(i.published_at) IS NULL THEN NULL
+                ELSE strftime('%Y-%m-%dT%H:%M:%S+00:00', i.published_at) END)
               FROM items i WHERE i.story_id=stories.id), '')
            WHERE COALESCE(first_published_at,'')=''"""
     )
@@ -1236,6 +1361,22 @@ def meta_set(conn: sqlite3.Connection, key: str, value: str) -> None:
         "INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (key, value)
     )
     conn.commit()
+
+
+def snapshot_version(conn: sqlite3.Connection) -> str:
+    """Deterministic data version: stable across read-only requests, changes on writes."""
+    parts: list[str] = []
+    for sql in (
+        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(updated_at),'') FROM stories",
+        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(fetched_at),'') FROM items",
+        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(checked_at),'') FROM claims",
+        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(created_at),'') FROM evidence",
+        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(updated_at),'') FROM media",
+    ):
+        row = conn.execute(sql).fetchone()
+        parts.append(str(row[0]) if row and row[0] is not None else "")
+    digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+    return f"dv-{digest}"
 
 
 def total_cost(conn: sqlite3.Connection) -> float:

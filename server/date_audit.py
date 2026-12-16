@@ -21,11 +21,12 @@ def preview(conn) -> dict[str, Any]:
            WHERE COALESCE(i.date_status,'')=''
              AND COALESCE(i.published_at,'')!=''
              AND COALESCE(i.fetched_at,'')!=''
-             AND i.published_at=i.fetched_at
            ORDER BY i.id"""
     ).fetchall()
     proposals = []
     for r in rows:
+        if dates.infer_item_date(dict(r))["date_status"] != dates.FALLBACK:
+            continue
         proposals.append({
             "item_id": int(r["id"]),
             "story_id": r["story_id"],
@@ -42,7 +43,7 @@ def preview(conn) -> dict[str, Any]:
                 "date_status": {"old": "", "new": dates.FALLBACK},
                 "date_source": {"old": "", "new": "legacy_fetch_fallback"},
             },
-            "reason": "published_at equals fetched_at; no explicit publish provenance, so treat as fetch-time fallback and keep raw record unchanged",
+            "reason": "published_at normalizes to fetched_at; no explicit publish provenance, so treat as fetch-time fallback and keep raw record unchanged",
         })
     stories = sorted({int(p["story_id"]) for p in proposals if isinstance(p["story_id"], int)})
     by_source = Counter(str(p["source_key"]) for p in proposals)
@@ -120,12 +121,12 @@ def rollback(conn, run_id: str) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     command = args[0] if args else "preview"
-    db.init_db()
     conn = db.connect()
     try:
         if command == "preview":
             result = preview(conn)
         elif command == "apply":
+            db.seed(conn)
             result = apply(conn)
         elif command == "rollback":
             run_id = ""

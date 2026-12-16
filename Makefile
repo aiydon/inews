@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build start stop restart status logs run-once typecheck test check backfill-media audit-media download-videos date-preview date-apply clean
+.PHONY: help setup build start stop restart status logs run-once typecheck test check backfill-media audit-media download-videos date-preview date-apply identity-preview evidence-preview clean
 
 help:
 	@echo "inews"
@@ -16,7 +16,9 @@ help:
 	@echo "  make check     类型检查 + Python 编译检查"
 	@echo "  make test      离线回归测试"
 	@echo "  make date-preview  日期待查只读预览"
-	@echo "  make date-apply    应用日期待查元数据回填(写入审计表)"
+	@echo " make date-apply 应用日期待查元数据回填(写入审计表)"
+	@echo " make identity-preview 更新日志唯一索引迁移预览"
+	@echo " make evidence-preview 历史 verified 独立来源只读复核"
 	@echo "  make download-videos  补下载待处理的本地视频"
 	@echo "  make audit-media       重新校验媒体质量"
 
@@ -67,6 +69,12 @@ date-preview:
 
 date-apply:
 	uv run python -m server.date_audit apply
+
+identity-preview:
+	uv run python -m server.identity_audit --json
+
+evidence-preview:
+	uv run python -m server.evidence_audit --json
 
 check: typecheck
 	uv run python -m compileall -q server

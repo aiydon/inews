@@ -8,7 +8,19 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent_prompt, candidates, config, dates, db, digest, geo, wordcloud
+from . import (
+    agent_prompt,
+    candidates,
+    config,
+    dates,
+    db,
+    digest,
+    evidence_audit,
+    geo,
+    provenance,
+    verify,
+    wordcloud,
+)
 from . import media as media_mod
 
 app = FastAPI(title="inews", docs_url=None, redoc_url=None)
@@ -460,11 +472,15 @@ def digest_candidates_view(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     mode: str = "published",
+    relevance: str | None = None,
+    view: str | None = "full",
+    light: int = 0,
 ) -> dict[str, Any]:
     try:
         return candidates.build_candidates(
             date=date, topic=topic, status=status, sort=sort,
-            limit=limit, offset=offset, mode=mode,
+            limit=limit, offset=offset, mode=mode, relevance=relevance,
+            view="list" if light else view,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
@@ -478,11 +494,12 @@ def digest_date_review_view(
     sort: str | None = "importance",
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    view: str | None = "full",
 ) -> dict[str, Any]:
     try:
         return candidates.build_candidates(
             date=date, topic=topic, status=status, sort=sort,
-            limit=limit, offset=offset, mode="date_review",
+            limit=limit, offset=offset, mode="date_review", view=view,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
@@ -506,28 +523,51 @@ def story_detail(sid: int) -> dict[str, Any]:
         story = _story(r)
         media_mod.attach_media_summaries(conn, [story])
         story["media"] = media_mod.story_media(conn, sid, max_items=24)
-        claims = []
-        for c in conn.execute(
-            "SELECT * FROM claims WHERE story_id=? ORDER BY importance DESC, id", (sid,)
-        ):
-            cd = dict(c)
-            cd["evidence"] = [dict(e) for e in conn.execute(
-                "SELECT * FROM evidence WHERE claim_id=? ORDER BY quote_ok DESC, supports DESC", (c["id"],))]
-            claims.append(cd)
         items = [dict(x) for x in conn.execute(
             """SELECT i.*, s.name source_name, s.weight, s.is_primary src_primary, s.home source_home
                FROM items i JOIN sources s ON s.key=i.source_key WHERE i.story_id=?
                ORDER BY s.is_primary DESC, s.weight DESC, i.published_at DESC, i.id""", (sid,))]
+        item_by_id = {int(it["id"]): it for it in items if it.get("id")}
         for it in items:
             if len(it.get("content") or "") > 900:
                 it["content"] = it["content"][:900]
             inferred = dates.infer_item_date(it)
+            prov = provenance.resolve_item_provenance(it)
             it["date_reliable"] = inferred["date_reliable"]
             it["effective_published_at"] = inferred["effective_published_at"]
             if not it.get("date_status"):
                 it["date_status"] = inferred["date_status"]
             if not it.get("date_source"):
                 it["date_source"] = inferred["date_source"]
+            it.update({
+                "original_url": prov["original_url"],
+                "aggregate_url": prov["aggregate_url"],
+                "origin_key": prov["origin_key"],
+                "publisher": prov["publisher"],
+                "publisher_key": prov["publisher_key"],
+                "channel_key": prov["channel_key"],
+                "provenance_known": prov["known"],
+            })
+        claims = []
+        for c in conn.execute(
+            "SELECT * FROM claims WHERE story_id=? ORDER BY importance DESC, id", (sid,)
+        ):
+            cd = dict(c)
+            ev_rows = []
+            for e in conn.execute(
+                "SELECT * FROM evidence WHERE claim_id=? ORDER BY quote_ok DESC, supports DESC",
+                (c["id"],),
+            ):
+                ed = dict(e)
+                item = item_by_id.get(int(ed.get("item_id") or 0), {})
+                ed["story_id"] = sid
+                ed["original_url"] = ed.get("original_url") or item.get("original_url") or ""
+                ed["publisher_key"] = ed.get("publisher_key") or item.get("publisher_key") or ""
+                ed["origin_key"] = ed.get("origin_key") or item.get("origin_key") or ""
+                ed["channel_key"] = ed.get("channel_key") or item.get("source_key") or ""
+                ev_rows.append(ed)
+            cd["evidence"] = ev_rows
+            claims.append(cd)
         story_date = dates.aggregate_story_date(items, str(story.get("first_seen") or ""))
         story["date_status"] = story_date["date_status"]
         story["date_source"] = story_date["date_source"]
@@ -536,6 +576,26 @@ def story_detail(sid: int) -> dict[str, Any]:
             datetime.fromisoformat(story_date["first_seen"].replace("Z", "+00:00"))
         ).date().isoformat() if story_date["first_seen"] else ""
         story["date_basis"] = story_date
+        verdict = verify.evaluate_story(conn, sid)
+        story["independent_source_count"] = int(verdict.get("independent_sources") or 0)
+        story["verification_reason"] = str(verdict.get("reason") or "")
+        story["verification_kind"] = str(verdict.get("verification_kind") or "")
+        story["evaluated_status"] = str(verdict.get("status") or "")
+        story["verification_review_required"] = bool(
+            verdict.get("status") not in {None, ""}
+            and story.get("status") not in {"unverified"}
+            and verdict.get("status") != story.get("status")
+        )
+        story["verification_suggestion"] = (
+            verdict.get("status") if story["verification_review_required"] else None
+        )
+        merged_ids = [int(x["merged_story_id"]) for x in conn.execute(
+            "SELECT merged_story_id FROM story_merges WHERE target_story_id=? ORDER BY merged_story_id",
+            (sid,),
+        )]
+        story["merged_story_ids"] = merged_ids
+        story["member_ids"] = sorted({int(sid), *merged_ids})
+        story["snapshot_version"] = db.snapshot_version(conn)
         repos = []
         for x in conn.execute("SELECT * FROM repo_checks WHERE story_id=? ORDER BY id", (sid,)):
             rd = dict(x)
@@ -552,6 +612,12 @@ def story_detail(sid: int) -> dict[str, Any]:
         return story
     finally:
         conn.close()
+
+
+@app.get("/api/audit/evidence")
+def evidence_audit_view() -> dict[str, Any]:
+    """Read-only independent-source review list for historical stories."""
+    return evidence_audit.review_verified()
 
 
 @app.get("/api/cost")

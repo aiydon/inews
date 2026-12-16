@@ -8,7 +8,7 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import urljoin, urlparse
 
 import feedparser
 import httpx
@@ -16,7 +16,7 @@ import trafilatura
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from . import config, dates, db
+from . import config, dates, db, provenance
 from . import media as media_mod
 
 TRACKING = {
@@ -45,6 +45,7 @@ HTML_LINK_PATHS = {
     "kimi_blog": ("/blog/",),
     "minimax_blog": ("/blog/", "/news/"),
     "anthropic_news": ("/news/",),
+    "seed_blog": ("/zh/blog/",),
     "zhidx": ("/p/",),
     "sustech_news": ("/html/",),
     "sustech_math": ("/news/",),
@@ -159,15 +160,7 @@ def fingerprint(t: str) -> str:
 
 
 def canonical_url(u: str) -> str:
-    try:
-        p = urlparse(u.strip())
-        if not p.scheme:
-            return u.strip()
-        q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=False) if k.lower() not in TRACKING]
-        path = p.path.rstrip("/") or "/"
-        return urlunparse((p.scheme, p.netloc.lower(), path, "", urlencode(q), ""))
-    except Exception:
-        return u.strip()
+    return provenance.canonical_url(u)
 
 
 def iso(dt: datetime | None) -> str:
@@ -210,8 +203,7 @@ def _date_values(published_at: Any, source_updated_at: Any, date_status: str = "
         status = dates.UPDATED_ONLY if updated else dates.MISSING
     if status != dates.RELIABLE:
         published = ""
-    if status != dates.UPDATED_ONLY:
-        updated = ""
+    # Preserve update time separately even when a reliable publish time exists.
     return published, updated, status, source_name or status
 
 
@@ -220,44 +212,89 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
                external_id: str = "", raw: str = "", refresh: bool = False,
                media: list[dict[str, Any]] | None = None,
                source_updated_at: str | None = None, date_status: str = "",
-               date_source: str = "") -> int | None:
+               date_source: str = "", original_url: str = "", publisher: str = "",
+               publisher_key: str = "", raw_url: str = "", request_url: str = "",
+               item_key: str = "", section_anchor: str = "", date_precision: str = "",
+               published_at_raw: str = "", source_discovered_at: str = "",
+               identity_kind: str = "", identity_value: str = "") -> int | None:
     title = clean_text(title, 400)
     if not title or not url:
         return None
+    identity = provenance.item_identity(
+        source, raw_url or url, external_id=external_id, title=title,
+        published_at=str(published_at or ""), source_updated_at=str(source_updated_at or ""),
+    )
+    if item_key:
+        identity["item_key"] = item_key
+    if identity_kind:
+        identity["identity_kind"] = identity_kind
+    if identity_value:
+        identity["identity_value"] = identity_value
+    raw_url_value = raw_url or identity["raw_url"] or url
+    request_url_value = identity["request_url"] or request_url or raw_url_value
     cu = canonical_url(url)
     if not cu.startswith("http"):
         return None
     new_published, new_updated, new_status, new_source = _date_values(
         published_at, source_updated_at, date_status, date_source
     )
+    prov = provenance.resolve_item_provenance({
+        "source_key": source.get("key") or "",
+        "url": raw_url_value,
+        "canonical_url": cu,
+        "original_url": original_url,
+        "publisher": publisher,
+        "publisher_key": publisher_key,
+        "author": author,
+        "raw": raw,
+    })
+    new_precision = date_precision or dates.date_precision(published_at_raw or published_at)
+    new_published_raw = str(published_at_raw or published_at or "")
+    new_discovered = parse_date(source_discovered_at) if source_discovered_at else ""
+    lookup_key = identity["item_key"]
     existing = conn.execute(
-        """SELECT id, published_at, fetched_at, date_status, date_source, source_updated_at
-           FROM items WHERE canonical_url=?""",
-        (cu,),
+        """SELECT id, published_at, fetched_at, date_status, date_source, source_updated_at,
+                  item_key, source_key, canonical_url
+           FROM items
+           WHERE (item_key=? AND item_key!='')
+              OR (source_key=? AND canonical_url=? AND COALESCE(item_key,'')='')
+              OR (source_key=? AND external_id=? AND COALESCE(external_id,'')!='')
+           LIMIT 1""",
+        (lookup_key, source["key"], cu, source["key"], external_id),
     ).fetchone()
+    is_versioned = identity.get("identity_kind") in {"guid", "anchor", "fallback"}
     if existing:
         old = dates.infer_item_date(dict(existing))
         update_date = False
-        if new_status == dates.RELIABLE and (refresh or not old["date_reliable"]):
+        if new_status == dates.RELIABLE and (refresh or is_versioned or not old["date_reliable"]):
             update_date = True
         elif new_status == dates.UPDATED_ONLY and not old["date_reliable"] and not old["source_updated_at"]:
             update_date = True
-        if refresh:
+        rewrite = refresh or is_versioned
+        core = (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
+                external_id, fingerprint(title), norm_title(title), raw[:6000])
+        ident = (raw_url_value, request_url_value, lookup_key, identity["section_anchor"],
+                 prov["original_url"], prov["publisher"], prov["publisher_key"], prov["origin_key"])
+        if rewrite:
             if update_date:
                 conn.execute(
-                    """UPDATE items SET title=?, excerpt=?, content=?, author=?, published_at=?,
-                       source_updated_at=?, date_status=?, date_source=?,
-                       external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
-                    (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
-                     new_published, new_updated, new_status, new_source,
-                     external_id, fingerprint(title), norm_title(title), raw[:6000], existing["id"]),
+                    """UPDATE items SET title=?, excerpt=?, content=?, author=?,
+                       external_id=?, fingerprint=?, title_norm=?, raw=?,
+                       url=?, raw_url=?, request_url=?, item_key=?, section_anchor=?,
+                       original_url=?, publisher=?, publisher_key=?, origin_key=?,
+                       published_at=?, source_updated_at=?, date_status=?, date_source=?,
+                       date_precision=?, published_at_raw=?, source_discovered_at=? WHERE id=?""",
+                    (*core, raw_url_value, *ident, new_published, new_updated, new_status, new_source,
+                     new_precision, new_published_raw, new_discovered, existing["id"]),
                 )
             else:
                 conn.execute(
                     """UPDATE items SET title=?, excerpt=?, content=?, author=?,
-                       external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
-                    (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
-                     external_id, fingerprint(title), norm_title(title), raw[:6000], existing["id"]),
+                       external_id=?, fingerprint=?, title_norm=?, raw=?,
+                       url=?, raw_url=?, request_url=?, item_key=?, section_anchor=?,
+                       original_url=?, publisher=?, publisher_key=?, origin_key=?,
+                       date_precision=?, published_at_raw=?, source_discovered_at=? WHERE id=?""",
+                    (*core, raw_url_value, *ident, new_precision, new_published_raw, new_discovered, existing["id"]),
                 )
         else:
             if content:
@@ -268,25 +305,43 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
             if update_date:
                 conn.execute(
                     """UPDATE items SET published_at=?, source_updated_at=?, date_status=?,
-                       date_source=? WHERE id=?""",
-                    (new_published, new_updated, new_status, new_source, existing["id"]),
+                       date_source=?, date_precision=?, published_at_raw=?,
+                       source_discovered_at=? WHERE id=?""",
+                    (new_published, new_updated, new_status, new_source,
+                     new_precision, new_published_raw, new_discovered, existing["id"]),
                 )
+            conn.execute(
+                """UPDATE items SET raw_url=CASE WHEN COALESCE(raw_url,'')='' THEN ? ELSE raw_url END,
+                   request_url=CASE WHEN COALESCE(request_url,'')='' THEN ? ELSE request_url END,
+                   item_key=CASE WHEN COALESCE(item_key,'')='' THEN ? ELSE item_key END,
+                   original_url=CASE WHEN COALESCE(original_url,'')='' THEN ? ELSE original_url END,
+                   publisher=CASE WHEN COALESCE(publisher,'')='' THEN ? ELSE publisher END,
+                   publisher_key=CASE WHEN COALESCE(publisher_key,'')='' THEN ? ELSE publisher_key END,
+                   origin_key=CASE WHEN COALESCE(origin_key,'')='' THEN ? ELSE origin_key END
+                   WHERE id=?""",
+                (raw_url_value, request_url_value, lookup_key, prov["original_url"],
+                 prov["publisher"], prov["publisher_key"], prov["origin_key"], existing["id"]),
+            )
         if media:
-            media_mod.save_candidates(conn, int(existing["id"]), media, source_url=url)
+            media_mod.save_candidates(conn, int(existing["id"]), media, source_url=raw_url_value)
         return None
     cur = conn.execute(
         """INSERT INTO items(source_key,external_id,url,canonical_url,title,excerpt,content,author,
            published_at,fetched_at,lang,is_primary,fingerprint,title_norm,raw,
-           date_status,date_source,source_updated_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (source["key"], external_id, url, cu, title, clean_text(excerpt, 2000), content,
+           date_status,date_source,source_updated_at,original_url,publisher,publisher_key,
+           origin_key,raw_url,request_url,item_key,section_anchor,date_precision,
+           published_at_raw,source_discovered_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (source["key"], external_id, raw_url_value, cu, title, clean_text(excerpt, 2000), content,
          clean_text(author, 200), new_published, db.now(), source["lang"],
          source["is_primary"], fingerprint(title), norm_title(title), raw[:6000],
-         new_status, new_source, new_updated),
+         new_status, new_source, new_updated, prov["original_url"], prov["publisher"],
+         prov["publisher_key"], prov["origin_key"], raw_url_value, request_url_value,
+         lookup_key, identity["section_anchor"], new_precision, new_published_raw, new_discovered),
     )
     item_id = int(cur.lastrowid) if cur.lastrowid else None
     if item_id and media:
-        media_mod.save_candidates(conn, item_id, media, source_url=url)
+        media_mod.save_candidates(conn, item_id, media, source_url=raw_url_value)
     return item_id
 
 
@@ -341,13 +396,17 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
             if c.get("value"):
                 content = clean_text(c["value"], 12000)
                 break
+        date_status = dates.RELIABLE if published else (
+            dates.UPDATED_ONLY if source_updated else dates.MISSING
+        )
         out.append({
-            "url": link, "title": title, "excerpt": summary, "content": content,
+            "url": link, "raw_url": link, "request_url": link, "title": title,
+            "excerpt": summary, "content": content,
             "author": e.get("author", "") or source_title, "published_at": published,
+            "published_at_raw": published_raw or updated_raw,
+            "date_precision": dates.date_precision(published_raw or updated_raw),
             "source_updated_at": source_updated,
-            "date_status": dates.RELIABLE if published else (
-                dates.UPDATED_ONLY if source_updated else dates.MISSING
-            ),
+            "date_status": date_status,
             "date_source": "feed_published" if published else (
                 "feed_updated_only" if source_updated else "feed_missing"
             ),
@@ -425,16 +484,20 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         if not (8 <= len(title) <= 180) or url in seen:
             continue
         published = ""
+        published_raw = ""
         date_source = ""
-        m = re.search(r"\b(20\d\d-\d\d-\d\d)\b", title)
+        m = _HTML_DATE_RE.search(title)
         if m:
-            published = parse_date(m.group(1))
+            published_raw = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+            published = parse_date(published_raw)
             date_source = "html_title_date"
-            title = re.sub(r"\s+" + re.escape(m.group(1)) + r".*$", "", title).strip()
+            title = title[: m.start()].strip()
+            title = re.sub(r"\s*了解更多\s*$", "", title).strip()
         if not published:
             published = _html_context_date(a)
             if published:
                 date_source = "html_context"
+                published_raw = published
         title = re.sub(r"\s+Learn More\s*>?$", "", title, flags=re.I).strip()
         if len(title) < 8:
             continue
@@ -442,8 +505,11 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         if source["key"] in FILTER_SOURCES and not is_relevant(title):
             continue
         out.append({
-            "url": url, "title": title, "excerpt": "",
-            "published_at": published,
+            "url": url, "raw_url": url, "request_url": url, "title": title, "excerpt": "",
+            "published_at": published, "published_at_raw": published_raw or published,
+            "date_precision": dates.date_precision(published_raw) if published_raw else (
+                "date" if published else ""
+            ),
             "date_status": dates.RELIABLE if published else dates.MISSING,
             "date_source": date_source or "html_link_missing",
             "external_id": p.path,
@@ -451,6 +517,40 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         if len(out) >= limit:
             break
     return out
+
+
+def extract_section(html_text: str, anchor: str = "", title: str = "") -> tuple[str, str]:
+    """Extract one changelog section page; never mix other versions' content/media."""
+    if not html_text:
+        return "", ""
+    soup = BeautifulSoup(html_text, "lxml")
+    target = None
+    if anchor:
+        target = soup.find(id=anchor) or soup.find(attrs={"name": anchor})
+        if target is None:
+            target = soup.find(id=re.compile(rf"^{re.escape(anchor)}$", re.I))
+    if target is None and title:
+        wanted = re.sub(r"\s+", " ", title).strip().casefold()[:120]
+        for heading in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"]):
+            text = re.sub(r"\s+", " ", heading.get_text(" ", strip=True)).casefold()
+            if wanted and (wanted[:50] in text or text[:50] in wanted):
+                target = heading
+                break
+    if target is None:
+        return "", ""
+    parts = [str(target)]
+    level = int(target.name[1]) if target.name and target.name.lower() in {"h1", "h2", "h3", "h4", "h5", "h6"} else 7
+    if level <= 6:
+        for sibling in target.find_next_siblings():
+            if getattr(sibling, "name", None) in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                sib_level = int(sibling.name[1])
+                if sib_level <= level:
+                    break
+            parts.append(str(sibling))
+    fragment = "".join(parts)
+    frag_soup = BeautifulSoup(fragment, "lxml")
+    text = re.sub(r"\s+", " ", frag_soup.get_text(" ", strip=True)).strip()
+    return text, fragment
 
 
 def _article_date(html_text: str) -> str:
@@ -546,17 +646,212 @@ async def fetch_markdown_updates(client: httpx.AsyncClient, source: dict[str, An
         published = parse_date(date)
         if not published and not source.get("is_primary"):
             continue
-        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48]
+        source_url = source.get("url") or source.get("home") or ""
         out.append({
-            "url": f"{source['home']}?entry={date}-{slug}",
+            "url": source_url, "raw_url": source_url, "request_url": source_url,
             "title": title[:300],
             "excerpt": clean_text(text, 1200),
             "content": clean_text(text, 8000),
-            "published_at": published,
+            "published_at": published, "published_at_raw": date,
+            "date_precision": dates.date_precision(date),
             "external_id": f"{date}:{title}",
+            "date_source": "markdown_published_date",
         })
         if len(out) >= limit:
             break
+    return out
+
+
+def _recent_cutoff() -> datetime:
+    return datetime.now(UTC) - timedelta(days=7)
+
+
+def _as_date_precision(raw: str) -> str:
+    return dates.date_precision(raw) or ("date" if parse_date(raw) else "")
+
+
+async def fetch_gemini_changelog(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r.raise_for_status()
+    text = html.unescape(r.text)
+    limit = int(source.get("max_items") or 40)
+    cutoff = _recent_cutoff()
+    out: list[dict[str, Any]] = []
+    pattern = re.compile(
+        r"##\s+([A-Z][a-z]+ \d{1,2}, \d{4})\s+\{#([^}]+)\}(.*?)(?=\n##\s+[A-Z][a-z]+ \d{1,2}, \d{4}|\Z)",
+        re.S,
+    )
+    for section in pattern.finditer(text):
+        date_raw, anchor, body = section.groups()
+        published = parse_date(date_raw)
+        if not published or dateparser.parse(published) < cutoff:
+            continue
+        base_url = source["url"].split("#", 1)[0]
+        bullets = re.split(r"\n(?=\s*[*\-]\s+)", body)
+        for idx, bullet in enumerate(bullets):
+            raw_bullet = bullet.strip()
+            if not raw_bullet.startswith(("*", "-")):
+                continue
+            raw_bullet = re.sub(r"^[*\-]\s*", "", raw_bullet).strip()
+            readable = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw_bullet)
+            readable = readable.replace("**", "").replace("`", "")
+            title = ""
+            bold = re.search(r"\*\*([^*]{3,160})\*\*", raw_bullet)
+            if bold:
+                cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", bold.group(1))
+                title = clean_text(cleaned.replace("**", "").rstrip(":"), 180)
+            if not title:
+                title = clean_text(readable, 120)
+            if not title:
+                continue
+            content = clean_text(raw_bullet, 4000)
+            out.append({
+                "url": f"{base_url}#{anchor}",
+                "raw_url": f"{base_url}#{anchor}",
+                "request_url": base_url,
+                "section_anchor": anchor,
+                "title": title,
+                "excerpt": clean_text(raw_bullet, 500),
+                "content": content,
+                "author": "Google AI Studio",
+                "publisher": "Google AI Studio",
+                "publisher_key": "google",
+                "published_at": published,
+                "published_at_raw": date_raw,
+                "date_precision": _as_date_precision(date_raw),
+                "date_status": dates.RELIABLE,
+                "date_source": "gemini_changelog_date_heading",
+                "external_id": f"gemini:{anchor}:{idx}:{fingerprint(title)}",
+                "raw": json.dumps({"anchor": anchor, "date": date_raw}, ensure_ascii=False),
+            })
+    out.sort(key=lambda x: (x["published_at"], x["external_id"]), reverse=True)
+    return out[:limit]
+
+
+async def fetch_zcode_changelog(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "lxml")
+    text = soup.get_text("\n", strip=True)
+    cutoff = _recent_cutoff()
+    pattern = re.compile(
+        r"(?m)^(?:v)?(\d+\.\d+\.\d+)\s+(?:Released\s+)?([A-Z][a-z]+ \d{1,2}, \d{4})"
+    )
+    matches = list(pattern.finditer(text))
+    out: list[dict[str, Any]] = []
+    for i, m in enumerate(matches):
+        version, date_raw = m.group(1), m.group(2)
+        published = parse_date(date_raw)
+        if not published or dateparser.parse(published) < cutoff:
+            continue
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        body = text[m.end():end].strip()
+        title = f"ZCode {version} 更新"
+        out.append({
+            "url": source["url"], "raw_url": source["url"], "request_url": source["url"],
+            "title": title, "excerpt": clean_text(body, 500), "content": clean_text(body, 5000),
+            "author": "Zhipu ZCode", "publisher": "Zhipu ZCode", "publisher_key": "zhipu",
+            "published_at": published, "published_at_raw": date_raw,
+            "date_precision": _as_date_precision(date_raw),
+            "date_status": dates.RELIABLE, "date_source": "zcode_version_date",
+            "external_id": f"zcode:{version}",
+            "raw": json.dumps({"version": version, "date": date_raw}, ensure_ascii=False),
+        })
+    out.sort(key=lambda x: (x["published_at"], x["external_id"]), reverse=True)
+    return out[: int(source.get("max_items") or 20)]
+
+
+async def fetch_siliconflow_updates(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "lxml")
+    cutoff = _recent_cutoff()
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for a in soup.find_all("a", href=True):
+        href = str(a.get("href") or "")
+        if not href.startswith("#") or len(href) < 2:
+            continue
+        anchor = href[1:].strip()
+        if not anchor or anchor in seen:
+            continue
+        title = clean_text(a.get_text(" ", strip=True), 240)
+        if not title:
+            continue
+        node = a
+        container_text = ""
+        for _ in range(3):
+            node = getattr(node, "parent", None)
+            if node is None:
+                break
+            txt = re.sub(r"\s+", " ", node.get_text(" ", strip=True)).strip()
+            if txt.startswith("20") and len(txt) > len(title):
+                container_text = txt
+                break
+        m = re.match(r"^(20\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})\s*(.*)$", container_text)
+        if not m:
+            continue
+        date_iso = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        published = parse_date(date_iso)
+        if not published or dateparser.parse(published) < cutoff:
+            continue
+        content = m.group(4).strip()
+        if content.startswith(title):
+            content = content[len(title):].strip()
+        seen.add(anchor)
+        url = urljoin(source["url"].split("#", 1)[0], href)
+        out.append({
+            "url": url, "raw_url": url, "request_url": source["url"].split("#", 1)[0],
+            "section_anchor": anchor, "title": title,
+            "excerpt": clean_text(content, 500), "content": clean_text(content, 5000),
+            "author": "SiliconFlow", "publisher": "SiliconFlow", "publisher_key": "siliconflow",
+            "published_at": published, "published_at_raw": date_iso,
+            "date_precision": "date", "date_status": dates.RELIABLE,
+            "date_source": "siliconflow_anchor_date",
+            "external_id": f"siliconflow:{anchor}",
+            "raw": json.dumps({"anchor": anchor, "date": date_iso}, ensure_ascii=False),
+        })
+    out.sort(key=lambda x: (x["published_at"], x["external_id"]), reverse=True)
+    return out[: int(source.get("max_items") or 20)]
+
+
+async def fetch_github_releases(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    r = await client.get(source["url"], headers={
+        "User-Agent": config.USER_AGENT, "Accept": "application/vnd.github+json",
+    })
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, list):
+        raise RuntimeError("github releases response is not a list")
+    out: list[dict[str, Any]] = []
+    for rel in data[: int(source.get("max_items") or 20)]:
+        if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
+            continue
+        published_raw = rel.get("published_at") or rel.get("created_at")
+        published = parse_date(published_raw)
+        if not published:
+            continue
+        tag = str(rel.get("tag_name") or "")
+        name = str(rel.get("name") or tag)
+        html_url = str(rel.get("html_url") or "")
+        body = clean_text(str(rel.get("body") or ""), 6000)
+        if not html_url or not (tag or name):
+            continue
+        if dateparser.parse(published) < _recent_cutoff():
+            continue
+        author = (rel.get("author") or {}).get("login") if isinstance(rel.get("author"), dict) else ""
+        out.append({
+            "url": html_url, "raw_url": html_url, "request_url": html_url,
+            "title": (name if name != tag else tag).strip()[:300], "excerpt": body[:600],
+            "content": body, "author": str(author or source.get("name") or ""),
+            "published_at": published, "published_at_raw": str(published_raw or ""),
+            "date_precision": dates.date_precision(published_raw),
+            "source_discovered_at": parse_date(rel.get("created_at") or ""),
+            "date_status": dates.RELIABLE, "date_source": "github_releases_published_at",
+            "external_id": f"release:{rel.get('id')}:{tag}",
+            "raw": json.dumps(rel, ensure_ascii=False)[:6000],
+        })
+    out.sort(key=lambda x: (x["published_at"], x["external_id"]), reverse=True)
     return out
 
 
@@ -653,13 +948,23 @@ async def fetch_aihot_items(client: httpx.AsyncClient, source: dict[str, Any]) -
         summary = clean_text(it.get("summary") or "", 2000)
         reason = clean_text(it.get("reason") or "", 600)
         content = "\n".join(p for p in (summary, reason) if p)
-        published = parse_date(it.get("publishedAt") or it.get("discoveredAt"))
-        if not published:
-            continue
+        published_raw = it.get("publishedAt") or ""
+        published = parse_date(published_raw)
+        discovered = parse_date(it.get("discoveredAt") or "")
+        latest = parse_date(it.get("latestAt") or "")
+        source_name = ((it.get("source") or {}).get("name") or "")
         out.append({
-            "url": url, "title": title, "excerpt": summary, "content": content,
-            "author": ((it.get("source") or {}).get("name") or ""),
-            "published_at": published,
+            "url": url, "raw_url": url, "request_url": url, "title": title,
+            "excerpt": summary, "content": content,
+            "author": source_name,
+            "publisher": source_name,
+            "original_url": str(links.get("original") or ""),
+            "published_at": published, "published_at_raw": str(published_raw or ""),
+            "date_precision": dates.date_precision(published_raw) if published_raw else "",
+            "source_discovered_at": discovered,
+            "source_updated_at": latest,
+            "date_status": dates.RELIABLE if published else dates.MISSING,
+            "date_source": "aihot_published_at" if published else "aihot_missing_published",
             "external_id": str(it.get("id") or ""),
             "raw": json.dumps(it, ensure_ascii=False),
         })
@@ -683,13 +988,19 @@ async def fetch_aihot_hot(client: httpx.AsyncClient, source: dict[str, Any]) -> 
         excerpt = (f"热点榜 #{rank} · {source_count} 个信源 · "
                    f"{signal_count} 条信号 · {participant_count} 人参与")
         content = excerpt + ("\n" + " / ".join(names[:12]) if names else "")
-        published = parse_date(it.get("latestAt") or it.get("discoveredAt"))
-        if not published:
-            continue
+        published_raw = it.get("publishedAt") or ""
+        published = parse_date(published_raw)
+        latest = parse_date(it.get("latestAt") or "")
+        discovered = parse_date(it.get("discoveredAt") or "")
         out.append({
-            "url": url, "title": title, "excerpt": excerpt, "content": content,
+            "url": url, "raw_url": url, "request_url": url, "title": title,
+            "excerpt": excerpt, "content": content,
             "author": "AIHOT 热点榜",
-            "published_at": published,
+            "published_at": published, "published_at_raw": str(published_raw or ""),
+            "date_precision": dates.date_precision(published_raw) if published_raw else "",
+            "source_updated_at": latest, "source_discovered_at": discovered,
+            "date_status": dates.RELIABLE if published else dates.MISSING,
+            "date_source": "aihot_published_at" if published else "aihot_latest_discovered_only",
             "external_id": str(it.get("storyPublicId") or it.get("id") or ""),
             "raw": json.dumps(it, ensure_ascii=False),
         })
@@ -817,6 +1128,14 @@ async def ingest_all() -> dict[str, Any]:
                         rows = await fetch_aihot_items(client, source)
                     elif kind == "aihot_hot":
                         rows = await fetch_aihot_hot(client, source)
+                    elif kind == "gemini_changelog":
+                        rows = await fetch_gemini_changelog(client, source)
+                    elif kind == "zcode_changelog":
+                        rows = await fetch_zcode_changelog(client, source)
+                    elif kind == "siliconflow_updates":
+                        rows = await fetch_siliconflow_updates(client, source)
+                    elif kind == "github_releases":
+                        rows = await fetch_github_releases(client, source)
                     else:
                         rows = []
                 new = 0
@@ -856,7 +1175,7 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False, c
     """Fetch and extract main article text and media; returns cached content when present."""
     if not force and item.get("content") and len(item["content"]) > 400:
         return item["content"]
-    url = item.get("canonical_url") or item.get("url")
+    url = (item.get("request_url") or item.get("canonical_url") or item.get("url"))
     if not url or "github.com" in url or "arxiv.org" in url:
         return item.get("content") or item.get("excerpt") or ""
     fetched = False
@@ -872,12 +1191,28 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False, c
     try:
         r = await client.get(url)
         r.raise_for_status()
-        text = trafilatura.extract(
-            r.text, include_comments=False, include_tables=False,
-            favor_precision=True,
-        ) or ""
-        text = re.sub(r"\s+", " ", text).strip()
-        media_rows = media_mod.extract_from_html(r.text, url)
+        anchor = str(item.get("section_anchor") or "")
+        if anchor:
+            section_text, section_html = extract_section(
+                r.text, anchor=anchor, title=str(item.get("title") or "")
+            )
+            if section_html:
+                text = section_text or trafilatura.extract(
+                    section_html, include_comments=False, include_tables=False,
+                    favor_precision=True,
+                ) or ""
+                media_rows = media_mod.extract_from_html(section_html, url)
+            else:
+                # A fragment link points to one version; do not fall back to the whole page.
+                text = ""
+                media_rows = []
+        else:
+            text = trafilatura.extract(
+                r.text, include_comments=False, include_tables=False,
+                favor_precision=True,
+            ) or ""
+            text = re.sub(r"\s+", " ", text).strip()
+            media_rows = media_mod.extract_from_html(r.text, url)
         fetched = True
     except Exception:
         text = ""

@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from . import dates, db, digest
+from . import cluster, dates, db, digest, provenance, subjects
 from . import media as media_mod
 
 STORY_STATUSES = ("verified", "mostly", "disputed", "unverified")
@@ -95,44 +95,39 @@ def _source_order(item: dict[str, Any]) -> tuple[int, float, int]:
 
 
 def _detect_org(title: str, keywords: list[str], source_keys: list[str], source_names: list[str]) -> tuple[str, str]:
-    text = f"{title} {' '.join(keywords)}".casefold()
-    for aliases, label in ORG_ALIASES:
-        for alias in aliases:
-            needle = alias.casefold()
-            if needle.isascii():
-                if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", text):
-                    return f"org:{label.casefold()}", label
-            elif needle in text:
-                return f"org:{label.casefold()}", label
-    for keyword in keywords:
-        value = str(keyword).strip()
-        if len(value) >= 2 and value not in GENERIC_ORG_WORDS:
-            return f"kw:{value.casefold()}", value
-    m = re.match(r"\s*([A-Za-z][A-Za-z0-9.+-]{2,})", title)
-    if m and m.group(1).lower() not in {"the", "how", "why", "new", "from", "this"}:
-        return f"entity:{m.group(1).casefold()}", m.group(1)
-    if source_keys:
-        label = source_names[0] if source_names else source_keys[0]
-        return f"source:{source_keys[0]}", label
-    return "unknown", "未知"
+    profile = subjects.classify_subject(title, keywords, source_keys, source_names)
+    return str(profile["subject_org_key"]), str(profile["subject_org_label"])
 
 
 def _item_public(item: dict[str, Any]) -> dict[str, Any]:
     info = dates.infer_item_date(item)
+    prov = provenance.resolve_item_provenance(item)
     return {
         "id": int(item.get("id") or 0),
         "source_key": item.get("source_key") or "",
         "source_name": item.get("source_name") or item.get("source_key") or "",
+        "channel_key": prov["channel_key"],
         "is_primary": bool(item.get("src_primary") or item.get("is_primary")),
         "title": item.get("title") or "",
         "url": item.get("url") or item.get("canonical_url") or "",
+        "raw_url": item.get("raw_url") or item.get("url") or "",
+        "request_url": item.get("request_url") or "",
         "canonical_url": item.get("canonical_url") or "",
+        "original_url": prov["original_url"],
+        "aggregate_url": prov["aggregate_url"],
+        "origin_key": prov["origin_key"],
+        "publisher": prov["publisher"],
+        "publisher_key": prov["publisher_key"],
+        "provenance_known": prov["known"],
+        "section_anchor": item.get("section_anchor") or "",
         "published_at": info["published_at"],
+        "published_at_raw": item.get("published_at_raw") or info["published_at"],
         "published_at_effective": info["effective_published_at"],
         "source_updated_at": info["source_updated_at"],
         "fetched_at": info["fetched_at"],
         "date_status": info["date_status"],
         "date_source": info["date_source"],
+        "date_precision": info["date_precision"],
         "date_reliable": info["date_reliable"],
     }
 
@@ -208,7 +203,29 @@ def _story_base(
     if not source_names:
         source_names = [x for x in str(row.get("source_names") or "").split("|") if x]
     item_ids = sorted(int(it["id"]) for it in items if it.get("id"))
-    org_key, org_label = _detect_org(title, keywords, source_keys, source_names)
+    provs = [provenance.resolve_item_provenance(it) for it in items]
+    publisher_keys: list[str] = []
+    publisher_names: list[str] = []
+    origin_keys: list[str] = []
+    for prov in provs:
+        pk = str(prov.get("publisher_key") or "")
+        if pk and pk not in publisher_keys:
+            publisher_keys.append(pk)
+        pn = str(prov.get("publisher") or "")
+        if pn and pn not in publisher_names:
+            publisher_names.append(pn)
+        ok = str(prov.get("origin_key") or "")
+        if ok and ok not in origin_keys:
+            origin_keys.append(ok)
+    subject_title = f"{row.get('title') or ''} {row.get('title_zh') or ''}".strip()
+    profile = subjects.classify_subject(
+        subject_title, keywords, source_keys, source_names, publisher_keys, summary
+    )
+    relevance_info = digest.assess_relevance(
+        title, summary, keywords, str(row.get("category") or ""), term_domains, topic
+    )
+    org_key = str(profile["subject_org_key"])
+    org_label = str(profile["subject_org_label"])
     published_at = story_date["published_at"]
     return {
         "id": int(row["id"]),
@@ -217,6 +234,9 @@ def _story_base(
         "category": str(row.get("category") or ""),
         "topic": topic,
         "domain": topic,
+        "relevance": relevance_info["relevance"],
+        "relevance_reasons": relevance_info["reasons"],
+        "is_core": relevance_info["relevance"] == "core",
         "status": str(row.get("status") or "unverified"),
         "confidence": int(row.get("confidence") or 0),
         "importance": round(float(row.get("importance") or 0), 1),
@@ -240,28 +260,55 @@ def _story_base(
         "primary_url": str(row.get("primary_url") or ""),
         "source_names": source_names,
         "source_keys": source_keys,
+        "publisher_keys": publisher_keys,
+        "publishers": publisher_names,
+        "publisher_key": publisher_keys[0] if publisher_keys else "",
+        "publisher_label": publisher_names[0] if publisher_names else "",
+        "origin_keys": origin_keys,
         "source_count": len(source_keys) or int(row.get("source_count") or 0),
         "item_count": len(item_ids) or int(row.get("item_count") or 0),
         "item_ids": item_ids,
         "keywords": keywords[:12],
         "org_key": org_key,
         "org_label": org_label,
+        "subject_org_key": org_key,
+        "subject_org_label": org_label,
+        "product_key": profile["product_key"],
+        "product_label": profile["product_label"],
+        "supplier_key": profile["supplier_key"],
+        "supplier_label": profile["supplier_label"],
+        "customer_key": profile["customer_key"],
+        "customer_label": profile["customer_label"],
+        "tutorial": bool(profile["tutorial"]),
+        "related_ids": [],
+        "conflict_ids": [],
         "_row": row,
         "_items": items,
         "_reliable_at": row.get("reliable_at"),
     }
 
 
-def _dedupe_key(item: dict[str, Any]) -> str:
+def _status_class(status: str) -> str:
+    return "trusted" if status in {"verified", "mostly"} else status
+
+
+def _identity_keys(item: dict[str, Any]) -> list[str]:
     row = item["_row"]
     title = str(row.get("title") or item.get("title") or "")
+    keys: list[str] = []
     normalized = _normalize_title(title)
     if normalized:
-        return f"title:{normalized}"
-    return f"fp:{row.get('fingerprint') or item['id']}"
+        keys.append(f"title:{normalized}")
+    fp = row.get("fingerprint")
+    if fp:
+        keys.append(f"fp:{fp}")
+    if not keys:
+        keys.append(f"id:{item['id']}")
+    return keys
 
 
 def _merge_duplicate(primary: dict[str, Any], other: dict[str, Any]) -> None:
+    """Link same-status duplicate records without borrowing confidence/support."""
     related = primary.setdefault("related_ids", [])
     for sid in [other["id"], *other.get("related_ids", [])]:
         if sid != primary["id"] and sid not in related:
@@ -269,10 +316,11 @@ def _merge_duplicate(primary: dict[str, Any], other: dict[str, Any]) -> None:
     primary["item_ids"] = sorted(set(primary.get("item_ids", [])) | set(other.get("item_ids", [])))
     primary["source_names"] = list(dict.fromkeys([*primary["source_names"], *other["source_names"]]))
     primary["source_keys"] = list(dict.fromkeys([*primary["source_keys"], *other["source_keys"]]))
+    primary["publisher_keys"] = list(dict.fromkeys([*primary.get("publisher_keys", []), *other.get("publisher_keys", [])]))
+    primary["publishers"] = list(dict.fromkeys([*primary.get("publishers", []), *other.get("publishers", [])]))
+    primary["origin_keys"] = list(dict.fromkeys([*primary.get("origin_keys", []), *other.get("origin_keys", [])]))
     primary["source_count"] = len(primary["source_keys"]) or max(primary["source_count"], other["source_count"])
     primary["item_count"] = len(primary["item_ids"]) or max(primary["item_count"], other["item_count"])
-    primary["confidence"] = max(primary["confidence"], other["confidence"])
-    primary["importance"] = max(primary["importance"], other["importance"])
     if other.get("_reliable_at") and (not primary.get("_reliable_at") or str(other["_reliable_at"]) < str(primary["_reliable_at"])):
         primary["_reliable_at"] = other["_reliable_at"]
         primary["published_at"] = str(other["_reliable_at"])
@@ -294,21 +342,58 @@ def _merge_duplicate(primary: dict[str, Any], other: dict[str, Any]) -> None:
 
 
 def _dedupe(pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
+    parent = {int(x["id"]): int(x["id"]) for x in pool}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    seen: dict[str, int] = {}
     for item in pool:
-        grouped.setdefault(_dedupe_key(item), []).append(item)
+        for key in _identity_keys(item):
+            scoped = f"{_status_class(str(item['status']))}|{key}"
+            if scoped in seen:
+                union(seen[scoped], int(item["id"]))
+            else:
+                seen[scoped] = int(item["id"])
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for item in pool:
+        grouped.setdefault(find(int(item["id"])), []).append(item)
     out: list[dict[str, Any]] = []
     for group in grouped.values():
-        if len(group) == 1:
-            group[0].setdefault("related_ids", [])
-            out.append(group[0])
-            continue
-        group.sort(key=lambda x: (STATUS_RANK.get(x["status"], 9), -x["importance"], x["id"]))
+        group.sort(key=lambda x: (STATUS_RANK.get(str(x["status"]), 9), x["id"]))
         primary = group[0]
         primary.setdefault("related_ids", [])
         for other in group[1:]:
             _merge_duplicate(primary, other)
         out.append(primary)
+
+        # Preserve cross-class conflicts as separate records with explicit links.
+    cross: dict[str, list[dict[str, Any]]] = {}
+    for item in out:
+        for key in _identity_keys(item):
+            cross.setdefault(key, []).append(item)
+    for item in out:
+        conflicts: dict[int, str] = {}
+        for key in _identity_keys(item):
+            for other in cross.get(key, []):
+                if other["id"] != item["id"] and _status_class(str(other["status"])) != _status_class(str(item["status"])):
+                    conflicts[int(other["id"])] = str(other["status"])
+        if conflicts:
+            item["conflict_ids"] = sorted(conflicts)
+            item["conflict_statuses"] = sorted(set(conflicts.values()))
+            item["review_recommended"] = True
+            item["review_reason"] = "same_title_cross_status_conflict"
+        else:
+            item.setdefault("conflict_ids", [])
+            item.setdefault("conflict_statuses", [])
     return out
 
 
@@ -334,6 +419,7 @@ def _load_pool(
     mode: str,
     topic: str | None,
     term_domains: dict[str, str],
+    relevance: str = "all",
 ) -> dict[str, Any]:
     rows = _window_rows(conn, win, mode)
     items_by_story = _fetch_items(conn, [int(r["id"]) for r in rows])
@@ -346,13 +432,90 @@ def _load_pool(
         if topic is not None and candidate["topic"] != topic:
             continue
         dated_rows.append(candidate)
-    deduped = _dedupe(dated_rows)
+    if topic == "AI" and relevance in {"core", "edge"}:
+        filtered_rows = [x for x in dated_rows if x.get("relevance") == relevance]
+    else:
+        filtered_rows = dated_rows
+    deduped = _dedupe(filtered_rows)
     return {
         "before_topic": len(rows),
         "topic_pool": dated_rows,
+        "relevance_pool": filtered_rows,
         "deduped": deduped,
         "items_by_story": items_by_story,
     }
+
+
+def _status_filtered(items: list[dict[str, Any]], statuses: set[str]) -> list[dict[str, Any]]:
+    return [x for x in items if x["status"] in statuses]
+
+
+def _same_announcement(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    if a.get("status") != b.get("status"):
+        return False
+    origins_a = set(a.get("origin_keys") or [])
+    origins_b = set(b.get("origin_keys") or [])
+    if origins_a & origins_b:
+        return True
+    if not a.get("published_date") or a.get("published_date") != b.get("published_date"):
+        return False
+    if not a.get("subject_org_key") or a.get("subject_org_key") != b.get("subject_org_key"):
+        return False
+    if not a.get("product_key") or a.get("product_key") != b.get("product_key"):
+        return False
+    ta = cluster.tokens(str(a.get("title") or ""))
+    tb = cluster.tokens(str(b.get("title") or ""))
+    similarity = cluster.jaccard(ta, tb)
+    # Only group different titles when both subject and product match and the
+    # wording is very close; same vendor/product on the same day is otherwise
+    # too broad (distinct reports or model launches share those attributes).
+    return similarity >= 0.32
+
+
+def _group_announcements(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Reversible display grouping for same announcement with different titles."""
+    if len(items) < 2:
+        return items
+    parent = {int(x["id"]): int(x["id"]) for x in items}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i, a in enumerate(items):
+        for b in items[i + 1:]:
+            if _same_announcement(a, b):
+                union(int(a["id"]), int(b["id"]))
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for item in items:
+        grouped.setdefault(find(int(item["id"])), []).append(item)
+    out: list[dict[str, Any]] = []
+    for group in grouped.values():
+        group.sort(key=lambda x: x["id"])
+        primary = group[0]
+        primary.setdefault("related_ids", [])
+        if len(group) > 1:
+            primary["announcement_group_size"] = len(group)
+            primary["announcement_members"] = [
+                {
+                    "id": int(x["id"]), "title": x["title"], "status": x["status"],
+                    "published_at": x.get("published_at") or "",
+                    "primary_url": x.get("primary_url") or "",
+                    "source_keys": x.get("source_keys") or [],
+                }
+                for x in group
+            ]
+        for other in group[1:]:
+            _merge_duplicate(primary, other)
+        out.append(primary)
+    return out
 
 
 def _sort_candidates(items: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -361,32 +524,74 @@ def _sort_candidates(items: list[dict[str, Any]], sort: str) -> list[dict[str, A
     remaining = sorted(items, key=lambda x: (-x["importance"], x["id"]))
     result: list[dict[str, Any]] = []
     org_counts: Counter[str] = Counter()
-    penalty = 10.0
+    publisher_counts: Counter[str] = Counter()
+    product_counts: Counter[str] = Counter()
+    supplier_counts: Counter[str] = Counter()
+    last_tutorial = False
     while remaining:
         best_i = 0
         best_key = None
         for i, item in enumerate(remaining):
-            score = float(item["importance"]) - penalty * org_counts[item["org_key"]]
+            penalty = (
+                8.0 * org_counts[item.get("subject_org_key") or item.get("org_key") or ""]
+                + 5.0 * publisher_counts[item.get("publisher_key") or ""]
+                + 5.0 * product_counts[item.get("product_key") or ""]
+                + 4.0 * supplier_counts[item.get("supplier_key") or ""]
+                + (4.0 if item.get("tutorial") else 0.0)
+                + (6.0 if item.get("tutorial") and last_tutorial else 0.0)
+            )
+            score = float(item["importance"]) - penalty
             key = (-score, item["id"])
             if best_key is None or key < best_key:
                 best_key, best_i = key, i
         chosen = remaining.pop(best_i)
         result.append(chosen)
-        org_counts[chosen["org_key"]] += 1
+        org_counts[chosen.get("subject_org_key") or chosen.get("org_key") or ""] += 1
+        publisher_counts[chosen.get("publisher_key") or ""] += 1
+        product_counts[chosen.get("product_key") or ""] += 1
+        supplier_counts[chosen.get("supplier_key") or ""] += 1
+        last_tutorial = bool(chosen.get("tutorial"))
     return result
 
 
 def _top12_diversity(items: list[dict[str, Any]]) -> dict[str, Any]:
     first = items[:12]
     if not first:
-        return {"top12_max_org": "", "top12_max_org_count": 0, "top12_max_org_share": 0.0}
-    counts = Counter(x["org_key"] for x in first)
+        return {
+            "top12_max_org": "", "top12_max_org_count": 0, "top12_max_org_share": 0.0,
+            "top12_max_publisher": "", "top12_max_publisher_count": 0,
+            "top12_max_publisher_share": 0.0, "top12_max_supplier": "",
+            "top12_max_supplier_count": 0, "top12_max_supplier_share": 0.0,
+            "top12_unique_events": 0, "top12_unique_publishers": 0,
+            "top12_unique_subjects": 0, "top12_unique_suppliers": 0,
+            "top12_topic_distribution": {},
+        }
+    counts = Counter((x.get("subject_org_key") or x.get("org_key") or "") for x in first)
     org, count = counts.most_common(1)[0]
-    label = next((x["org_label"] for x in first if x["org_key"] == org), org)
+    label = next((x["org_label"] for x in first if (x.get("subject_org_key") or x.get("org_key")) == org), org)
+    pub_counts = Counter((x.get("publisher_key") or "unknown") for x in first)
+    pub, pub_count = pub_counts.most_common(1)[0]
+    pu_label = next((x.get("publisher_label") or x.get("publisher_key") for x in first
+                     if (x.get("publisher_key") or "unknown") == pub), pub)
+    sup_counts = Counter((x.get("supplier_key") or "unknown") for x in first)
+    sup, sup_count = sup_counts.most_common(1)[0]
+    sup_label = next((x.get("supplier_label") or x.get("supplier_key") for x in first
+                      if (x.get("supplier_key") or "unknown") == sup), sup)
     return {
         "top12_max_org": label,
         "top12_max_org_count": count,
         "top12_max_org_share": round(count / len(first), 3),
+        "top12_max_publisher": pu_label,
+        "top12_max_publisher_count": pub_count,
+        "top12_max_publisher_share": round(pub_count / len(first), 3),
+        "top12_max_supplier": sup_label,
+        "top12_max_supplier_count": sup_count,
+        "top12_max_supplier_share": round(sup_count / len(first), 3),
+        "top12_unique_events": len({x["id"] for x in first}),
+        "top12_unique_publishers": len(pub_counts),
+        "top12_unique_subjects": len(counts),
+        "top12_unique_suppliers": len(sup_counts),
+        "top12_topic_distribution": dict(Counter(x.get("topic") or "" for x in first)),
     }
 
 
@@ -416,6 +621,8 @@ def _claims_for(
     conn,
     group_ids_by_primary: dict[int, list[int]],
 ) -> dict[int, list[dict[str, Any]]]:
+    from . import verify
+
     all_ids = sorted({sid for ids in group_ids_by_primary.values() for sid in ids})
     owner: dict[int, int] = {}
     for primary, ids in group_ids_by_primary.items():
@@ -424,53 +631,107 @@ def _claims_for(
     out: dict[int, list[dict[str, Any]]] = {primary: [] for primary in group_ids_by_primary}
     if not all_ids:
         return out
-    claims_by_id: dict[int, dict[str, Any]] = {}
     for start in range(0, len(all_ids), 400):
         chunk = all_ids[start:start + 400]
         marks = ",".join("?" for _ in chunk)
-        for r in conn.execute(
-            f"""SELECT c.id, c.story_id, c.text, c.importance, c.status, c.confidence
+        rows = conn.execute(
+            f"""SELECT c.id, c.story_id, c.text, c.importance
                 FROM claims c
-                WHERE c.story_id IN ({marks}) AND c.status='supported'
+                WHERE c.story_id IN ({marks})
+                  AND EXISTS (
+                    SELECT 1 FROM evidence e
+                    WHERE e.claim_id=c.id AND e.quote_ok=1 AND e.supports=1
+                  )
                 ORDER BY c.importance DESC, c.id""",
             tuple(chunk),
-        ).fetchall():
-            primary = owner.get(int(r["story_id"]))
+        ).fetchall()
+        for row in rows:
+            primary = owner.get(int(row["story_id"]))
             if primary is None or len(out[primary]) >= 5:
                 continue
-            if any(x["id"] == int(r["id"]) for x in out[primary]):
+            if any(x["id"] == int(row["id"]) for x in out[primary]):
                 continue
-            item = {
-                "id": int(r["id"]),
-                "text": r["text"],
-                "importance": r["importance"],
-                "confidence": r["confidence"],
-                "evidence": [],
-            }
-            out[primary].append(item)
-            claims_by_id[int(r["id"])] = item
-    if claims_by_id:
-        ids = list(claims_by_id)
-        for start in range(0, len(ids), 400):
-            chunk = ids[start:start + 400]
-            marks = ",".join("?" for _ in chunk)
-            for e in conn.execute(
-                f"""SELECT claim_id, source_name, source_url, quote
-                    FROM evidence
-                    WHERE claim_id IN ({marks}) AND quote_ok=1 AND supports=1
-                    ORDER BY id""",
-                tuple(chunk),
-            ).fetchall():
-                target = claims_by_id.get(int(e["claim_id"]))
-                if target is not None and len(target["evidence"]) < 3:
-                    target["evidence"].append({
-                        "source_name": e["source_name"] or "",
-                        "source_url": e["source_url"] or "",
-                        "quote": e["quote"] or "",
-                    })
-    for primary, claims in out.items():
-        out[primary] = [c for c in claims if c["evidence"]]
+            assessment = verify._assess_claim_evidence(conn, int(row["id"]))
+            if assessment["support_count"] <= 0:
+                continue
+            independent_ids = {int(x.get("evidence_id") or 0) for x in assessment["support_origins"]}
+            evidence_rows = [
+                e for e in verify._evidence_provenance(conn, int(row["id"]))
+                if e["quote_ok"] and e["supports"]
+            ]
+            evidence = []
+            for e in evidence_rows[:4]:
+                evidence.append({
+                    "item_id": e.get("item_id"),
+                    "story_id": e.get("story_id"),
+                    "source_key": e.get("source_key") or "",
+                    "source_name": e.get("source_name") or "",
+                    "channel_key": e.get("channel_key") or "",
+                    "publisher_key": e.get("publisher_key") or "",
+                    "origin_key": e.get("origin_key") or "",
+                    "source_url": e.get("source_url") or "",
+                    "original_url": e.get("original_url") or "",
+                    "quote": e.get("quote") or "",
+                    "independent": int(e.get("evidence_id") or 0) in independent_ids,
+                })
+            out[primary].append({
+                "id": int(row["id"]),
+                "story_id": int(row["story_id"]),
+                "text": row["text"],
+                "importance": row["importance"],
+                "status": assessment["status"],
+                "confidence": assessment["confidence"],
+                "support_count": assessment["support_count"],
+                "independent_support_count": assessment["independent_support_count"],
+                "contradiction_count": assessment["contradiction_count"],
+                "reason": assessment["reason"],
+                "evidence": evidence,
+            })
     return out
+
+
+def _claim_gap_state(
+    conn,
+    group_ids: list[int],
+    source_keys: list[str],
+    items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    marks = ",".join("?" for _ in group_ids)
+    total_claims = int(conn.execute(
+        f"SELECT COUNT(*) FROM claims WHERE story_id IN ({marks})", tuple(group_ids)
+    ).fetchone()[0]) if group_ids else 0
+    supported_claims = int(conn.execute(
+        f"SELECT COUNT(*) FROM claims WHERE story_id IN ({marks}) AND status='supported'",
+        tuple(group_ids),
+    ).fetchone()[0]) if group_ids else 0
+    qualifying = int(conn.execute(
+        f"""SELECT COUNT(DISTINCT c.id) FROM claims c
+            WHERE c.story_id IN ({marks}) AND c.status='supported'
+              AND EXISTS (SELECT 1 FROM evidence e WHERE e.claim_id=c.id
+                          AND e.quote_ok=1 AND e.supports=1)""",
+        tuple(group_ids),
+    ).fetchone()[0]) if group_ids else 0
+    repo_only = bool(source_keys) and all(k == "github" for k in source_keys)
+    excerpt_only = bool(items) and all(
+        len(str(it.get("content") or it.get("excerpt") or "")) < 300 for it in items
+    )
+    if qualifying > 0:
+        code, label = "has_qualifying_claims", "已有合格引文支持"
+    elif repo_only:
+        code, label = "repository_self_report", "来源仅有仓库自述"
+    elif total_claims == 0:
+        code, label = "not_checked", "尚未核查"
+    elif excerpt_only:
+        code, label = "list_excerpt_only", "列表截取缺少正文"
+    else:
+        code, label = "no_qualifying_evidence", "没有合格引文支持"
+    return {
+        "code": code,
+        "label": label,
+        "claims_total": total_claims,
+        "supported_claims": supported_claims,
+        "qualifying_claims": qualifying,
+    }
 
 
 def _public_candidate(
@@ -478,17 +739,41 @@ def _public_candidate(
     *,
     source_items: list[dict[str, Any]],
     claims: list[dict[str, Any]],
+    claim_state: dict[str, Any],
+    assessment: dict[str, Any],
     lineage_ids: list[int],
     mode: str,
 ) -> dict[str, Any]:
     related = list(dict.fromkeys([*item.get("related_ids", []), *lineage_ids]))
     related = [sid for sid in related if sid != item["id"]]
+    conflict = [sid for sid in item.get("conflict_ids", []) if sid != item["id"] and sid not in related]
     d = {k: v for k, v in item.items() if not k.startswith("_")}
     d["related_ids"] = related
     d["merged_story_ids"] = related
+    d["conflict_ids"] = conflict
+    d["member_ids"] = sorted({int(item["id"]), *[int(x) for x in related]})
+    d["all_member_ids"] = sorted({int(item["id"]), *[int(x) for x in related], *[int(x) for x in conflict]})
     d["source_items"] = source_items[:8]
     d["source_item_count"] = len(source_items)
     d["claims"] = claims
+    d["claim_state"] = claim_state
+    d["claim_gap_reason"] = claim_state["code"]
+    d["independent_source_count"] = int(assessment.get("independent_sources") or 0)
+    d["verification_reason"] = str(assessment.get("reason") or "")
+    d["verification_kind"] = str(assessment.get("verification_kind") or "")
+    d["evaluated_status"] = str(assessment.get("status") or "")
+    d["verification_review_required"] = bool(
+        assessment.get("status") not in {None, ""}
+        and item.get("status") not in {"unverified"}
+        and assessment.get("status") != item.get("status")
+    )
+    d["verification_suggestion"] = assessment.get("status") if d["verification_review_required"] else None
+    d["core_basis"] = {
+        "relevance": d.get("relevance"),
+        "reasons": d.get("relevance_reasons") or [],
+        "verification_reason": d["verification_reason"],
+        "claim_state": claim_state,
+    }
     d["media_count"] = 0
     d["video_count"] = 0
     d["cover_url"] = ""
@@ -504,6 +789,37 @@ def _public_candidate(
     return d
 
 
+def _list_view_candidate(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item.get("id"),
+        "title": item.get("title"),
+        "short_summary": str(item.get("summary") or "")[:180],
+        "category": item.get("category"),
+        "topic": item.get("topic"),
+        "relevance": item.get("relevance"),
+        "status": item.get("status"),
+        "evaluated_status": item.get("evaluated_status"),
+        "confidence": item.get("confidence"),
+        "importance": item.get("importance"),
+        "published_at": item.get("published_at"),
+        "published_date": item.get("published_date"),
+        "date_status": item.get("date_status"),
+        "date_reliable": item.get("date_reliable"),
+        "primary_url": item.get("primary_url"),
+        "url": item.get("url"),
+        "source_count": item.get("source_count"),
+        "independent_source_count": item.get("independent_source_count"),
+        "media_count": item.get("media_count", 0),
+        "video_count": item.get("video_count", 0),
+        "cover_url": item.get("cover_url", ""),
+        "cover_kind": item.get("cover_kind", ""),
+        "related_ids": item.get("related_ids") or [],
+        "conflict_ids": item.get("conflict_ids") or [],
+        "claim_state": item.get("claim_state"),
+        "core_basis": item.get("core_basis"),
+    }
+
+
 def build_candidates(
     *,
     date: str | None = None,
@@ -513,6 +829,8 @@ def build_candidates(
     limit: int = 50,
     offset: int = 0,
     mode: str = "published",
+    relevance: str | None = None,
+    view: str | None = "full",
     now: datetime | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
@@ -523,24 +841,38 @@ def build_candidates(
         raise ValueError("limit must be between 1 and 200")
     if offset < 0:
         raise ValueError("offset must be >= 0")
+    view_value = str(view or "full").strip().lower()
+    if view_value not in {"full", "list"}:
+        raise ValueError("view must be full or list")
     anchor = dates.parse_day(date, default_previous=True, now=now)
     win = dates.day_window(anchor)
     topic_value = _normalize_topic(topic)
     statuses = _parse_statuses(status)
     status_set = set(statuses)
     sort_key = _normalize_sort(sort)
+    relevance_raw = str(relevance or "").strip().lower()
+    if topic_value == "AI":
+        relevance_value = relevance_raw if relevance_raw in {"core", "edge", "all"} else "core"
+    else:
+        if relevance_raw and relevance_raw not in {"core", "edge", "all"}:
+            raise ValueError("relevance must be core, edge or all")
+        relevance_value = "all"
     conn = db.connect()
     try:
         term_domains = digest._keyword_domains(conn.execute("SELECT term,parent FROM keywords").fetchall())
-        main_pool = _load_pool(conn, win, mode, topic_value, term_domains)
+        main_pool = _load_pool(
+            conn, win, mode, topic_value, term_domains,
+            relevance=relevance_value if mode == "published" and topic_value == "AI" else "all",
+        )
         if mode == "published":
-            review_pool = _load_pool(conn, win, "date_review", topic_value, term_domains)
+            review_pool = _load_pool(conn, win, "date_review", topic_value, term_domains, relevance="all")
         else:
             review_pool = main_pool
 
         deduped = main_pool["deduped"]
         status_counts_pool = Counter(x["status"] for x in deduped)
-        filtered = [x for x in deduped if x["status"] in status_set]
+        filtered_pre = [x for x in deduped if x["status"] in status_set]
+        filtered = _group_announcements(filtered_pre)
         status_counts_filtered = Counter(x["status"] for x in filtered)
         sorted_items = _sort_candidates(filtered, sort_key)
         total = len(sorted_items)
@@ -562,20 +894,31 @@ def build_candidates(
             for row in rows:
                 item_flat[int(row["id"])] = row
 
+        from . import verify
         public_page: list[dict[str, Any]] = []
         for item in page_raw:
             source_items = []
-            source_ids = item.get("item_ids", [])
-            for sid in group_ids.get(item["id"], [item["id"]]):
-                source_ids = sorted(set(source_ids) | {int(r["id"]) for r in items_map.get(sid, [])})
-            for iid in source_ids:
+            group_ids_list = group_ids.get(item["id"], [item["id"]])
+            group_items: list[dict[str, Any]] = []
+            source_ids = set(item.get("item_ids", []))
+            for sid in group_ids_list:
+                for row in items_map.get(sid, []):
+                    group_items.append(row)
+                    source_ids.add(int(row["id"]))
+            for iid in sorted(source_ids):
                 raw_item = item_flat.get(iid)
                 if raw_item:
                     source_items.append(_item_public(raw_item))
+            claim_state = _claim_gap_state(
+                conn, group_ids_list, item.get("source_keys") or [], group_items
+            )
+            assessment = verify.evaluate_story(conn, int(item["id"]))
             public_page.append(_public_candidate(
                 item,
                 source_items=source_items,
                 claims=claims_map.get(item["id"], []),
+                claim_state=claim_state,
+                assessment=assessment,
                 lineage_ids=relations.get(item["id"], []),
                 mode=mode,
             ))
@@ -588,6 +931,8 @@ def build_candidates(
                 "cover_url": item.get("cover_url", ""),
                 "cover_kind": item.get("cover_kind", ""),
             }
+        if view_value == "list":
+            public_page = [_list_view_candidate(x) for x in public_page]
 
         raw_items_window = 0
         rel_sql = dates.reliable_date_sql("i")
@@ -608,16 +953,22 @@ def build_candidates(
         review_deduped = review_pool["deduped"]
         review_filtered = [x for x in review_deduped if x["status"] in status_set]
         review_by_status = Counter(x["status"] for x in review_deduped)
+        snapshot_version = db.snapshot_version(conn)
     finally:
         conn.close()
 
     diversity = _top12_diversity(sorted_items)
     elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
     page_count = len(public_page)
+    relevance_counts = Counter(x.get("relevance") for x in main_pool["topic_pool"])
     return {
         "date": win["date"],
         "timezone": "Asia/Shanghai",
         "mode": mode,
+        "view": view_value,
+        "relevance": relevance_value if topic_value == "AI" else "all",
+        "snapshot_version": snapshot_version,
+        "data_version": snapshot_version,
         "window": {
             "start": win["start"],
             "end": win["end"],
@@ -647,8 +998,9 @@ def build_candidates(
             },
             "filter_order": [
                 "date window: reliable publication timestamp in [start,end) for published mode; first discovery timestamp for date_review mode",
-                "topic: classify complete window with _domain_for before status filtering",
-                "dedupe: merge events with identical fingerprint or normalized title, preserve related_ids and item_ids",
+                "topic and relevance: classify complete window with _domain_for and core/edge relevance before status filtering",
+                "dedupe: merge same-status events sharing fingerprint or normalized title, preserve related_ids/item_ids; cross-status same-title links remain in conflict_ids",
+                "announcement grouping: reversible grouping of same-subject, same-product, same-day announcement variants; member IDs preserved",
                 "status: count all statuses, then apply requested status filter",
                 "sort: importance or diverse on the complete filtered set with stable id tie-break",
                 "paginate: apply offset and limit after full-set sorting",
@@ -656,12 +1008,21 @@ def build_candidates(
             "raw_items_window": raw_items_window,
             "raw_items_topic_pool": len(topic_item_ids),
             "events_in_temporal_window": main_pool["before_topic"],
-            "events_after_topic": main_pool["before_topic"] if topic_value is None else len(main_pool["topic_pool"]),
-            "events_before_dedupe": len(main_pool["topic_pool"]),
+            "events_after_topic": len(main_pool["topic_pool"]),
+            "events_after_relevance": len(main_pool["relevance_pool"]),
+            "relevance_counts": {
+                "core": int(relevance_counts.get("core", 0)),
+                "edge": int(relevance_counts.get("edge", 0)),
+                "none": int(relevance_counts.get("none", 0)),
+            },
+            "events_before_dedupe": len(main_pool["relevance_pool"]),
             "events_after_dedupe": len(deduped),
-            "events_after_status_filter": total,
-            "dedupe_before": len(main_pool["topic_pool"]),
+            "dedupe_before": len(main_pool["relevance_pool"]),
             "dedupe_after": len(deduped),
+            "events_before_announcement_grouping": len(filtered_pre),
+            "events_after_announcement_grouping": len(filtered),
+            "duplicate_announcements_merged": max(0, len(filtered_pre) - len(filtered)),
+            "events_after_status_filter": total,
             "status_counts_pool": {s: int(status_counts_pool.get(s, 0)) for s in STORY_STATUSES},
             "status_counts_filtered": {s: int(status_counts_filtered.get(s, 0)) for s in STORY_STATUSES},
             "date_review": {
@@ -677,6 +1038,19 @@ def build_candidates(
             "top12_max_org": diversity["top12_max_org"],
             "top12_max_org_count": diversity["top12_max_org_count"],
             "top12_max_org_share": diversity["top12_max_org_share"],
+            "top12_max_subject_org_share": diversity["top12_max_org_share"],
+            "top12_max_publisher": diversity["top12_max_publisher"],
+            "top12_max_publisher_count": diversity["top12_max_publisher_count"],
+            "top12_max_publisher_share": diversity["top12_max_publisher_share"],
+            "top12_max_supplier": diversity["top12_max_supplier"],
+            "top12_max_supplier_count": diversity["top12_max_supplier_count"],
+            "top12_max_supplier_share": diversity["top12_max_supplier_share"],
+            "top12_unique_events": diversity["top12_unique_events"],
+            "top12_independent_events": diversity["top12_unique_events"],
+            "top12_unique_publishers": diversity["top12_unique_publishers"],
+            "top12_unique_subjects": diversity["top12_unique_subjects"],
+            "top12_unique_suppliers": diversity["top12_unique_suppliers"],
+            "top12_topic_distribution": diversity["top12_topic_distribution"],
             "query_ms": elapsed_ms,
         },
     }

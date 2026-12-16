@@ -267,6 +267,8 @@ def merge_similar_stories() -> dict[str, int]:
                 for b in rows[i + 1:]:
                     if b["id"] in dead:
                         continue
+                    if str(a["status"]) != str(b["status"]):
+                        continue
                     score, shared = event_sim(a["title"], b["title"])
                     if not (score >= 0.5 or (score >= 0.12 and shared >= 3) or (score >= 0.24 and shared >= 2)):
                         continue
@@ -313,6 +315,8 @@ def _merge_ids(conn, ids: list[int]) -> int:
     stories = [conn.execute("SELECT * FROM stories WHERE id=?", (i,)).fetchone() for i in ids]
     stories = [s for s in stories if s]
     if len(stories) < 2:
+        return 0
+    if len({str(s["status"]) for s in stories}) > 1:
         return 0
     source_keys = {r["source_key"] for r in conn.execute(
         f"SELECT DISTINCT source_key FROM items WHERE story_id IN ({','.join('?' for _ in stories)})",

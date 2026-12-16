@@ -975,7 +975,8 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
         """SELECT m.id, m.url, m.canonical_url, m.kind, m.mime, m.width, m.height,
                   m.duration, m.quality_score,
                   m.bytes, m.local_path, m.status,
-                  im.alt, im.caption, im.source_url, im.position,
+                  im.alt, im.caption, im.source_url, im.position, im.item_id source_item_id,
+                  i.url source_channel_url, i.original_url source_original_url, i.source_key source_key,
                   src.name source_name
            FROM media m
            JOIN item_media im ON im.media_id=m.id
@@ -1015,6 +1016,10 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
             "caption": d.get("caption") or "",
             "source_url": d.get("source_url") or "",
             "source_name": d.get("source_name") or "",
+            "source_item_id": d.get("source_item_id"),
+            "source_channel_url": d.get("source_channel_url") or "",
+            "source_original_url": d.get("source_original_url") or "",
+            "source_key": d.get("source_key") or "",
         })
     return out
 
@@ -1049,6 +1054,10 @@ def serialize_media(row: dict[str, Any]) -> dict[str, Any]:
         "caption": row.get("caption") or "",
         "source_url": row.get("source_url") or "",
         "source_name": row.get("source_name") or "",
+        "source_item_id": row.get("source_item_id"),
+        "source_channel_url": row.get("source_channel_url") or "",
+        "source_original_url": row.get("source_original_url") or "",
+        "source_key": row.get("source_key") or "",
     }
 
 
