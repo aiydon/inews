@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+import io
 import ipaddress
 import json
 import re
+import shutil
 import socket
+import subprocess
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from bs4 import BeautifulSoup
+from PIL import Image
 
 from . import config, db
 
@@ -34,13 +38,30 @@ VIDEO_HOSTS = (
     "youku.com", "ixigua.com", "douyin.com",
 )
 SKIP_IMAGE_RE = re.compile(
-    r"(avatar|logo|icon|emoji|qrcode|qr-code|sprite|spacer|tracking|pixel|badge)",
+    r"(avatar|logo|icon|emoji|qrcode|qr[-_]?code|sprite|spacer|tracking|pixel|badge|"
+    r"headshot|favicon|placeholder|spinner|loading|share|social|subscribe|advert|sponsor)",
     re.I,
 )
 SKIP_URL_RE = re.compile(
-    r"(?:^|[/_.-])(logo|avatar|icon|sprite|qrcode|qr-code)(?:[/_.-]|$)|\.svg(?:$|\?)|/1x1|/emoji/|gravatar\.com|s\.w\.org/images/core/emoji",
+    r"(?:^|[/_.-])(logo|avatar|icon|sprite|qrcode|qr[-_]?code|favicon|headshot|tracking|pixel)"
+    r"(?:[/_.-]|$)|\.svg(?:$|\?)|/1x1|/2x2|/emoji/|gravatar\.com|"
+    r"s\.w\.org/images/core/emoji|/include/images/tracking/",
     re.I,
 )
+MIN_IMAGE_W = 240
+MIN_IMAGE_H = 160
+MIN_IMAGE_BYTES = 2000
+MIN_VIDEO_W = 320
+MIN_VIDEO_H = 180
+MIN_VIDEO_SECONDS = 2.0
+MIN_VIDEO_BYTES = 50_000
+IMAGE_FORMAT_MIME = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+    "AVIF": "image/avif",
+}
 VIDEO_URL_RE = re.compile(r"\.(mp4|webm|mov)(?:$|\?)", re.I)
 
 
@@ -79,6 +100,87 @@ def _int_dim(v: Any) -> int | None:
         return n if 0 < n <= 20000 else None
     except Exception:
         return None
+
+
+def _query_dims(url: str) -> tuple[int | None, int | None]:
+    try:
+        params = {k.lower(): v for k, v in parse_qsl(urlparse(url).query, keep_blank_values=False)}
+    except Exception:
+        return None, None
+    w = _int_dim(params.get("w") or params.get("width") or params.get("resize_w"))
+    h = _int_dim(params.get("h") or params.get("height") or params.get("resize_h"))
+    return w, h
+
+
+def inspect_image(data: bytes) -> tuple[dict[str, Any] | None, str]:
+    """Validate an image payload by decoding its real dimensions, not URL metadata."""
+    if len(data) < MIN_IMAGE_BYTES:
+        return None, f"image too small ({len(data)} bytes)"
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            fmt = str(im.format or "").upper()
+            width, height = im.size
+            frames = int(getattr(im, "n_frames", 1) or 1)
+            im.verify()
+    except Exception as e:
+        return None, f"invalid image: {type(e).__name__}"
+    mime = IMAGE_FORMAT_MIME.get(fmt)
+    if not mime:
+        return None, f"unsupported image format {fmt or 'unknown'}"
+    if width < MIN_IMAGE_W or height < MIN_IMAGE_H:
+        return None, f"low resolution {width}x{height}"
+    if width * height > 48_000_000:
+        return None, f"oversized image {width}x{height}"
+    ratio = width / max(height, 1)
+    if ratio < 0.22 or ratio > 4.5:
+        return None, f"extreme aspect ratio {width}x{height}"
+    if fmt == "GIF" and (frames <= 1 and len(data) < 15_000):
+        return None, "small static gif"
+    resolution = (0.6 * min(width, 1600) / 1600 + 0.4 * min(height, 1000) / 1000) * 100
+    score = round(min(100.0, resolution), 1)
+    return {"mime": mime, "width": width, "height": height,
+            "duration": 0.0, "quality_score": score}, ""
+
+
+def _probe_video(path) -> dict[str, Any] | None:
+    if not shutil.which("ffprobe"):
+        return None
+    try:
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        data = json.loads(proc.stdout or "{}")
+        stream = (data.get("streams") or [{}])[0]
+        fmt = data.get("format") or {}
+        return {
+            "width": int(stream.get("width") or 0),
+            "height": int(stream.get("height") or 0),
+            "duration": float(fmt.get("duration") or 0),
+        }
+    except Exception:
+        return None
+
+
+def inspect_video(path, size: int) -> tuple[dict[str, Any] | None, str]:
+    if size < MIN_VIDEO_BYTES:
+        return None, f"video too small ({size} bytes)"
+    meta = _probe_video(path)
+    if meta is None:
+        return {"width": 0, "height": 0, "duration": 0.0, "quality_score": 55.0}, ""
+    width = int(meta.get("width") or 0)
+    height = int(meta.get("height") or 0)
+    duration = float(meta.get("duration") or 0)
+    if width < MIN_VIDEO_W or height < MIN_VIDEO_H:
+        return None, f"low video resolution {width}x{height}"
+    if duration and duration < MIN_VIDEO_SECONDS:
+        return None, f"video too short ({duration:.1f}s)"
+    resolution = (0.6 * min(width, 1920) / 1920 + 0.4 * min(height, 1080) / 1080) * 100
+    return {"width": width, "height": height, "duration": round(duration, 2),
+            "quality_score": round(min(100.0, resolution), 1)}, ""
 
 
 def _is_video_host(url: str) -> bool:
@@ -127,7 +229,10 @@ def _add(
         if SKIP_URL_RE.search(url):
             return
         w, h = _int_dim(width), _int_dim(height)
-        if (w and w < 60) or (h and h < 60):
+        qw, qh = _query_dims(url)
+        w = w or qw
+        h = h or qh
+        if (w and w < 200) or (h and h < 160):
             return
         width, height = w, h
     elif kind == "video":
@@ -417,15 +522,27 @@ def _save_bytes(canonical: str, data: bytes, ext: str) -> str:
     return rel
 
 
+def _media_result(media_id: int, status: str, **kw: Any) -> dict[str, Any]:
+    out = {
+        "id": media_id, "status": status, "local_path": "", "mime": "", "bytes": 0,
+        "width": 0, "height": 0, "duration": 0.0, "quality_score": 0.0, "error": "",
+    }
+    out.update(kw)
+    return out
+
+
 async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dict[str, Any]:
     media_id = int(row["id"])
     kind = str(row.get("kind") or "image")
     url = str(row.get("url") or "")
     if kind == "embed":
-        return {"id": media_id, "status": "embed", "local_path": "", "mime": "", "bytes": 0, "error": ""}
+        if not _is_video_host(url):
+            return _media_result(media_id, "rejected", error="unsupported embed host")
+        return _media_result(media_id, "embed", quality_score=80.0)
     if not url or not await _host_ok(url):
-        return {"id": media_id, "status": "failed", "local_path": "", "mime": "", "bytes": 0,
-                "error": "unsafe or empty media url"}
+        return _media_result(media_id, "failed", error="unsafe or empty media url")
+    if kind == "image" and SKIP_URL_RE.search(url):
+        return _media_result(media_id, "rejected", error="low quality image url")
     headers = {"User-Agent": config.USER_AGENT}
     if row.get("source_url"):
         try:
@@ -439,45 +556,56 @@ async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dic
             ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
             clen = int(resp.headers.get("content-length") or 0)
             if kind == "image":
-                if ctype == "image/svg+xml" or (ctype and not ctype.startswith("image/")):
-                    return {"id": media_id, "status": "failed", "local_path": "", "mime": ctype,
-                            "bytes": 0, "error": f"unsupported content type {ctype}"}
+                if ctype == "image/svg+xml" or (
+                    ctype and not ctype.startswith("image/") and ctype != "application/octet-stream"
+                ):
+                    return _media_result(media_id, "rejected", mime=ctype,
+                                         error=f"unsupported content type {ctype}")
                 limit = config.MEDIA_MAX_IMAGE_BYTES
                 if clen > limit:
-                    return {"id": media_id, "status": "failed", "local_path": "", "mime": ctype,
-                            "bytes": 0, "error": "image too large"}
-                ext = IMAGE_TYPES.get(ctype) or next(
-                    (e[1:] for e in IMAGE_EXTS if urlparse(url).path.lower().endswith(e)), "jpg"
-                )
+                    return _media_result(media_id, "rejected", mime=ctype, error="image too large")
             else:
                 limit = config.MEDIA_MAX_VIDEO_BYTES
                 if clen > limit or not (ctype.startswith("video/") or VIDEO_URL_RE.search(url)):
-                    return {"id": media_id, "status": "remote", "local_path": "", "mime": ctype,
-                            "bytes": clen, "error": ""}
-                ext = VIDEO_TYPES.get(ctype) or next(
-                    (e[1:] for e in (".mp4", ".webm", ".mov") if urlparse(url).path.lower().endswith(e)), "mp4"
-                )
+                    return _media_result(media_id, "remote", mime=ctype, bytes=clen,
+                                         quality_score=55.0)
             chunks: list[bytes] = []
             total = 0
             async for chunk in resp.aiter_bytes():
                 total += len(chunk)
                 if total > limit:
                     if kind == "video":
-                        return {"id": media_id, "status": "remote", "local_path": "", "mime": ctype,
-                                "bytes": clen or total, "error": ""}
-                    return {"id": media_id, "status": "failed", "local_path": "", "mime": ctype,
-                            "bytes": total, "error": "media too large"}
+                        return _media_result(media_id, "remote", mime=ctype,
+                                             bytes=clen or total, quality_score=55.0)
+                    return _media_result(media_id, "rejected", mime=ctype, bytes=total,
+                                         error="media too large")
                 chunks.append(chunk)
             data = b"".join(chunks)
             if not data:
-                return {"id": media_id, "status": "failed", "local_path": "", "mime": ctype,
-                        "bytes": 0, "error": "empty response"}
+                return _media_result(media_id, "failed", mime=ctype, error="empty response")
+            if kind == "image":
+                meta, reason = inspect_image(data)
+                if meta is None:
+                    return _media_result(media_id, "rejected", mime=ctype, bytes=len(data), error=reason)
+                ext = IMAGE_TYPES.get(meta["mime"]) or "jpg"
+                rel = _save_bytes(str(row.get("canonical_url") or url), data, ext)
+                return _media_result(media_id, "cached", local_path=rel, mime=meta["mime"],
+                                     bytes=len(data), width=meta["width"], height=meta["height"],
+                                     duration=0.0, quality_score=meta["quality_score"])
+            ext = VIDEO_TYPES.get(ctype) or next(
+                (e[1:] for e in (".mp4", ".webm", ".mov") if urlparse(url).path.lower().endswith(e)), "mp4"
+            )
             rel = _save_bytes(str(row.get("canonical_url") or url), data, ext)
-            return {"id": media_id, "status": "cached", "local_path": rel, "mime": ctype,
-                    "bytes": len(data), "error": ""}
+            path = config.MEDIA / rel
+            meta, reason = inspect_video(path, len(data))
+            if meta is None:
+                path.unlink(missing_ok=True)
+                return _media_result(media_id, "rejected", mime=ctype, bytes=len(data), error=reason)
+            return _media_result(media_id, "cached", local_path=rel, mime=ctype, bytes=len(data),
+                                 width=meta["width"], height=meta["height"],
+                                 duration=meta["duration"], quality_score=meta["quality_score"])
     except Exception as e:
-        return {"id": media_id, "status": "failed", "local_path": "", "mime": "",
-                "bytes": 0, "error": f"{type(e).__name__}: {str(e)[:180]}"}
+        return _media_result(media_id, "failed", error=f"{type(e).__name__}: {str(e)[:180]}")
 
 
 async def cache_pending(
@@ -517,7 +645,7 @@ async def cache_pending(
     finally:
         conn.close()
     if not rows:
-        return {"checked": 0, "cached": 0, "remote": 0, "failed": 0, "embed": 0}
+        return {"checked": 0, "cached": 0, "remote": 0, "failed": 0, "rejected": 0, "embed": 0}
     sem = asyncio.Semaphore(5)
     async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": config.USER_AGENT}) as client:
         async def one(row: dict[str, Any]) -> dict[str, Any]:
@@ -525,16 +653,18 @@ async def cache_pending(
                 return await _download_media(client, row)
         results = await asyncio.gather(*(one(r) for r in rows))
     now = db.now()
-    counts = {"cached": 0, "remote": 0, "failed": 0, "embed": 0}
+    counts = {"cached": 0, "remote": 0, "failed": 0, "rejected": 0, "embed": 0}
     conn = db.connect()
     try:
         for r in results:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
             conn.execute(
-                """UPDATE media SET status=?, local_path=?, mime=?, bytes=?, error=?, updated_at=?
-                   WHERE id=?""",
+                """UPDATE media SET status=?, local_path=?, mime=?, bytes=?, width=?, height=?,
+                          duration=?, quality_score=?, error=?, updated_at=? WHERE id=?""",
                 (r["status"], r.get("local_path") or "", r.get("mime") or "",
-                 int(r.get("bytes") or 0), r.get("error") or "", now, r["id"]),
+                 int(r.get("bytes") or 0), int(r.get("width") or 0), int(r.get("height") or 0),
+                 float(r.get("duration") or 0), float(r.get("quality_score") or 0),
+                 r.get("error") or "", now, r["id"]),
             )
         conn.commit()
     finally:
@@ -542,9 +672,133 @@ async def cache_pending(
     return {"checked": len(rows), **counts}
 
 
-def for_story(conn, story_id: int) -> list[dict[str, Any]]:
+def audit_cached(limit: int | None = None) -> dict[str, Any]:
+    """Validate cached/pending media and reject low quality or broken assets."""
+    conn = db.connect()
+    try:
+        sql = """SELECT * FROM media WHERE status IN ('cached','pending','embed','remote')
+                 ORDER BY id"""
+        args: tuple[Any, ...] = ()
+        if limit and limit > 0:
+            sql += " LIMIT ?"
+            args = (limit,)
+        rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+        counts = {"checked": len(rows), "cached_ok": 0, "rejected": 0,
+                  "pending_pruned": 0, "remote_ok": 0, "removed_files": 0}
+        now = db.now()
+        for r in rows:
+            mid = int(r["id"])
+            kind = str(r.get("kind") or "image")
+            status = str(r.get("status") or "")
+            url = str(r.get("url") or "")
+            if status == "cached":
+                rel = str(r.get("local_path") or "")
+                path = config.MEDIA / rel if rel else None
+                if not path or not path.exists():
+                    conn.execute(
+                        """UPDATE media SET status='rejected', local_path='', bytes=0,
+                           quality_score=0, error=?, updated_at=? WHERE id=?""",
+                        ("missing local media file", now, mid),
+                    )
+                    counts["rejected"] += 1
+                    continue
+                size = path.stat().st_size
+                if kind == "image":
+                    try:
+                        data = path.read_bytes()
+                    except Exception:
+                        data = b""
+                    meta, reason = inspect_image(data)
+                    if meta is None:
+                        path.unlink(missing_ok=True)
+                        conn.execute(
+                            """UPDATE media SET status='rejected', local_path='', bytes=0,
+                               quality_score=0, error=?, updated_at=? WHERE id=?""",
+                            (reason, now, mid),
+                        )
+                        counts["rejected"] += 1
+                        counts["removed_files"] += 1
+                    else:
+                        conn.execute(
+                            """UPDATE media SET status='cached', mime=?, bytes=?, width=?, height=?,
+                               duration=0, quality_score=?, error='', updated_at=? WHERE id=?""",
+                            (meta["mime"], len(data), meta["width"], meta["height"],
+                             meta["quality_score"], now, mid),
+                        )
+                        counts["cached_ok"] += 1
+                elif kind == "video":
+                    meta, reason = inspect_video(path, size)
+                    if meta is None:
+                        path.unlink(missing_ok=True)
+                        conn.execute(
+                            """UPDATE media SET status='rejected', local_path='', bytes=0,
+                               quality_score=0, error=?, updated_at=? WHERE id=?""",
+                            (reason, now, mid),
+                        )
+                        counts["rejected"] += 1
+                        counts["removed_files"] += 1
+                    else:
+                        conn.execute(
+                            """UPDATE media SET status='cached', bytes=?, width=?, height=?,
+                               duration=?, quality_score=?, error='', updated_at=? WHERE id=?""",
+                            (size, meta["width"], meta["height"], meta["duration"],
+                             meta["quality_score"], now, mid),
+                        )
+                        counts["cached_ok"] += 1
+                else:
+                    counts["cached_ok"] += 1
+            elif status == "pending":
+                bad = ""
+                if kind == "image":
+                    if SKIP_URL_RE.search(url):
+                        bad = "low quality image url"
+                    else:
+                        qw, qh = _query_dims(url)
+                        if (qw and qw < 200) or (qh and qh < 160):
+                            bad = f"low resolution url {qw or '?'}x{qh or '?'}"
+                elif kind == "embed" and not _is_video_host(url):
+                    bad = "unsupported embed host"
+                elif kind == "video" and not VIDEO_URL_RE.search(url) and not _is_video_host(url):
+                    bad = "unsupported video url"
+                if bad:
+                    conn.execute(
+                        """UPDATE media SET status='rejected', local_path='', bytes=0,
+                           quality_score=0, error=?, updated_at=? WHERE id=?""",
+                        (bad, now, mid),
+                    )
+                    counts["pending_pruned"] += 1
+            elif status == "embed":
+                if not _is_video_host(url):
+                    conn.execute(
+                        """UPDATE media SET status='rejected', quality_score=0, error=?,
+                           updated_at=? WHERE id=?""",
+                        ("unsupported embed host", now, mid),
+                    )
+                    counts["rejected"] += 1
+                else:
+                    conn.execute(
+                        """UPDATE media SET quality_score=80, error='', updated_at=?
+                           WHERE id=?""",
+                        (now, mid),
+                    )
+                    counts["cached_ok"] += 1
+            elif status == "remote":
+                conn.execute(
+                    """UPDATE media SET quality_score=CASE WHEN quality_score=0 THEN 55 ELSE
+                       quality_score END, error='', updated_at=? WHERE id=?""",
+                    (now, mid),
+                )
+                counts["remote_ok"] += 1
+        conn.commit()
+        return counts
+    finally:
+        conn.close()
+
+
+def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
     rows = conn.execute(
         """SELECT m.id, m.url, m.canonical_url, m.kind, m.mime, m.width, m.height,
+                  m.duration, m.quality_score,
                   m.bytes, m.local_path, m.status,
                   im.alt, im.caption, im.source_url, im.position,
                   src.name source_name
@@ -557,7 +811,7 @@ def for_story(conn, story_id: int) -> list[dict[str, Any]]:
                     CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1
                                       WHEN 'embed' THEN 2 ELSE 3 END,
                     COALESCE(src.is_primary, 0) DESC, COALESCE(src.weight, 0) DESC,
-                    im.position, m.id""",
+                    COALESCE(m.quality_score, 0) DESC, im.position, m.id""",
         (story_id,),
     ).fetchall()
     seen: set[int] = set()
@@ -568,6 +822,8 @@ def for_story(conn, story_id: int) -> list[dict[str, Any]]:
         if mid in seen:
             continue
         seen.add(mid)
+        if max_items and len(out) >= max_items:
+            break
         out.append({
             "id": mid,
             "url": d["url"],
@@ -576,6 +832,8 @@ def for_story(conn, story_id: int) -> list[dict[str, Any]]:
             "mime": d.get("mime") or "",
             "width": d.get("width"),
             "height": d.get("height"),
+            "duration": float(d.get("duration") or 0),
+            "quality_score": float(d.get("quality_score") or 0),
             "bytes": int(d.get("bytes") or 0),
             "status": d.get("status") or "pending",
             "alt": d.get("alt") or "",
@@ -584,3 +842,8 @@ def for_story(conn, story_id: int) -> list[dict[str, Any]]:
             "source_name": d.get("source_name") or "",
         })
     return out
+
+
+if __name__ == "__main__":
+    db.init_db()
+    print(json.dumps(audit_cached(), ensure_ascii=False))

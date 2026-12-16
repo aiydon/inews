@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build start stop restart status logs run-once typecheck check backfill-media clean
+.PHONY: help setup build start stop restart status logs run-once typecheck check backfill-media audit-media clean
 
 help:
 	@echo "inews"
@@ -44,6 +44,9 @@ run-once:
 	uv run python -m server.pipeline
 backfill-media:
 	uv run python -m server.backfill --days 7 --digest-only --concurrency 16 --download-limit 1000
+
+audit-media:
+	uv run python -m server.media
 
 typecheck:
 	bun run typecheck

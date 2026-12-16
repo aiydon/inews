@@ -127,7 +127,11 @@ flowchart LR
 
 ## 媒体缓存
 - 采集阶段从 RSS `media:content`、`media:thumbnail`、enclosure、正文图片、`og:image`、`<video>`、视频 provider iframe 中提取媒体候选。
-- 图片下载到 `data/media/`，数据库记录 URL、MIME、尺寸、字节数和本地路径；视频小于阈值时缓存，否则保留远程地址；图片大小上限 8MB，视频上限 25MB。
+- 图片下载后使用 Pillow 校验真实格式和尺寸；低于 240×160、极小文件、异常比例、SVG、图标、头像、emoji 和追踪像素会被标记拒绝，不再进入前端媒体列表。
+- 视频下载后使用 ffprobe 校验分辨率与时长；低于 320×180 或短于 2 秒的视频会被拒绝，过大的视频保留远程地址。
+- 数据库记录 `width`、`height`、`duration`、`quality_score`、`MIME`、字节数和本地路径；事件媒体按视频、嵌入视频、图片排序，并优先展示高质量和一手来源素材。
+- 事件详情最多返回 24 项媒体，简报最多 12 项，避免单个聚合事件媒体过多。
+- 历史媒体可使用 `make audit-media` 重新校验，拒绝项会同步删除本地缓存文件。
 - `GET /api/stories/{id}` 返回 `media` 列表，包含 `url` 本地缓存地址或原始地址、`original_url`、`kind`、`alt`、`caption`、`source_name`、`source_url`。
 - 媒体按事件合并去重，视频和嵌入视频优先展示，图片和视频使用同一套左右切换轮播，详情页和简报页复用。
 - Agent 提示词已说明事件详情和简报都会返回媒体字段，便于生成视频时使用配图、封面和视频素材。

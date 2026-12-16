@@ -178,7 +178,7 @@ def _source_names(raw: str | None) -> list[str]:
 
 def _story_media(conn, story_id: int, origin: str = "") -> list[dict[str, Any]]:
     out = []
-    for m in media_mod.for_story(conn, story_id):
+    for m in media_mod.for_story(conn, story_id, max_items=12):
         original = str(m.get("url") or "")
         local_path = str(m.get("local_path") or "")
         if local_path:

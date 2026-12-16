@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS media (
   mime TEXT DEFAULT '',
   width INTEGER,
   height INTEGER,
+  duration REAL DEFAULT 0,
+  quality_score REAL DEFAULT 0,
   bytes INTEGER DEFAULT 0,
   local_path TEXT DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
@@ -1011,6 +1013,11 @@ def seed(conn: sqlite3.Connection) -> None:
     icols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     if "media_checked_at" not in icols:
         conn.execute("ALTER TABLE items ADD COLUMN media_checked_at TEXT")
+    mcols = {r[1] for r in conn.execute("PRAGMA table_info(media)")}
+    if "duration" not in mcols:
+        conn.execute("ALTER TABLE media ADD COLUMN duration REAL DEFAULT 0")
+    if "quality_score" not in mcols:
+        conn.execute("ALTER TABLE media ADD COLUMN quality_score REAL DEFAULT 0")
     kcols = {r[1] for r in conn.execute("PRAGMA table_info(keywords)")}
     if "parent" not in kcols:
         conn.execute("ALTER TABLE keywords ADD COLUMN parent TEXT DEFAULT ''")

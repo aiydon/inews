@@ -72,7 +72,7 @@ async def run_backfill(
         await client.aclose()
 
     cached_total = 0
-    counts = {"cached": 0, "remote": 0, "failed": 0, "embed": 0}
+    counts = {"cached": 0, "remote": 0, "failed": 0, "rejected": 0, "embed": 0}
     while True:
         remaining = download_limit - cached_total if download_limit > 0 else 100
         if remaining <= 0:
