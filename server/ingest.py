@@ -781,7 +781,7 @@ async def ingest_all() -> dict[str, Any]:
     return stats
 
 
-async def enrich_content(item: dict[str, Any], conn=None, force: bool = False) -> str:
+async def enrich_content(item: dict[str, Any], conn=None, force: bool = False, client=None) -> str:
     """Fetch and extract main article text and media; returns cached content when present."""
     if not force and item.get("content") and len(item["content"]) > 400:
         return item["content"]
@@ -791,11 +791,16 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False) -
     fetched = False
     text = ""
     media_rows: list[dict[str, Any]] = []
+    own_client = client is None
+    if own_client:
+        client = httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=httpx.Timeout(15, connect=4),
+            headers={"User-Agent": config.USER_AGENT},
+        )
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=25,
-                                     headers={"User-Agent": config.USER_AGENT}) as client:
-            r = await client.get(url)
-            r.raise_for_status()
+        r = await client.get(url)
+        r.raise_for_status()
         text = trafilatura.extract(
             r.text, include_comments=False, include_tables=False,
             favor_precision=True,
@@ -805,6 +810,9 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False) -
         fetched = True
     except Exception:
         text = ""
+    finally:
+        if own_client:
+            await client.aclose()
     own = conn is None
     target = conn or db.connect()
     try:

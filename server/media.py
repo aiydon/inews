@@ -261,7 +261,7 @@ def save_candidates(
         return 0
     now = db.now()
     saved = 0
-    for pos, cand in enumerate(candidates[:20]):
+    for pos, cand in enumerate(candidates[: config.MAX_MEDIA_PER_ITEM]):
         kind = str(cand.get("kind") or "image")
         if kind not in {"image", "video", "embed"}:
             continue
@@ -290,9 +290,9 @@ def save_candidates(
     return saved
 
 
-def select_need_enrich(limit: int = 12) -> list[dict[str, Any]]:
+def select_need_enrich(limit: int = 12, days: int = 7) -> list[dict[str, Any]]:
     from datetime import UTC, datetime, timedelta
-    cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
     conn = db.connect()
     try:
         rows = conn.execute(
@@ -370,7 +370,8 @@ async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dic
         except Exception:
             pass
     try:
-        async with client.stream("GET", url, headers=headers, timeout=httpx.Timeout(20, connect=7)) as resp:
+        async with asyncio.timeout(25):
+          async with client.stream("GET", url, headers=headers, timeout=httpx.Timeout(15, connect=7)) as resp:
             resp.raise_for_status()
             ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
             clen = int(resp.headers.get("content-length") or 0)
@@ -416,16 +417,40 @@ async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dic
                 "bytes": 0, "error": f"{type(e).__name__}: {str(e)[:180]}"}
 
 
-async def cache_pending(limit: int = 40) -> dict[str, Any]:
+async def cache_pending(
+    limit: int = 40,
+    digest_only: bool = False,
+    days: int = 7,
+) -> dict[str, Any]:
+    from datetime import UTC, datetime, timedelta
+
     conn = db.connect()
     try:
-        rows = [dict(r) for r in conn.execute(
-            """SELECT m.*, (SELECT im.source_url FROM item_media im
-                            WHERE im.media_id=m.id LIMIT 1) source_url
-               FROM media m WHERE m.status='pending'
-               ORDER BY m.id DESC LIMIT ?""",
-            (limit,),
-        )]
+        if digest_only:
+            cutoff = (datetime.now(UTC) - timedelta(days=max(1, days))).isoformat(timespec="seconds")
+            rows = [dict(r) for r in conn.execute(
+                """SELECT m.*, (SELECT im.source_url FROM item_media im
+                                WHERE im.media_id=m.id LIMIT 1) source_url
+                   FROM media m WHERE m.status='pending'
+                     AND EXISTS (
+                       SELECT 1 FROM item_media im2
+                       JOIN items i2 ON i2.id=im2.item_id
+                       JOIN stories s ON s.id=i2.story_id
+                       WHERE im2.media_id=m.id
+                         AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
+                         AND (s.status IN ('verified','mostly') OR s.category='开源项目')
+                     )
+                   ORDER BY m.id DESC LIMIT ?""",
+                (cutoff, limit),
+            )]
+        else:
+            rows = [dict(r) for r in conn.execute(
+                """SELECT m.*, (SELECT im.source_url FROM item_media im
+                                WHERE im.media_id=m.id LIMIT 1) source_url
+                   FROM media m WHERE m.status='pending'
+                   ORDER BY m.id DESC LIMIT ?""",
+                (limit,),
+            )]
     finally:
         conn.close()
     if not rows:

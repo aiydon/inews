@@ -131,6 +131,7 @@ flowchart LR
 - `GET /api/stories/{id}` 返回 `media` 列表，包含 `url` 本地缓存地址或原始地址、`original_url`、`kind`、`alt`、`caption`、`source_name`、`source_url`。
 - 详情页展示配图、视频和图片大图预览，默认展示前 8 项，可展开全部。
 - Agent 提示词已说明媒体字段，便于生成视频时使用配图、封面和视频素材。
+- 历史新闻补齐媒体可运行 `make backfill-media`，默认补齐近 7 天简报候选事件，支持断点续跑。
 
 ## 目录
 
