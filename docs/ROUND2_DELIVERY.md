@@ -6,6 +6,16 @@
 
 本文件区分设计/实现、离线验证和部署状态。生产历史日期待查记录没有执行批量改写。
 
+## 部署状态
+
+- 实现提交：`ad589a1866`；详情 `source_items` 别名修复提交：`a37ae9deb6`。
+- 生产迁移前备份：`/tmp/inews-round2-pre-migration.db`；迁移前只读预览为旧唯一索引存在、canonical 冲突 0、item_key 冲突 0、日期待查 8 条。
+- 已执行增量 schema 迁移并重启 API/worker：部署后 92 个配置源全部 `ok`；API 与 worker 均运行。
+- 部署后正常 worker 周期 `run 210` 完成：`status=ok`，新增条目 12、新增事件 44、核验 8 条，成本 `¥0.045457`。
+- 生产日期元数据没有执行 `date_audit apply`；8 条 Kimi 待查记录仍保留原始字段。
+- 本轮新增源在部署时完成实际入库：Runway、Seed、Gemini API、ZCode、SiliconFlow、Transformers Releases 有新增；Cursor、Ollama Releases 当前窗口 0 条按低频观察。
+- 当前 API 实测：12 月 16 日默认核心候选 `total=74`（快照口径，worker 继续补录后可变），`snapshot_version` 随写入变化；12 月 14 日日期待查 `total=8`（503-510）；642 详情 `source_items`、媒体来源、独立来源数 2 正常；1831 详情返回 `status=verified`、`evaluated_status=mostly`、`verification_review_required=true`。
+
 ## 一、已实现并验证的能力
 
 ### 1. 采集渠道、原文、出版机构和独立证据
