@@ -4,11 +4,11 @@ import type { KeywordGraph, KeywordGraphNode } from "../api";
 import graphStyles from "../keyword-graph.css" with { type: "text" };
 
 const ROOT_FALLBACK = [
-  "AI", "数学", "政治", "经济", "文化", "科技", "科学", "社会", "区域", "军事",
+  "AI", "数学", "政治", "经济", "财经", "文化", "科技", "科学", "社会", "区域", "军事",
 ];
 const PALETTE = [
-  "#c0431f", "#2f5368", "#1f6b4a", "#9c6a10", "#76506b",
-  "#3f6f89", "#8a5a2b", "#5f6f34", "#8c3b5a", "#5b4b8a",
+  "#c0431f", "#2f5368", "#1f6b4a", "#9c6a10", "#8a5a2b", "#76506b",
+  "#3f6f89", "#5f6f34", "#8c3b5a", "#5b4b8a", "#5d7f8f",
 ];
 const VIEW_W = 840;
 const VIEW_H = 520;

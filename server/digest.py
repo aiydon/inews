@@ -70,15 +70,26 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
     }
 
 
-def _domain_for(keywords: list[Any], category: str) -> str:
+def _domain_for(
+    keywords: list[Any],
+    category: str,
+    term_domains: dict[str, str] | None = None,
+) -> str:
+    values = {str(k).strip() for k in keywords if isinstance(k, str)}
+    keyword_domains = {
+        term_domains.get(k, "") for k in values
+    } if term_domains else set()
+    if "财经" in keyword_domains and category in ("经济", "其他", "公司商业", ""):
+        return "财经"
     if category in CATEGORY_DOMAIN:
         return CATEGORY_DOMAIN[category]
     if category in db.ROOT_TERMS:
         return category
-    values = {str(k).strip() for k in keywords if isinstance(k, str)}
     for root in db.ROOT_TERMS:
         if root in values:
             return root
+    if "财经" in keyword_domains:
+        return "财经"
     return "社会"
 
 
@@ -171,13 +182,16 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
 
         max_total = 64 if period == "daily" else 120
         per_topic = 12 if period == "daily" else 24
+        term_domains = _keyword_domains(
+            conn.execute("SELECT term,parent FROM keywords").fetchall()
+        )
         selected: list[dict[str, Any]] = []
         topic_counts: dict[str, int] = {}
         for r in rows:
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
                 keywords = []
-            topic = _domain_for(keywords, str(r["category"] or ""))
+            topic = _domain_for(keywords, str(r["category"] or ""), term_domains)
             if topic_counts.get(topic, 0) >= per_topic:
                 continue
             claims = [
@@ -220,9 +234,7 @@ def build_digest(period: str = "daily", date: str | None = None) -> dict[str, An
                LIMIT 160""",
             (start_iso, end_iso),
         ).fetchall()
-        hot_term_domains = _keyword_domains(
-            conn.execute("SELECT term,parent FROM keywords").fetchall()
-        )
+        hot_term_domains = term_domains
         hot_by_platform: dict[str, int] = {}
         hot_entries: list[dict[str, Any]] = []
         max_hot = 18 if period == "daily" else 30
