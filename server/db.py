@@ -1175,6 +1175,9 @@ def seed(conn: sqlite3.Connection) -> None:
             (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
              SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, s["key"]),
         )
+    conn.execute(
+        "UPDATE media SET status='pending', error='' WHERE status IN ('embed','remote')"
+    )
     _retag_story_keywords(conn)
     conn.commit()
 

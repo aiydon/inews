@@ -27,9 +27,9 @@ Base URL: `{base}`
 ## 媒体字段与质量
 
 - 媒体项字段统一为 `id`、`url`、`original_url`、`local`、`kind`、`mime`、`width`、`height`、`duration`、`quality_score`、`bytes`、`status`、`alt`、`caption`、`source_url`、`source_name`。
-- `url` 为相对路径 `/media/<local_path>` 时表示已本地缓存的媒体，需相对 API Base URL 解析后访问；远程媒体和嵌入视频的 `url` 保留原始地址。`original_url` 始终是原始来源 URL，`local` 表示是否已缓存。
-- 列表摘要字段：`media_count` 为可用缓存/远程/嵌入媒体数，`video_count` 为可用视频/嵌入视频数，`cover_url` 为首个可用图片地址，缓存图为相对路径，远程图为原始地址，无图时为空字符串，`cover_kind` 为 `image` 或空字符串。完整 `media` 仅由事件详情和简报返回。
-- 媒体质量过滤：图片经 Pillow 校验，低于 240×160、过小、过大、极端的宽高比、SVG、静态小 GIF、图标、头像、emoji、logo 和追踪像素会被拒绝；视频经 ffprobe 校验，低于 320×180、短于 2 秒或过小会被拒绝，过大的视频保留远程地址；不受支持的嵌入地址会被拒绝。每条来源最多 8 个候选，事件媒体按视频、嵌入视频、图片排序，同类按缓存状态、一手来源、来源权重、质量分降序后再按来源内位置排序。
+- 所有返回的媒体都已下载到本地,`url` 是相对路径 `/media/<local_path>`,需相对 API Base URL 解析后访问;`original_url` 保留原始来源 URL,`local` 恒为 true。仅返回本地文件,不返回纯链接或 iframe。
+- 列表摘要字段：`media_count` 为可用本地媒体数，`video_count` 为可用本地视频数，`cover_url` 为首个可用本地图片相对路径，无图时为空字符串，`cover_kind` 为 `image` 或空字符串。完整 `media` 仅由事件详情和简报返回。
+- 媒体质量过滤：图片经 Pillow 校验，低于 240×160、过小、过大、极端的宽高比、SVG、静态小 GIF、图标、头像、emoji、logo 和追踪像素会被拒绝；视频经 ffprobe 校验，低于 320×180、短于 2 秒或过小会被拒绝，嵌入视频和超大直连视频由 yt-dlp 下载到本地，下载失败或超限的链接型媒体会被排除。每条来源最多 8 个候选，事件媒体按视频、图片排序，同类按一手来源、来源权重、质量分降序后再按来源内位置排序。YouTube 嵌入需要配置 `YTDLP_COOKIES_FILE` 或 `YTDLP_COOKIES_FROM_BROWSER`，未配置时直接排除。
 
 ## 使用方式
 

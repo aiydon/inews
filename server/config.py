@@ -44,6 +44,11 @@ MAX_MEDIA_DOWNLOAD_PER_CYCLE = int(os.getenv("MAX_MEDIA_DOWNLOAD_PER_CYCLE", "60
 MAX_MEDIA_PER_ITEM = int(os.getenv("MAX_MEDIA_PER_ITEM", "8"))
 MEDIA_MAX_IMAGE_BYTES = int(os.getenv("MEDIA_MAX_IMAGE_BYTES", str(8 * 1024 * 1024)))
 MEDIA_MAX_VIDEO_BYTES = int(os.getenv("MEDIA_MAX_VIDEO_BYTES", str(25 * 1024 * 1024)))
+YTDLP_MAX_FILESIZE_MB = int(os.getenv("YTDLP_MAX_FILESIZE_MB", "80"))
+YTDLP_TIMEOUT_SEC = int(os.getenv("YTDLP_TIMEOUT_SEC", "60"))
+YTDLP_PER_CALL = int(os.getenv("YTDLP_PER_CALL", "4"))
+YTDLP_COOKIES_FILE = os.getenv("YTDLP_COOKIES_FILE", "")
+YTDLP_COOKIES_FROM_BROWSER = os.getenv("YTDLP_COOKIES_FROM_BROWSER", "")
 PORT = int(os.getenv("PORT", "8791"))
 
 # CNY per 1M tokens, from the model catalog (deepseek-flash).

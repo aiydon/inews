@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build start stop restart status logs run-once typecheck check backfill-media audit-media clean
+.PHONY: help setup build start stop restart status logs run-once typecheck check backfill-media audit-media download-videos clean
 
 help:
 	@echo "inews"
@@ -14,6 +14,8 @@ help:
 	@echo "  make logs      跟踪后台日志"
 	@echo "  make run-once  前台跑一轮采集+核查"
 	@echo "  make check     类型检查 + Python 编译检查"
+	@echo "  make download-videos  补下载待处理的本地视频"
+	@echo "  make audit-media       重新校验媒体质量"
 
 setup:
 	uv sync
@@ -47,6 +49,9 @@ backfill-media:
 
 audit-media:
 	uv run python -m server.media
+
+download-videos:
+	uv run python -m server.media --videos
 
 typecheck:
 	bun run typecheck

@@ -128,15 +128,15 @@ flowchart LR
 ## 媒体与多模态
 - 采集阶段从 RSS `media:content`、`media:thumbnail`、enclosure、正文图片、`og:image`、`<video>`、视频 provider iframe 中提取媒体候选；每条来源最多保留 8 个候选。
 - 图片下载后使用 Pillow 校验真实格式和尺寸；低于 240×160、小于 2KB、超过 4800 万像素、宽高比极端、SVG、静态小 GIF、URL 中的图标/头像/emoji/追踪像素/logo/占位图等低质素材会被标记拒绝，不再进入前端媒体列表。
-- 视频下载后使用 ffprobe 校验分辨率与时长；低于 320×180、短于 2 秒、小于 50KB 的视频会被拒绝；超过大小上限的视频保留远程地址。
-- 支持 YouTube / Bilibili 等受信任视频 provider 的嵌入播放；不受支持的嵌入地址会被拒绝。
-- 数据库记录 `width`、`height`、`duration`、`quality_score`、`MIME`、字节数、状态和本地路径；事件媒体按视频、嵌入视频、图片排序，同类媒体按缓存状态、一手来源、来源权重、质量分降序，再按来源内位置与 id 稳定排序。
-- 列表类接口（总览、事件列表、世界、信息流事件条目及其嵌套 `story`）不返回完整 `media` 数组，只返回摘要字段：`media_count`（可用缓存/远程/嵌入媒体数）、`video_count`（可用视频/嵌入视频数）、`cover_url`（首个可用图片，缓存图为相对地址，远程图为原始地址，无则为空字符串）、`cover_kind`（`image` 或空字符串）。统一信息流的热榜条目同样返回这四个零值/空字段，字段结构保持一致。
+- 视频和嵌入视频统一尝试下载到本地；直接视频先用 httpx,超过直连限制或嵌入视频改用 `yt-dlp`,默认最高 720p、单文件上限 80MB、超时 60 秒。下载后使用 ffprobe 校验,低于 320×180、短于 2 秒、小于 50KB 或读取失败会被拒绝。
+- YouTube 嵌入受反爬限制,未配置 `YTDLP_COOKIES_FILE` 或 `YTDLP_COOKIES_FROM_BROWSER` 时快速标记失败并排除;Bilibili 等其他 provider 直接由 yt-dlp 下载。下载失败的链接型媒体不进入 API,避免调用方拿到无本地文件的链接。
+- 数据库记录 `width`、`height`、`duration`、`quality_score`、`MIME`、字节数、状态和本地路径;API 只返回 `status=cached` 且存在本地文件的媒体,前端不再渲染 iframe 或远程视频。
+- 列表类接口(总览、事件列表、世界、信息流事件条目及其嵌套 `story`)不返回完整 `media` 数组,只返回摘要字段:`media_count`(可用本地媒体数)、`video_count`(可用本地视频数)、`cover_url`(首个可用本地图片,无则为空字符串)、`cover_kind`(`image` 或空字符串)。统一信息流的热榜条目同样返回这四个零值/空字段,字段结构保持一致。
 - 完整 `media` 数组只在事件详情 `GET /api/stories/{id}`（最多 24 项）和简报 `GET /api/digest`（每事件最多 12 项）中返回，避免单个聚合事件媒体过多。
 - 每个媒体项共享字段：`id`、`url`、`original_url`、`local`、`kind`、`mime`、`width`、`height`、`duration`、`quality_score`、`bytes`、`status`、`alt`、`caption`、`source_url`、`source_name`。
-- 缓存媒体的 `url` 是相对路径 `/media/<local_path>`，前端与 agent 需相对 API Base URL（或页面 origin）解析后使用；远程媒体和嵌入视频的 `url` 保留原始地址。`original_url` 始终为原始来源 URL，`local` 表示是否已本地缓存。
-- 媒体按事件合并去重，视频和嵌入视频优先展示，图片和视频使用同一套左右切换轮播，详情页和简报页复用。
-- 历史媒体可使用 `make audit-media` 重新校验，拒绝项会同步删除本地缓存文件；历史新闻补齐媒体可运行 `make backfill-media`，默认补齐近 7 天简报候选事件，支持断点续跑。
+- 媒体 `url` 统一为相对路径 `/media/<local_path>`，前端与 agent 需相对 API Base URL（或页面 origin）解析后使用；`original_url` 保留原始来源 URL，`local` 恒为 true。
+- 媒体按事件合并去重，视频优先展示，图片和视频使用同一套左右切换轮播，详情页和简报页复用。
+- 历史媒体可使用 `make audit-media` 重新校验，拒绝项会同步删除本地缓存文件；历史新闻补齐媒体可运行 `make backfill-media`；补下载视频可运行 `make download-videos`。
 
 ## 目录
 

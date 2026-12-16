@@ -4,13 +4,11 @@ import type { Media } from "../api";
 const MEDIA_KINDS: Record<string, true> = {
   image: true,
   video: true,
-  embed: true,
   audio: true,
 };
 
 function kindLabel(kind: string): string {
   if (kind === "video") return "视频";
-  if (kind === "embed") return "嵌入视频";
   if (kind === "image") return "图片";
   if (kind === "audio") return "音频";
   return "媒体";
@@ -26,6 +24,8 @@ export function usableMedia(media?: Media[] | null): Media[] {
       !!m &&
       MEDIA_KINDS[m.kind] === true &&
       m.status !== "rejected" &&
+      m.status !== "failed" &&
+      (m.local || mediaSrc(m).startsWith("/media/")) &&
       mediaSrc(m).length > 0,
   );
 }
@@ -41,7 +41,7 @@ export function summarizeMedia(media?: Media[] | null): {
   let videos = 0;
   for (const m of items) {
     if (m.kind === "image") images += 1;
-    else if (m.kind === "video" || m.kind === "embed") videos += 1;
+    else if (m.kind === "video") videos += 1;
   }
   return { items, total: items.length, images, videos };
 }
@@ -176,15 +176,6 @@ export default function MediaCarousel({
           >
             您的浏览器不支持视频播放。
           </video>
-        ) : active.kind === "embed" ? (
-          <iframe
-            key={`${active.id}-${activeSrc}`}
-            src={activeSrc}
-            title={activeCaption || "嵌入视频"}
-            loading="lazy"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
         ) : (
           <audio
             key={`${active.id}-${activeSrc}`}

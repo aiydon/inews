@@ -729,12 +729,14 @@ def sources() -> list[dict[str, Any]]:
         for m in conn.execute(
             """SELECT i.source_key,
                       COUNT(DISTINCT im.media_id) media_total,
-                      COUNT(DISTINCT CASE WHEN m.status IN ('cached','remote','embed')
+                      COUNT(DISTINCT CASE WHEN m.status='cached'
+                                            AND COALESCE(m.local_path,'')!=''
                                           THEN im.media_id END) media_usable,
                       COUNT(DISTINCT CASE WHEN m.status='rejected'
                                           THEN im.media_id END) media_rejected,
                       COUNT(DISTINCT CASE WHEN m.kind IN ('video','embed')
-                                           AND m.status IN ('cached','remote','embed')
+                                           AND m.status='cached'
+                                           AND COALESCE(m.local_path,'')!=''
                                           THEN im.media_id END) media_videos,
                       ROUND(AVG(CASE WHEN m.status='cached' AND m.kind='image'
                                      THEN m.quality_score END), 1) media_avg_quality

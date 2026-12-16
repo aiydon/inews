@@ -10,6 +10,9 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
@@ -454,7 +457,7 @@ def save_candidates(
                 """INSERT INTO media(canonical_url,url,kind,width,height,status,created_at,updated_at)
                    VALUES(?,?,?,?,?,?,?,?)""",
                 (canon, url, kind, _int_dim(cand.get("width")), _int_dim(cand.get("height")),
-                 "embed" if kind == "embed" else "pending", now, now),
+                 "pending", now, now),
             )
             media_id = int(cur.lastrowid)
             saved += 1
@@ -536,9 +539,112 @@ def _save_bytes(canonical: str, data: bytes, ext: str) -> str:
     return rel
 
 
+def _save_file(canonical: str, src: Path, ext: str) -> str:
+    digest = hashlib.sha256(canonical.encode()).hexdigest()[:28]
+    rel = f"{digest[:2]}/{digest}.{ext.lstrip('.') or 'mp4'}"
+    dest = config.MEDIA / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        dest.unlink()
+    shutil.move(str(src), dest)
+    return rel
+
+
+def _ytdlp_watch_url(url: str) -> str:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    parts = [p for p in parsed.path.split("/") if p]
+    if "youtube" in host and len(parts) >= 2 and parts[0] == "embed":
+        return f"https://www.youtube.com/watch?v={parts[1]}"
+    if "youtu.be" in host and parts:
+        return f"https://www.youtube.com/watch?v={parts[0]}"
+    if "bilibili" in host:
+        params = dict(parse_qsl(parsed.query, keep_blank_values=False))
+        bvid = params.get("bvid")
+        if bvid:
+            return f"https://www.bilibili.com/video/{bvid}"
+    return url
+
+
+def _download_with_ytdlp(media_id: int, kind: str, url: str, canonical: str) -> dict[str, Any]:
+    if not url or (kind == "embed" and not _is_video_host(url)):
+        return _media_result(media_id, "rejected", error="unsupported embed host")
+    config.CACHE.mkdir(parents=True, exist_ok=True)
+    max_bytes = config.YTDLP_MAX_FILESIZE_MB * 1024 * 1024
+    watch_url = _ytdlp_watch_url(url) if kind == "embed" else url
+    host = (urlparse(watch_url).hostname or "").lower()
+    has_cookies = bool(
+        (config.YTDLP_COOKIES_FILE and Path(config.YTDLP_COOKIES_FILE).exists())
+        or config.YTDLP_COOKIES_FROM_BROWSER
+    )
+    if ("youtube.com" in host or "youtu.be" in host) and not has_cookies:
+        return _media_result(media_id, "failed", error="youtube embed requires YTDLP_COOKIES_FILE")
+    try:
+        with tempfile.TemporaryDirectory(prefix="ytdlp-", dir=config.CACHE) as tmpdir:
+            cmd = [
+                sys.executable, "-m", "yt_dlp",
+                "--no-playlist", "--no-warnings", "--no-progress", "--quiet", "--no-part",
+                "--restrict-filenames", "--merge-output-format", "mp4",
+                "-f", (
+                    "bv*[vcodec^=avc1][height<=720][ext=mp4]+ba[ext=m4a]/"
+                    "b[vcodec^=avc1][height<=720][ext=mp4]/"
+                    "bv*[vcodec^=avc1][height<=720]+ba/b[vcodec^=avc1][height<=720]/"
+                    "bv*[height<=720][ext=mp4]+ba[ext=m4a]/"
+                    "b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]"
+                ),
+                "--max-filesize", f"{config.YTDLP_MAX_FILESIZE_MB}M",
+                "--match-filter", "duration < 1800",
+                "--socket-timeout", "15", "--retries", "1", "--fragment-retries", "1",
+                "-o", str(Path(tmpdir) / "video.%(ext)s"),
+            ]
+            if config.YTDLP_COOKIES_FILE and Path(config.YTDLP_COOKIES_FILE).exists():
+                cmd += ["--cookies", config.YTDLP_COOKIES_FILE]
+            elif config.YTDLP_COOKIES_FROM_BROWSER:
+                cmd += ["--cookies-from-browser", config.YTDLP_COOKIES_FROM_BROWSER]
+            cmd.append(watch_url)
+            try:
+                proc = subprocess.run(
+                    cmd, capture_output=True, text=True,
+                    timeout=config.YTDLP_TIMEOUT_SEC,
+                )
+            except subprocess.TimeoutExpired:
+                return _media_result(media_id, "failed", error="yt-dlp timeout")
+            except FileNotFoundError:
+                return _media_result(media_id, "failed", error="yt-dlp unavailable")
+            if proc.returncode != 0:
+                lines = [x.strip() for x in (proc.stderr or proc.stdout or "").splitlines() if x.strip()]
+                err = lines[-1] if lines else f"yt-dlp exit {proc.returncode}"
+                return _media_result(media_id, "failed", error=err[:260])
+            files = [
+                p for p in Path(tmpdir).iterdir()
+                if p.is_file() and p.stat().st_size > 0 and not p.name.endswith(".part")
+            ]
+            if not files:
+                return _media_result(media_id, "failed", error="yt-dlp produced no file")
+            src = max(files, key=lambda p: p.stat().st_size)
+            size = src.stat().st_size
+            if size > max_bytes:
+                return _media_result(media_id, "rejected", bytes=size, error="video exceeds yt-dlp size limit")
+            ext = src.suffix.lstrip(".").lower() or "mp4"
+            rel = _save_file(canonical, src, ext)
+            path = config.MEDIA / rel
+            meta, reason = inspect_video(path, size)
+            if meta is None:
+                path.unlink(missing_ok=True)
+                return _media_result(media_id, "rejected", bytes=size, error=reason)
+            mime = "video/quicktime" if ext == "mov" else f"video/{ext}"
+            return _media_result(
+                media_id, "cached", kind="video", local_path=rel, mime=mime, bytes=size,
+                width=meta["width"], height=meta["height"],
+                duration=meta["duration"], quality_score=meta["quality_score"],
+            )
+    except Exception as exc:
+        return _media_result(media_id, "failed", error=f"yt-dlp: {type(exc).__name__}: {str(exc)[:160]}")
+
+
 def _media_result(media_id: int, status: str, **kw: Any) -> dict[str, Any]:
     out = {
-        "id": media_id, "status": status, "local_path": "", "mime": "", "bytes": 0,
+        "id": media_id, "status": status, "kind": "", "local_path": "", "mime": "", "bytes": 0,
         "width": 0, "height": 0, "duration": 0.0, "quality_score": 0.0, "error": "",
     }
     out.update(kw)
@@ -552,7 +658,9 @@ async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dic
     if kind == "embed":
         if not _is_video_host(url):
             return _media_result(media_id, "rejected", error="unsupported embed host")
-        return _media_result(media_id, "embed", quality_score=80.0)
+        return await asyncio.to_thread(
+            _download_with_ytdlp, media_id, kind, url, str(row.get("canonical_url") or url)
+        )
     if not url or not await _host_ok(url):
         return _media_result(media_id, "failed", error="unsafe or empty media url")
     if kind == "image" and SKIP_URL_RE.search(url):
@@ -581,16 +689,20 @@ async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dic
             else:
                 limit = config.MEDIA_MAX_VIDEO_BYTES
                 if clen > limit or not (ctype.startswith("video/") or VIDEO_URL_RE.search(url)):
-                    return _media_result(media_id, "remote", mime=ctype, bytes=clen,
-                                         quality_score=55.0)
+                    return await asyncio.to_thread(
+                        _download_with_ytdlp, media_id, kind, url,
+                        str(row.get("canonical_url") or url),
+                    )
             chunks: list[bytes] = []
             total = 0
             async for chunk in resp.aiter_bytes():
                 total += len(chunk)
                 if total > limit:
                     if kind == "video":
-                        return _media_result(media_id, "remote", mime=ctype,
-                                             bytes=clen or total, quality_score=55.0)
+                        return await asyncio.to_thread(
+                            _download_with_ytdlp, media_id, kind, url,
+                            str(row.get("canonical_url") or url),
+                        )
                     return _media_result(media_id, "rejected", mime=ctype, bytes=total,
                                          error="media too large")
                 chunks.append(chunk)
@@ -622,50 +734,7 @@ async def _download_media(client: httpx.AsyncClient, row: dict[str, Any]) -> dic
         return _media_result(media_id, "failed", error=f"{type(e).__name__}: {str(e)[:180]}")
 
 
-async def cache_pending(
-    limit: int = 40,
-    digest_only: bool = False,
-    days: int = 7,
-) -> dict[str, Any]:
-    from datetime import UTC, datetime, timedelta
-
-    conn = db.connect()
-    try:
-        if digest_only:
-            cutoff = (datetime.now(UTC) - timedelta(days=max(1, days))).isoformat(timespec="seconds")
-            rows = [dict(r) for r in conn.execute(
-                """SELECT m.*, (SELECT im.source_url FROM item_media im
-                                WHERE im.media_id=m.id LIMIT 1) source_url
-                   FROM media m WHERE m.status='pending'
-                     AND EXISTS (
-                       SELECT 1 FROM item_media im2
-                       JOIN items i2 ON i2.id=im2.item_id
-                       JOIN stories s ON s.id=i2.story_id
-                       WHERE im2.media_id=m.id
-                         AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
-                         AND (s.status IN ('verified','mostly') OR s.category='开源项目')
-                     )
-                   ORDER BY m.id DESC LIMIT ?""",
-                (cutoff, limit),
-            )]
-        else:
-            rows = [dict(r) for r in conn.execute(
-                """SELECT m.*, (SELECT im.source_url FROM item_media im
-                                WHERE im.media_id=m.id LIMIT 1) source_url
-                   FROM media m WHERE m.status='pending'
-                   ORDER BY m.id DESC LIMIT ?""",
-                (limit,),
-            )]
-    finally:
-        conn.close()
-    if not rows:
-        return {"checked": 0, "cached": 0, "remote": 0, "failed": 0, "rejected": 0, "embed": 0}
-    sem = asyncio.Semaphore(5)
-    async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": config.USER_AGENT}) as client:
-        async def one(row: dict[str, Any]) -> dict[str, Any]:
-            async with sem:
-                return await _download_media(client, row)
-        results = await asyncio.gather(*(one(r) for r in rows))
+def _persist_media_results(results: list[dict[str, Any]]) -> dict[str, int]:
     now = db.now()
     counts = {"cached": 0, "remote": 0, "failed": 0, "rejected": 0, "embed": 0}
     conn = db.connect()
@@ -673,9 +742,11 @@ async def cache_pending(
         for r in results:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
             conn.execute(
-                """UPDATE media SET status=?, local_path=?, mime=?, bytes=?, width=?, height=?,
+                """UPDATE media SET status=?, kind=CASE WHEN ?!='' THEN ? ELSE kind END,
+                          local_path=?, mime=?, bytes=?, width=?, height=?,
                           duration=?, quality_score=?, error=?, updated_at=? WHERE id=?""",
-                (r["status"], r.get("local_path") or "", r.get("mime") or "",
+                (r["status"], r.get("kind") or "", r.get("kind") or "",
+                 r.get("local_path") or "", r.get("mime") or "",
                  int(r.get("bytes") or 0), int(r.get("width") or 0), int(r.get("height") or 0),
                  float(r.get("duration") or 0), float(r.get("quality_score") or 0),
                  r.get("error") or "", now, r["id"]),
@@ -683,14 +754,104 @@ async def cache_pending(
         conn.commit()
     finally:
         conn.close()
+    return counts
+
+
+async def _run_download_batch(
+    rows: list[dict[str, Any]],
+    concurrency: int = 5,
+    ytdlp_concurrency: int = 2,
+) -> dict[str, int]:
+    counts = {"cached": 0, "remote": 0, "failed": 0, "rejected": 0, "embed": 0}
+    if not rows:
+        return {"checked": 0, **counts}
+    sem = asyncio.Semaphore(concurrency)
+    yt_sem = asyncio.Semaphore(ytdlp_concurrency)
+    async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": config.USER_AGENT}) as client:
+        async def one(row: dict[str, Any]) -> None:
+            if row.get("kind") == "embed":
+                async with yt_sem:
+                    result = await _download_media(client, row)
+            else:
+                async with sem:
+                    result = await _download_media(client, row)
+            persisted = _persist_media_results([result])
+            for key, value in persisted.items():
+                counts[key] = counts.get(key, 0) + value
+        await asyncio.gather(*(one(row) for row in rows))
     return {"checked": len(rows), **counts}
+
+
+def _pending_where(digest_only: bool, days: int) -> tuple[str, list[Any]]:
+    if not digest_only:
+        return "", []
+    from datetime import UTC, datetime, timedelta
+    cutoff = (datetime.now(UTC) - timedelta(days=max(1, days))).isoformat(timespec="seconds")
+    return (
+        """ AND EXISTS (
+              SELECT 1 FROM item_media im2
+              JOIN items i2 ON i2.id=im2.item_id
+              JOIN stories s ON s.id=i2.story_id
+              WHERE im2.media_id=m.id
+                AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
+                AND (s.status IN ('verified','mostly') OR s.category='开源项目')
+            )""",
+        [cutoff],
+    )
+
+
+async def cache_pending(
+    limit: int = 40,
+    digest_only: bool = False,
+    days: int = 7,
+    embed_limit: int | None = None,
+) -> dict[str, Any]:
+    extra, extra_args = _pending_where(digest_only, days)
+    cap = config.YTDLP_PER_CALL if embed_limit is None else max(0, int(embed_limit))
+    conn = db.connect()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            f"""SELECT m.*, (SELECT im.source_url FROM item_media im
+                             WHERE im.media_id=m.id LIMIT 1) source_url
+                FROM media m WHERE m.status='pending' AND m.kind!='embed' {extra}
+                ORDER BY CASE WHEN m.kind='video' THEN 0 ELSE 1 END, m.id DESC LIMIT ?""",
+            (*extra_args, limit),
+        )]
+        if cap > 0:
+            rows += [dict(r) for r in conn.execute(
+                f"""SELECT m.*, (SELECT im.source_url FROM item_media im
+                                 WHERE im.media_id=m.id LIMIT 1) source_url
+                    FROM media m WHERE m.status='pending' AND m.kind='embed' {extra}
+                    ORDER BY m.id DESC LIMIT ?""",
+                (*extra_args, cap),
+            )]
+    finally:
+        conn.close()
+    return await _run_download_batch(rows, concurrency=5, ytdlp_concurrency=2)
+
+
+async def download_pending_videos(limit: int = 80) -> dict[str, Any]:
+    """Try to download every pending video or embed locally via yt-dlp."""
+    conn = db.connect()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            """SELECT m.*, (SELECT im.source_url FROM item_media im
+                            WHERE im.media_id=m.id LIMIT 1) source_url
+               FROM media m WHERE m.status='pending' AND m.kind IN ('video','embed')
+               ORDER BY CASE WHEN m.kind='embed' THEN 0 ELSE 1 END, m.id DESC LIMIT ?""",
+            (limit,),
+        )]
+    finally:
+        conn.close()
+    result = await _run_download_batch(rows, concurrency=3, ytdlp_concurrency=2)
+    return result
 
 
 def audit_cached(limit: int | None = None) -> dict[str, Any]:
     """Validate cached/pending media and reject low quality or broken assets."""
     conn = db.connect()
     try:
-        sql = """SELECT * FROM media WHERE status IN ('cached','pending','embed','remote')
+        sql = """SELECT * FROM media WHERE status IN ('cached','pending')
                  ORDER BY id"""
         args: tuple[Any, ...] = ()
         if limit and limit > 0:
@@ -820,7 +981,7 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
            JOIN item_media im ON im.media_id=m.id
            JOIN items i ON i.id=im.item_id
            LEFT JOIN sources src ON src.key=i.source_key
-           WHERE i.story_id=? AND m.status IN ('cached','remote','embed')
+           WHERE i.story_id=? AND m.status='cached' AND COALESCE(m.local_path,'')!=''
            ORDER BY CASE m.kind WHEN 'video' THEN 0 WHEN 'embed' THEN 1 WHEN 'image' THEN 2 ELSE 3 END,
                     CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1
                                       WHEN 'embed' THEN 2 ELSE 3 END,
@@ -916,7 +1077,7 @@ def media_summaries(conn, story_ids: list[int] | set[int]) -> dict[int, dict[str
                 JOIN items i ON i.id=im.item_id
                 LEFT JOIN sources src ON src.key=i.source_key
                 WHERE i.story_id IN ({placeholders})
-                  AND m.status IN ('cached','remote','embed')
+                  AND m.status='cached' AND COALESCE(m.local_path,'')!=''
                 ORDER BY i.story_id,
                          CASE m.kind WHEN 'video' THEN 0 WHEN 'embed' THEN 1
                                      WHEN 'image' THEN 2 ELSE 3 END,
@@ -961,4 +1122,7 @@ def attach_media_summaries(conn, rows: list[dict[str, Any]], id_key: str = "id")
 
 if __name__ == "__main__":
     db.init_db()
-    print(json.dumps(audit_cached(), ensure_ascii=False))
+    if "--videos" in sys.argv:
+        print(json.dumps(asyncio.run(download_pending_videos()), ensure_ascii=False))
+    else:
+        print(json.dumps(audit_cached(), ensure_ascii=False))
