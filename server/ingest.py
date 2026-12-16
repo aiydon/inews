@@ -820,15 +820,15 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False, c
             target.execute(
                 """UPDATE items SET
                      content=CASE WHEN length(COALESCE(content,''))<length(?) THEN ? ELSE content END,
-                     media_checked_at=? WHERE id=?""",
+                     media_checked_at=?, media_attempts=COALESCE(media_attempts,0)+1 WHERE id=?""",
                 (text[:20000], text[:20000], db.now(), item["id"]),
             )
             if media_rows:
                 media_mod.save_candidates(target, int(item["id"]), media_rows, source_url=url)
         else:
             target.execute(
-                "UPDATE items SET media_checked_at=? WHERE id=?",
-                (db.now(), item["id"]),
+                "UPDATE items SET media_attempts=COALESCE(media_attempts,0)+1 WHERE id=?",
+                (item["id"],),
             )
         target.commit()
     finally:

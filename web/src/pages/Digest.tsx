@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { DigestData, DigestSection, DigestStory } from "../api";
 import { useApi } from "../api";
 import { Empty, Link, Loading, StatusBadge } from "../components";
-import MediaCarousel from "../components/MediaCarousel";
+import MediaCarousel, { summarizeMedia } from "../components/MediaCarousel";
 
 const PERIODS = [
   { key: "daily" as const, label: "每日" },
@@ -12,6 +12,15 @@ const PERIODS = [
 function localToday(): string {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function initialPeriod(): "daily" | "weekly" {
+  return new URLSearchParams(window.location.search).get("period") === "weekly" ? "weekly" : "daily";
+}
+
+function initialDate(): string {
+  const value = new URLSearchParams(window.location.search).get("date");
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : localToday();
 }
 
 function shiftDate(iso: string, days: number): string {
@@ -54,13 +63,16 @@ function groupSections(data: DigestData): DigestSection[] {
 
 function DigestCard({ story }: { story: DigestStory }) {
   const sourceNames = story.source_names ?? [];
-  const claims = story.claims ?? [];
-  const media = story.media ?? [];
+  const claims = (story.claims ?? []).filter(Boolean);
+  const { items: media, total: mediaCount, videos: videoCount } = summarizeMedia(story.media);
   const sourceCount = story.source_count ?? 0;
-  const external = story.external ?? /^https?:\/\//.test(story.url ?? "");
+  const url = story.url || story.primary_url || "";
+  const external = story.external ?? /^https?:\/\//.test(url);
+  const title = story.title || "未命名事件";
+  const hasMedia = media.length > 0;
   return (
-    <article className={`digest-story ${media.length > 0 ? "has-media" : ""}`}>
-      {media.length > 0 && (
+    <article className={`digest-story ${hasMedia ? "has-media" : ""}`}>
+      {hasMedia && (
         <div className="digest-story-media">
           <MediaCarousel media={media} compact />
         </div>
@@ -74,15 +86,19 @@ function DigestCard({ story }: { story: DigestStory }) {
           />
           <span className="digest-meta">
             {fmtCount(sourceCount)} 源 · 重要度 {Math.round(story.importance ?? 0)}
+            {mediaCount > 0 ? ` · ${fmtCount(mediaCount)} 媒体` : ""}
+            {videoCount > 0 ? ` · ${fmtCount(videoCount)} 视频` : ""}
           </span>
         </div>
-        {external ? (
-          <a href={story.url} target="_blank" rel="noreferrer" className="digest-title">
-            {story.title}
+        {!url ? (
+          <span className="digest-title">{title}</span>
+        ) : external ? (
+          <a href={url} target="_blank" rel="noreferrer" className="digest-title">
+            {title}
           </a>
         ) : (
-          <Link to={story.url} className="digest-title">
-            {story.title}
+          <Link to={url} className="digest-title">
+            {title}
           </Link>
         )}
         {story.summary && <p className="digest-summary">{story.summary}</p>}
@@ -95,11 +111,11 @@ function DigestCard({ story }: { story: DigestStory }) {
         )}
         <div className="digest-story-foot">
           <span>{sourceNames.slice(0, 4).join(" · ")}</span>
-          {external ? (
-            <a href={story.url} target="_blank" rel="noreferrer">打开来源</a>
+          {url && (external ? (
+            <a href={url} target="_blank" rel="noreferrer">打开来源</a>
           ) : (
-            <Link to={story.url}>查看证据</Link>
-          )}
+            <Link to={url}>查看证据</Link>
+          ))}
         </div>
       </div>
     </article>
@@ -107,8 +123,8 @@ function DigestCard({ story }: { story: DigestStory }) {
 }
 
 export default function Digest() {
-  const [period, setPeriod] = useState<"daily" | "weekly">("daily");
-  const [date, setDate] = useState(localToday);
+  const [period, setPeriod] = useState<"daily" | "weekly">(initialPeriod);
+  const [date, setDate] = useState(initialDate);
   const [domain, setDomain] = useState("AI");
   const { data, error } = useApi<DigestData>(
     `/api/digest?period=${period}&date=${date}`,

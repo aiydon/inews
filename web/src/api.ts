@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
+export type StoryMediaSummary = {
+  media_count?: number;
+  video_count?: number;
+  cover_url?: string;
+  cover_kind?: string;
+};
+
 export type Story = {
   id: number;
   title: string;
@@ -26,7 +33,7 @@ export type Story = {
   verified_at: string | null;
   primary_url: string;
   cost_cny: number;
-};
+} & StoryMediaSummary;
 
 export type Evidence = {
   id: number;
@@ -99,6 +106,8 @@ export type Media = {
   mime: string;
   width: number | null;
   height: number | null;
+  duration: number | null;
+  quality_score: number | null;
   bytes: number;
   alt: string;
   caption: string;
@@ -316,7 +325,7 @@ export type FeedEntryCommon = {
   url: string;
   external: boolean;
   source_names: string[];
-};
+} & StoryMediaSummary;
 
 export type FeedEntry =
   | (FeedEntryCommon & { kind: "story"; story: Story })
@@ -348,7 +357,7 @@ export type DigestStory = {
   claims: string[];
   media?: Media[];
   external?: boolean;
-};
+} & StoryMediaSummary;
 
 export type DigestSection = {
   topic: string;
@@ -442,6 +451,16 @@ export function storyTitle(story: Pick<Story, "title" | "title_zh">): string {
 
 export function storySummary(story: Pick<Story, "summary" | "summary_zh">): string {
   return story.summary_zh || story.summary || "";
+}
+
+export function storyCoverUrl(
+  story: Pick<StoryMediaSummary, "cover_url" | "cover_kind">,
+): string {
+  const url = (story.cover_url ?? "").trim();
+  if (!url) return "";
+  const kind = (story.cover_kind ?? "").trim();
+  if (kind && kind !== "image") return "";
+  return url;
 }
 
 export function timeAgo(iso: string | null | undefined): string {

@@ -10,7 +10,7 @@ import {
   timeAgo,
   useApi,
 } from "../api";
-import MediaCarousel from "../components/MediaCarousel";
+import MediaCarousel, { summarizeMedia } from "../components/MediaCarousel";
 import {
   ConfidenceBar,
   Empty,
@@ -113,6 +113,12 @@ export default function Story({ id }: { id: number }) {
   const hasTitleOriginal = Boolean(s.title_zh && s.title && s.title_zh !== s.title);
   const hasSummaryOriginal = Boolean(s.summary_zh && s.summary && s.summary_zh !== s.summary);
   const hasOriginal = hasTitleOriginal || hasSummaryOriginal;
+  const {
+    items: mediaItems,
+    total: mediaCount,
+    images: imageCount,
+    videos: videoCount,
+  } = summarizeMedia(s.media);
 
   const timeline = [
     ...(s.first_published_at && s.first_published_at !== s.first_seen
@@ -207,13 +213,17 @@ export default function Story({ id }: { id: number }) {
         </div>
       </header>
 
-      {s.media.length > 0 && (
+      {mediaItems.length > 0 && (
         <section className="story-media" aria-label="媒体素材">
           <div className="story-media-head">
             <span className="mono k">媒体</span>
-            <span>{s.media.length} 项配图与视频</span>
+            <span>
+              {mediaCount} 项媒体
+              {imageCount > 0 ? ` · ${imageCount} 张图片` : ""}
+              {videoCount > 0 ? ` · ${videoCount} 个视频` : ""}
+            </span>
           </div>
-          <MediaCarousel media={s.media} />
+          <MediaCarousel media={mediaItems} />
         </section>
       )}
 

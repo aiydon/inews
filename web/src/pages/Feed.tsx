@@ -101,7 +101,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const path = useMemo(() => {
     const p = new URLSearchParams();
     if (status) p.set("status", status);
-    if (windowKey !== "all") p.set("window", windowKey);
+    p.set("window", windowKey);
     if (category) p.set("category", category);
     if (debounced) p.set("q", debounced);
     if (keyword) p.set("keyword", keyword);
@@ -254,7 +254,16 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
       <div className="story-list">
         {data?.items.map((entry) =>
           entry.kind === "story" ? (
-            <StoryCard key={`story-${entry.story.id}`} story={entry.story} />
+            <StoryCard
+              key={`story-${entry.story.id}`}
+              story={{
+                ...entry.story,
+                media_count: entry.story.media_count ?? entry.media_count,
+                video_count: entry.story.video_count ?? entry.video_count,
+                cover_url: entry.story.cover_url || entry.cover_url,
+                cover_kind: entry.story.cover_kind || entry.cover_kind,
+              }}
+            />
           ) : (
             <HotFeedRow key={`hot-${entry.hot.id}`} entry={entry} />
           ),

@@ -1868,3 +1868,94 @@ code { font-family: var(--mono); font-size: 0.92em; background: var(--paper-2); 
   .media-lightbox-nav.next { right: 4px; }
   .media-nav { width: 30px; height: 40px; font-size: 22px; }
 }
+
+/* ---------------- media covers ---------------- */
+
+.story-cover {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 16 / 10;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+}
+.story-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--paper-2);
+}
+.story-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted-2);
+  background: var(--paper-2);
+}
+
+.card-body { min-width: 0; }
+.story-card.has-cover {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  gap: 18px;
+  align-items: start;
+}
+.card-cover { width: 100%; aspect-ratio: 16 / 10; }
+.meta-item.media-flag { color: var(--blue); }
+.meta-item.media-flag b { color: var(--ink); }
+
+.signal-feature-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.signal-feature.has-cover {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 184px;
+  gap: 16px;
+  align-items: start;
+}
+.signal-feature-cover {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-color: var(--feature-border);
+  background: var(--paper-2);
+}
+.signal-mini.has-cover {
+  grid-template-columns: 22px minmax(0, 1fr) 68px;
+}
+.signal-mini-cover {
+  width: 68px;
+  aspect-ratio: 16 / 10;
+  align-self: center;
+}
+
+@media (max-width: 900px) {
+  .signal-feature.has-cover { grid-template-columns: minmax(0, 1fr) 150px; gap: 12px; }
+}
+
+@media (max-width: 620px) {
+  .story-card.has-cover {
+    grid-template-columns: minmax(0, 1fr) 104px;
+    gap: 12px;
+  }
+  .signal-feature.has-cover {
+    grid-template-columns: minmax(0, 1fr) 112px;
+    gap: 10px;
+  }
+  .signal-feature-cover { aspect-ratio: 4 / 3; }
+  .signal-mini.has-cover {
+    grid-template-columns: 18px minmax(0, 1fr) 48px;
+    gap: 7px;
+  }
+  .signal-mini-cover { width: 48px; }
+}

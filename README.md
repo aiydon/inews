@@ -17,11 +17,11 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 
 - `/` 总览：全球覆盖、已核实、词云、趋势四个标签，默认显示地图与多国报道。
 - 词云：按 1 小时 / 6 小时 / 24 小时 / 7 天统计可见事件的标题、摘要和标签，使用 `jieba` 分词与仓库内置停用词表，点击热词可筛选信息流。
-- `/feed` 信息流：统一展示新闻事件、GitHub 开源项目和可持续追踪的多平台热榜条目；新闻与热榜使用一致卡片与 API 字段；GitHub 项目以 README 摘要作为正文摘要；支持状态、时间、分类、关键词、国家、重要度/可信度阈值筛选。
-- `/digest` 简报：按每日 / 每周与指定日期区间汇总，合并为 AI、科技、财经、政治、社会、文化 6 个领域（科学与数学并入科技，经济并入财经，军事并入政治，区域并入社会；开源项目与热榜按语义归入对应领域）；支持领域标签切换，页面只展示简报内容。
+- `/feed` 信息流：统一展示新闻事件、GitHub 开源项目和可持续追踪的多平台热榜条目；新闻与热榜使用一致卡片与 API 字段（含媒体摘要，封面图缓存地址相对 API Base URL 解析）；GitHub 项目以 README 摘要作为正文摘要；支持状态、时间、分类、关键词、国家、重要度/可信度阈值筛选。
+- `/digest` 简报：按每日 / 每周与指定日期区间汇总，合并为 AI、科技、财经、政治、社会、文化 6 个领域（科学与数学并入科技，经济并入财经，军事并入政治，区域并入社会；开源项目与热榜按语义归入对应领域）；每个事件带最多 12 项媒体的 `media` 数组与摘要字段；支持领域标签切换，页面只展示简报内容。
 - `/agent` 提示词：统一列出全部数据接口和输出规范，由 agent 自行决定数据范围与输出形式。
 - `/keywords` 关键词：只读知识图谱，11 个领域向下派生，每个领域和词条支持一步、多步、实时联想；点击节点或联想词进入信息流筛选。
-- `/story/<id>` 详情：声明、代码仓库、聚合来源分标签查看；左侧全局导航固定，侧栏显示下一轮时间。
+- `/story/<id>` 详情：声明、代码仓库、聚合来源分标签查看；含最多 24 项图片/视频媒体轮播；左侧全局导航固定，侧栏显示下一轮时间。
 
 - `make run-once`：前台跑一轮采集 + 核查，便于调试。
 - `make logs`：跟踪 API / worker 日志。
@@ -97,7 +97,7 @@ flowchart LR
 
 补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条，但 RSS 只包含编辑精选，未入选的公开动态不会出现在 RSS。已补充调用 AIHOT 官方开放接口 `GET /api/v1/items?mode=all&window=24h&limit=100&by=published` 同步全部动态，以及 `GET /api/v1/hot-topics` 同步热点榜（User-Agent `aihot-api/2.0.0`，控制调用频率，不做网页抓取）。旧域名会自动 301 到新域名。多平台热榜改为优先使用公开 JSON 接口：百度 board API、今日头条 hot-board、B站 hotword、抖音 hot search、网易 hot news flow、掘金 article rank；知乎复用已接入的 RSSHub 热榜源；微博公开接口返回 403、RSSHub 路由不稳定，暂不纳入。实现位于 `server/hotlist.py`，每轮刷新后缓存到 `meta.hotlists_json`，通过 `/api/hotlists` 提供给总览「热点榜」。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。南方科技大学官网与新闻网、数学系主页均未发现 RSS/Atom（`/feed/` 404、`?feed=rss2` 返回 HTML），改用新闻网与数学系新闻动态 HTML 索引采集。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。2026-12-16 按媒体质量淘汰 Phys.org AI、NPR 政治、NPR 商业、NPR 文化、Variety 五个低质量或纯文本源，新增 Fortune、France 24、ZDNET、Android Authority、MacRumors、The Hollywood Reporter、Sixth Tone 七个高图源；信源 API 同时返回可用媒体数、视频数、拒绝数和媒体评分。
 
-信源质量分级：`/api/sources` 按时效、30 日更新频率、权威性和可用性计算 0-100 分，分为 A 优质 / B 稳定 / C 观察 / D 低质，同时返回媒体总数、可用媒体、视频数、拒绝数、平均图片质量分和媒体分级。本轮删除长期停更的环球时报（1 条）；南方科技大学数学系新闻因官方相关但低频评为 C 观察保留。HTML 索引源现在从标题上下文和文章页提取真实发布日期，南科大数学系国自然基金新闻已回填为 2026-08-28。
+信源质量分级：`/api/sources` 按时效、30 日更新频率、权威性和可用性计算 0-100 分，分为 A 优质 / B 稳定 / C 观察 / D 低质，同时返回媒体总数、可用媒体数、视频数、拒绝数、平均图片质量分和媒体分级；质量分基于 Pillow/ffprobe 校验后的分辨率与规范，低清图片、图标/追踪像素/logo、短视频等被拒绝项不计入可用媒体。本轮删除长期停更的环球时报（1 条）；南方科技大学数学系新闻因官方相关但低频评为 C 观察保留。HTML 索引源现在从标题上下文和文章页提取真实发布日期，南科大数学系国自然基金新闻已回填为 2026-08-28。
 
 ## 成本
 
@@ -125,17 +125,18 @@ flowchart LR
 
 新增/停用请改 `server/db.py` 的种子或直接改数据库；下一轮采集自然生效，不会打断循环。核心专业信源始终全量采集。
 
-## 媒体缓存
-- 采集阶段从 RSS `media:content`、`media:thumbnail`、enclosure、正文图片、`og:image`、`<video>`、视频 provider iframe 中提取媒体候选。
-- 图片下载后使用 Pillow 校验真实格式和尺寸；低于 240×160、极小文件、异常比例、SVG、图标、头像、emoji 和追踪像素会被标记拒绝，不再进入前端媒体列表。
-- 视频下载后使用 ffprobe 校验分辨率与时长；低于 320×180 或短于 2 秒的视频会被拒绝，过大的视频保留远程地址。
-- 数据库记录 `width`、`height`、`duration`、`quality_score`、`MIME`、字节数和本地路径；事件媒体按视频、嵌入视频、图片排序，并优先展示高质量和一手来源素材。
-- 事件详情最多返回 24 项媒体，简报最多 12 项，避免单个聚合事件媒体过多。
-- 历史媒体可使用 `make audit-media` 重新校验，拒绝项会同步删除本地缓存文件。
-- `GET /api/stories/{id}` 返回 `media` 列表，包含 `url` 本地缓存地址或原始地址、`original_url`、`kind`、`alt`、`caption`、`source_name`、`source_url`。
+## 媒体与多模态
+- 采集阶段从 RSS `media:content`、`media:thumbnail`、enclosure、正文图片、`og:image`、`<video>`、视频 provider iframe 中提取媒体候选；每条来源最多保留 8 个候选。
+- 图片下载后使用 Pillow 校验真实格式和尺寸；低于 240×160、小于 2KB、超过 4800 万像素、宽高比极端、SVG、静态小 GIF、URL 中的图标/头像/emoji/追踪像素/logo/占位图等低质素材会被标记拒绝，不再进入前端媒体列表。
+- 视频下载后使用 ffprobe 校验分辨率与时长；低于 320×180、短于 2 秒、小于 50KB 的视频会被拒绝；超过大小上限的视频保留远程地址。
+- 支持 YouTube / Bilibili 等受信任视频 provider 的嵌入播放；不受支持的嵌入地址会被拒绝。
+- 数据库记录 `width`、`height`、`duration`、`quality_score`、`MIME`、字节数、状态和本地路径；事件媒体按视频、嵌入视频、图片排序，同类媒体按缓存状态、一手来源、来源权重、质量分降序，再按来源内位置与 id 稳定排序。
+- 列表类接口（总览、事件列表、世界、信息流事件条目及其嵌套 `story`）不返回完整 `media` 数组，只返回摘要字段：`media_count`（可用缓存/远程/嵌入媒体数）、`video_count`（可用视频/嵌入视频数）、`cover_url`（首个可用图片，缓存图为相对地址，远程图为原始地址，无则为空字符串）、`cover_kind`（`image` 或空字符串）。统一信息流的热榜条目同样返回这四个零值/空字段，字段结构保持一致。
+- 完整 `media` 数组只在事件详情 `GET /api/stories/{id}`（最多 24 项）和简报 `GET /api/digest`（每事件最多 12 项）中返回，避免单个聚合事件媒体过多。
+- 每个媒体项共享字段：`id`、`url`、`original_url`、`local`、`kind`、`mime`、`width`、`height`、`duration`、`quality_score`、`bytes`、`status`、`alt`、`caption`、`source_url`、`source_name`。
+- 缓存媒体的 `url` 是相对路径 `/media/<local_path>`，前端与 agent 需相对 API Base URL（或页面 origin）解析后使用；远程媒体和嵌入视频的 `url` 保留原始地址。`original_url` 始终为原始来源 URL，`local` 表示是否已本地缓存。
 - 媒体按事件合并去重，视频和嵌入视频优先展示，图片和视频使用同一套左右切换轮播，详情页和简报页复用。
-- Agent 提示词已说明事件详情和简报都会返回媒体字段，便于生成视频时使用配图、封面和视频素材。
-- 历史新闻补齐媒体可运行 `make backfill-media`，默认补齐近 7 天简报候选事件，支持断点续跑。
+- 历史媒体可使用 `make audit-media` 重新校验，拒绝项会同步删除本地缓存文件；历史新闻补齐媒体可运行 `make backfill-media`，默认补齐近 7 天简报候选事件，支持断点续跑。
 
 ## 目录
 
@@ -164,16 +165,16 @@ scripts/          start / stop / status
 
 ## API
 
-- `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算）
-- `GET /api/feed?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=&sort=` 统一信息流（事件 + GitHub 项目 + 热榜；每条 item 都包含 `kind/title/summary/category/status/importance/confidence/published_at/url/source_names`，结构体里保留 `story` / `hot` 原始对象；GitHub 项目摘要来自 README；热榜历史首次/最近时间和持续次数持久化在 `hot_items`）
-- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周新闻汇总（按日期区间、领域归类、关键声明、来源，含 GitHub 项目与热榜）
+- `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算；事件带 `media_count/video_count/cover_url/cover_kind` 摘要字段，不含完整 `media`）
+- `GET /api/feed?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=&sort=` 统一信息流（事件 + GitHub 项目 + 热榜；每条 item 都包含 `kind/title/summary/category/status/importance/confidence/published_at/url/source_names`，事件条目额外带 `media_count/video_count/cover_url/cover_kind` 摘要字段，热榜条目同样带四个零值/空摘要字段；结构体里保留 `story` / `hot` 原始对象且 `story` 内也带相同媒体摘要；GitHub 项目摘要来自 README；热榜历史首次/最近时间和持续次数持久化在 `hot_items`）
+- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周新闻汇总（按日期区间、领域归类、关键声明、来源、媒体数组，含 GitHub 项目与热榜；每个事件的 `media` 最多 12 项）
 - `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口与输出规范
-- `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值）
-- `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用）
+- `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值；每项带 `media_count/video_count/cover_url/cover_kind` 摘要，不含完整 `media`）
+- `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用；事件条目带媒体摘要字段）
 - `GET /api/hot-topics` AIHOT 热点榜（来自已同步的开放接口热点榜数据）
 - `GET /api/hotlists` 多平台热榜缓存（百度/今日头条/B站/抖音/网易/掘金/知乎，来源为公开 JSON 接口或已有知乎 RSSHub 同步结果）
 - `GET /api/wordcloud?hours=24` 近期热词词云（1-168 小时，使用内置停用词表去噪）
-- `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库）
+- `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库、完整 `media` 数组，最多 24 项）
 - `GET /api/cost` 成本账本
 - `GET /api/keyword-graph` 关键词知识图谱（节点、父子/共现边、联想词）
 - `GET /api/sources`

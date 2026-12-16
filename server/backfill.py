@@ -21,6 +21,7 @@ def select_items(days: int, limit: int, digest_only: bool = False) -> list[dict[
                  JOIN stories s ON s.id=i.story_id
                  JOIN sources src ON src.key=i.source_key
                  WHERE i.media_checked_at IS NULL
+                   AND COALESCE(i.media_attempts,0)<3
                    AND i.source_key!='github' AND i.source_key NOT LIKE 'arxiv%'"""
         args: list[Any] = []
         if digest_only:

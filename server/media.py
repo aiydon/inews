@@ -34,8 +34,8 @@ VIDEO_TYPES = {
 }
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif")
 VIDEO_HOSTS = (
-    "youtube.com", "youtu.be", "bilibili.com", "vimeo.com", "v.qq.com",
-    "youku.com", "ixigua.com", "douyin.com",
+    "youtube.com", "youtube-nocookie.com", "youtu.be", "bilibili.com", "vimeo.com",
+    "v.qq.com", "youku.com", "ixigua.com", "douyin.com",
 )
 SKIP_IMAGE_RE = re.compile(
     r"(avatar|logo|icon|emoji|qrcode|qr[-_]?code|sprite|spacer|tracking|pixel|badge|"
@@ -170,7 +170,7 @@ def inspect_video(path, size: int) -> tuple[dict[str, Any] | None, str]:
         return None, f"video too small ({size} bytes)"
     meta = _probe_video(path)
     if meta is None:
-        return {"width": 0, "height": 0, "duration": 0.0, "quality_score": 55.0}, ""
+        return None, "video probe failed"
     width = int(meta.get("width") or 0)
     height = int(meta.get("height") or 0)
     duration = float(meta.get("duration") or 0)
@@ -184,8 +184,8 @@ def inspect_video(path, size: int) -> tuple[dict[str, Any] | None, str]:
 
 
 def _is_video_host(url: str) -> bool:
-    host = urlparse(url).netloc.lower()
-    return any(h in host for h in VIDEO_HOSTS)
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in VIDEO_HOSTS)
 
 
 def _youtube_embed(url: str) -> str:
@@ -378,9 +378,10 @@ def extract_from_feed(entry: Any, base_url: str = "") -> list[dict[str, Any]]:
         if embed_url:
             kind = "embed"
             url = embed_url
-        elif kind == "image":
-            has_content_image = True
+        before = len(out)
         _add(out, seen, url, kind, base_url, width=item.get("width"), height=item.get("height"), max_items=14)
+        if kind == "image" and len(out) > before:
+            has_content_image = True
 
     if not has_content_image:
         thumbs = list(entry.get("media_thumbnail") or []) + list(entry.get("media_thumbnails") or [])
@@ -440,18 +441,31 @@ def save_candidates(
         row = conn.execute("SELECT id FROM media WHERE canonical_url=?", (canon,)).fetchone()
         if row:
             media_id = int(row["id"])
+            conn.execute(
+                """UPDATE media SET
+                     kind=CASE WHEN ?!='image' THEN ? ELSE kind END,
+                     width=CASE WHEN COALESCE(width,0)=0 THEN COALESCE(NULLIF(?,0),width) ELSE width END,
+                     height=CASE WHEN COALESCE(height,0)=0 THEN COALESCE(NULLIF(?,0),height) ELSE height END
+                   WHERE id=?""",
+                (kind, kind, _int_dim(cand.get("width")), _int_dim(cand.get("height")), media_id),
+            )
         else:
             cur = conn.execute(
                 """INSERT INTO media(canonical_url,url,kind,width,height,status,created_at,updated_at)
                    VALUES(?,?,?,?,?,?,?,?)""",
-                (canon, url, kind, cand.get("width"), cand.get("height"),
+                (canon, url, kind, _int_dim(cand.get("width")), _int_dim(cand.get("height")),
                  "embed" if kind == "embed" else "pending", now, now),
             )
             media_id = int(cur.lastrowid)
             saved += 1
         conn.execute(
-            """INSERT OR IGNORE INTO item_media(item_id,media_id,position,alt,caption,source_url)
-               VALUES(?,?,?,?,?,?)""",
+            """INSERT INTO item_media(item_id,media_id,position,alt,caption,source_url)
+               VALUES(?,?,?,?,?,?)
+               ON CONFLICT(item_id,media_id) DO UPDATE SET
+                 position=MIN(position, excluded.position),
+                 alt=CASE WHEN COALESCE(alt,'')='' THEN excluded.alt ELSE alt END,
+                 caption=CASE WHEN COALESCE(caption,'')='' THEN excluded.caption ELSE caption END,
+                 source_url=CASE WHEN COALESCE(source_url,'')='' THEN excluded.source_url ELSE source_url END""",
             (item_id, media_id, pos, str(cand.get("alt") or "")[:240],
              str(cand.get("caption") or "")[:400], source_url or ""),
         )
@@ -470,9 +484,9 @@ def select_need_enrich(limit: int = 12, days: int = 7) -> list[dict[str, Any]]:
                JOIN stories s ON s.id=i.story_id
                JOIN sources src ON src.key=i.source_key
                WHERE i.media_checked_at IS NULL
+                 AND COALESCE(i.media_attempts,0)<3
                  AND i.source_key!='github' AND i.source_key NOT LIKE 'arxiv%'
                  AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
-                 AND NOT EXISTS (SELECT 1 FROM item_media im WHERE im.item_id=i.id)
                ORDER BY CASE s.status WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1 ELSE 2 END,
                         s.heat DESC, i.published_at DESC
                LIMIT ?""",
@@ -842,6 +856,107 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
             "source_name": d.get("source_name") or "",
         })
     return out
+
+
+EMPTY_MEDIA_SUMMARY: dict[str, Any] = {
+    "media_count": 0,
+    "video_count": 0,
+    "cover_url": "",
+    "cover_kind": "",
+}
+
+
+def serialize_media(row: dict[str, Any]) -> dict[str, Any]:
+    """Serialize a media row using a relative URL for cached local assets."""
+    original = str(row.get("url") or "")
+    local_path = str(row.get("local_path") or "")
+    local = bool(local_path)
+    return {
+        "id": int(row["id"]),
+        "url": f"/media/{local_path}" if local else original,
+        "original_url": original,
+        "local": local,
+        "kind": row.get("kind") or "image",
+        "mime": row.get("mime") or "",
+        "width": row.get("width"),
+        "height": row.get("height"),
+        "duration": float(row.get("duration") or 0),
+        "quality_score": float(row.get("quality_score") or 0),
+        "bytes": int(row.get("bytes") or 0),
+        "status": row.get("status") or "pending",
+        "alt": row.get("alt") or "",
+        "caption": row.get("caption") or "",
+        "source_url": row.get("source_url") or "",
+        "source_name": row.get("source_name") or "",
+    }
+
+
+def story_media(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
+    return [serialize_media(row) for row in for_story(conn, story_id, max_items=max_items)]
+
+
+def media_summaries(conn, story_ids: list[int] | set[int]) -> dict[int, dict[str, Any]]:
+    """Return media summaries for story ids, with zero defaults for every requested id."""
+    ids = sorted({int(sid) for sid in story_ids if isinstance(sid, int) and sid >= 0})
+    out: dict[int, dict[str, Any]] = {sid: dict(EMPTY_MEDIA_SUMMARY) for sid in ids}
+    if not ids:
+        return out
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""SELECT i.story_id, m.id, m.url, m.kind, m.mime, m.width, m.height,
+                       m.duration, m.quality_score, m.bytes, m.local_path, m.status,
+                       im.alt, im.caption, im.source_url, im.position,
+                       src.name source_name,
+                       COALESCE(src.is_primary, 0) src_primary,
+                       COALESCE(src.weight, 0) src_weight
+                FROM media m
+                JOIN item_media im ON im.media_id=m.id
+                JOIN items i ON i.id=im.item_id
+                LEFT JOIN sources src ON src.key=i.source_key
+                WHERE i.story_id IN ({placeholders})
+                  AND m.status IN ('cached','remote','embed')
+                ORDER BY i.story_id,
+                         CASE m.kind WHEN 'video' THEN 0 WHEN 'embed' THEN 1
+                                     WHEN 'image' THEN 2 ELSE 3 END,
+                         CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1
+                                       WHEN 'embed' THEN 2 ELSE 3 END,
+                         src_primary DESC, src_weight DESC,
+                         COALESCE(m.quality_score, 0) DESC, im.position, m.id""",
+            chunk,
+        ).fetchall()
+        seen: set[tuple[int, int]] = set()
+        for r in rows:
+            sid = int(r["story_id"])
+            mid = int(r["id"])
+            if (sid, mid) in seen:
+                continue
+            seen.add((sid, mid))
+            summary = out[sid]
+            summary["media_count"] += 1
+            kind = r["kind"] or "image"
+            if kind in {"video", "embed"}:
+                summary["video_count"] += 1
+            if kind == "image" and not summary["cover_url"]:
+                summary["cover_url"] = serialize_media(dict(r))["url"]
+                summary["cover_kind"] = "image"
+    return out
+
+
+def attach_media_summaries(conn, rows: list[dict[str, Any]], id_key: str = "id") -> list[dict[str, Any]]:
+    """Attach summary media fields to story-like dict rows in place."""
+    ids: list[int] = []
+    for row in rows:
+        raw = row.get(id_key)
+        if isinstance(raw, int) and 0 <= raw < 1_000_000_000:
+            ids.append(raw)
+    summaries = media_summaries(conn, ids)
+    for row in rows:
+        raw = row.get(id_key)
+        summary = summaries.get(raw) if isinstance(raw, int) else None
+        row.update(summary or EMPTY_MEDIA_SUMMARY)
+    return rows
 
 
 if __name__ == "__main__":

@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS items (
   story_id INTEGER,
   relation TEXT DEFAULT 'report',
   raw TEXT DEFAULT '',
-  media_checked_at TEXT
+  media_checked_at TEXT,
+  media_attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_url ON items(canonical_url);
 CREATE INDEX IF NOT EXISTS idx_items_story ON items(story_id);
@@ -1094,6 +1095,8 @@ def seed(conn: sqlite3.Connection) -> None:
     icols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     if "media_checked_at" not in icols:
         conn.execute("ALTER TABLE items ADD COLUMN media_checked_at TEXT")
+    if "media_attempts" not in icols:
+        conn.execute("ALTER TABLE items ADD COLUMN media_attempts INTEGER NOT NULL DEFAULT 0")
     mcols = {r[1] for r in conn.execute("PRAGMA table_info(media)")}
     if "duration" not in mcols:
         conn.execute("ALTER TABLE media ADD COLUMN duration REAL DEFAULT 0")

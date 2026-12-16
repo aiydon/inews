@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { Story } from "./api";
-import { storySummary, storyTitle, timeAgo } from "./api";
+import { storyCoverUrl, storySummary, storyTitle, timeAgo } from "./api";
 
 export const STATUS_LABEL: Record<string, string> = {
   verified: "已核实",
@@ -65,13 +65,50 @@ export function Link({
   );
 }
 
+export function StoryCover({
+  url,
+  alt,
+  className,
+  priority = false,
+}: {
+  url: string;
+  alt: string;
+  className?: string;
+  priority?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (!url) return null;
+  return (
+    <span className={`story-cover${className ? ` ${className}` : ""}`}>
+      {failed ? (
+        <span className="story-cover-fallback" aria-hidden="true">图</span>
+      ) : (
+        <img
+          src={url}
+          alt={alt}
+          loading={priority ? "eager" : "lazy"}
+          decoding={priority ? "sync" : "async"}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </span>
+  );
+}
+
 export function StoryCard({ story }: { story: Story }) {
   const translated = Boolean(
     (story.title_zh && story.title_zh !== story.title) ||
       (story.summary_zh && story.summary_zh !== story.summary),
   );
+  const cover = storyCoverUrl(story);
+  const mediaCount = story.media_count ?? 0;
+  const videoCount = story.video_count ?? 0;
+  const imageCount = Math.max(0, mediaCount - videoCount);
   return (
-    <article className={`story-card s-${story.status}`}>
+    <article className={`story-card s-${story.status}${cover ? " has-cover" : ""}`}>
       <div className="card-body">
         <div className="card-top">
           <StatusBadge status={story.status} small solo={story.source_count <= 1} />
@@ -101,6 +138,8 @@ export function StoryCard({ story }: { story: Story }) {
           <span className="meta-item">
             <b>{story.supported_count}</b>/{story.claim_count} 声明有据
           </span>
+          {imageCount > 0 && <span className="meta-item media-flag">图 <b>{imageCount}</b></span>}
+          {videoCount > 0 && <span className="meta-item media-flag">视频 <b>{videoCount}</b></span>}
           {story.repo_count > 0 && <span className="meta-item repo-flag">仓库已核</span>}
           <span className="meta-item conf">
             可信度 <b>{story.confidence}</b>
@@ -113,6 +152,7 @@ export function StoryCard({ story }: { story: Story }) {
           </span>
         </div>
       </div>
+      {cover && <StoryCover url={cover} alt={`${storyTitle(story)} 封面图`} className="card-cover" />}
     </article>
   );
 }

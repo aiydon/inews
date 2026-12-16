@@ -176,23 +176,9 @@ def _source_names(raw: str | None) -> list[str]:
     return [x for x in (raw or "").split("|") if x]
 
 
-def _story_media(conn, story_id: int, origin: str = "") -> list[dict[str, Any]]:
-    out = []
-    for m in media_mod.for_story(conn, story_id, max_items=12):
-        original = str(m.get("url") or "")
-        local_path = str(m.get("local_path") or "")
-        if local_path:
-            m["url"] = f"{origin}/media/{local_path}" if origin else f"/media/{local_path}"
-        m["original_url"] = original
-        m["local"] = bool(local_path)
-        out.append(m)
-    return out
-
-
 def build_digest(
     period: str = "daily",
     date: str | None = None,
-    media_base: str = "",
 ) -> dict[str, Any]:
     win = _window(period, date)
     period = win["period"]
@@ -276,7 +262,7 @@ def build_digest(
                 "source_names": _source_names(r["source_names"]),
                 "keywords": [str(k) for k in keywords[:8]],
                 "claims": claims,
-                "media": _story_media(conn, int(r["id"]), media_base),
+                "media": media_mod.story_media(conn, int(r["id"]), max_items=12),
             })
             topic_counts[topic] = topic_counts.get(topic, 0) + 1
             if len(selected) >= max_total:
@@ -322,11 +308,16 @@ def build_digest(
                 "keywords": [],
                 "claims": [],
                 "media": [],
+                "media_count": 0,
+                "video_count": 0,
+                "cover_url": "",
+                "cover_kind": "",
                 "external": True,
             })
             if len(hot_entries) >= max_hot:
                 break
         selected.extend(hot_entries)
+        media_mod.attach_media_summaries(conn, selected)
     finally:
         conn.close()
 

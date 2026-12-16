@@ -30,6 +30,7 @@ def _story(r) -> dict[str, Any]:
     d["claim_count"] = d.get("claim_count") or 0
     d["supported_count"] = d.get("supported_count") or 0
     d["repo_count"] = d.get("repo_count") or 0
+    d.update(media_mod.EMPTY_MEDIA_SUMMARY)
     return d
 
 
@@ -80,8 +81,9 @@ def bootstrap() -> dict[str, Any]:
             "SELECT category, COUNT(*) n FROM stories GROUP BY category ORDER BY n DESC")]
         if "热榜" not in categories:
             categories.append("热榜")
+        story_rows = media_mod.attach_media_summaries(conn, [_story(r) for r in stories])
         return {
-            "stories": [_story(r) for r in stories],
+            "stories": story_rows,
             "stats": _stats(conn),
             "keywords": [dict(r) for r in conn.execute("SELECT * FROM keywords ORDER BY id")],
             "sources": [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY weight DESC, name")],
@@ -278,7 +280,8 @@ def stories(
             (*args, limit, offset),
         ).fetchall()
         total = conn.execute("SELECT COUNT(*) FROM stories s WHERE " + " AND ".join(where), args).fetchone()[0]
-        return {"stories": [_story(r) for r in rows], "total": total}
+        story_rows = media_mod.attach_media_summaries(conn, [_story(r) for r in rows])
+        return {"stories": story_rows, "total": total}
     finally:
         conn.close()
 
@@ -306,21 +309,6 @@ def feed(
         and category in (None, "", "热榜")
     )
     include_hot = hot_allowed and (hot_only or sort == "recent")
-    story_payload: dict[str, Any] = {"stories": [], "total": 0}
-    if not hot_only:
-        story_payload = stories(
-            status=status,
-            category=category or None,
-            keyword=keyword,
-            country=country,
-            q=q,
-            min_confidence=min_confidence,
-            min_importance=min_importance,
-            window=window,
-            sort=sort,
-            limit=100,
-            offset=0,
-        )
     hot_items: list[dict[str, Any]] = []
     if include_hot:
         conn = db.connect()
@@ -374,8 +362,46 @@ def feed(
             "url": item.get("url") or "",
             "external": True,
             "source_names": [item.get("platform_name") or "热榜"],
+            "media_count": 0,
+            "video_count": 0,
+            "cover_url": "",
+            "cover_kind": "",
             "hot": item,
         })
+    if hot_only:
+        total = len(hot_entries)
+        return {
+            "items": hot_entries[offset: offset + limit],
+            "total": total,
+            "story_total": 0,
+            "hot_total": len(hot_entries),
+        }
+    hot_count = len(hot_entries) if include_hot else 0
+    if include_hot:
+        if offset >= hot_count:
+            story_offset = offset - hot_count
+            story_limit = limit
+        else:
+            story_offset = 0
+            story_limit = max(1, limit - (hot_count - offset))
+    else:
+        story_offset = offset
+        story_limit = limit
+    story_payload: dict[str, Any] = {"stories": [], "total": 0}
+    if story_limit > 0:
+        story_payload = stories(
+            status=status,
+            category=category or None,
+            keyword=keyword,
+            country=country,
+            q=q,
+            min_confidence=min_confidence,
+            min_importance=min_importance,
+            window=window,
+            sort=sort,
+            limit=story_limit,
+            offset=story_offset,
+        )
     story_entries: list[dict[str, Any]] = []
     for s in story_payload["stories"]:
         story_entries.append({
@@ -391,15 +417,25 @@ def feed(
             "url": f"/story/{s.get('id')}",
             "external": False,
             "source_names": s.get("source_names") or [],
+            "media_count": s.get("media_count", 0),
+            "video_count": s.get("video_count", 0),
+            "cover_url": s.get("cover_url", ""),
+            "cover_kind": s.get("cover_kind", ""),
             "story": s,
         })
-    entries = hot_entries + story_entries if include_hot else story_entries
-    total = int(story_payload["total"]) + len(hot_items)
+    if include_hot:
+        if offset >= hot_count:
+            page_items = story_entries
+        else:
+            page_items = (hot_entries + story_entries)[offset: offset + limit]
+    else:
+        page_items = story_entries
+    total = int(story_payload["total"]) + hot_count
     return {
-        "items": entries[offset: offset + limit],
+        "items": page_items,
         "total": total,
         "story_total": story_payload["total"],
-        "hot_total": len(hot_items),
+        "hot_total": hot_count,
     }
 
 
@@ -410,7 +446,7 @@ def digest_view(
     date: str | None = None,
 ) -> dict[str, Any]:
     try:
-        return digest.build_digest(period, date, str(request.base_url).rstrip("/"))
+        return digest.build_digest(period, date)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 
@@ -424,23 +460,15 @@ def agent_prompt_view(request: Request) -> PlainTextResponse:
 
 
 @app.get("/api/stories/{sid}")
-def story_detail(sid: int, request: Request) -> dict[str, Any]:
+def story_detail(sid: int) -> dict[str, Any]:
     conn = db.connect()
     try:
         r = conn.execute(LIST_SQL + " WHERE s.id=?", (sid,)).fetchone()
         if not r:
             raise HTTPException(404, "story not found")
         story = _story(r)
-        origin = str(request.base_url).rstrip("/")
-        media_rows = []
-        for m in media_mod.for_story(conn, sid):
-            orig = m.get("url") or ""
-            m["original_url"] = orig
-            if m.get("local_path"):
-                m["url"] = f"{origin}/media/{m['local_path']}"
-            m["local"] = bool(m.get("local_path"))
-            media_rows.append(m)
-        story["media"] = media_rows
+        media_mod.attach_media_summaries(conn, [story])
+        story["media"] = media_mod.story_media(conn, sid, max_items=24)
         claims = []
         for c in conn.execute(
             "SELECT * FROM claims WHERE story_id=? ORDER BY importance DESC, id", (sid,)
@@ -467,6 +495,7 @@ def story_detail(sid: int, request: Request) -> dict[str, Any]:
               ORDER BY ABS(julianday(s.updated_at)-julianday(?)), s.heat DESC LIMIT 4""",
             (sid, sid, story["updated_at"]),
         )]
+        media_mod.attach_media_summaries(conn, related)
         story.update({"claims": claims, "items": items, "repos": repos, "related": related})
         return story
     finally:
@@ -605,6 +634,7 @@ def world() -> dict[str, Any]:
             d = dict(r)
             d["countries"] = [c for c in (d.pop("codes") or "").split(",") if c]
             stories.append(d)
+        media_mod.attach_media_summaries(conn, stories)
         total_multi = conn.execute(
             """SELECT COUNT(*) FROM (
                  SELECT s.id FROM stories s JOIN items i ON i.story_id=s.id
