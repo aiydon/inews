@@ -7,7 +7,7 @@ from datetime import date as day_cls
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import db
+from . import dates, db
 from . import media as media_mod
 
 PERIODS = {
@@ -186,11 +186,18 @@ def build_digest(
     start_iso = win["start_utc"].isoformat(timespec="seconds")
     end_iso = win["end_utc"].isoformat(timespec="seconds")
     conn = db.connect()
+    rel_item = dates.reliable_date_sql("i")
+    story_rel = (
+        f"COALESCE((SELECT MIN({rel_item}) FROM items i WHERE i.story_id=s.id),"
+        " CASE WHEN NOT EXISTS (SELECT 1 FROM items i2 WHERE i2.story_id=s.id)"
+        " THEN NULLIF(s.first_published_at,'') END)"
+    )
     try:
         rows = conn.execute(
             f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
                 s.category, s.status, s.confidence,
                 ({db.IMPORTANCE_SQL}) AS importance,
+                {story_rel} AS reliable_at,
                 s.source_count, s.first_published_at, s.first_seen,
                 s.keywords_json, s.primary_url,
                 (SELECT group_concat(name,'|') FROM (
@@ -202,20 +209,19 @@ def build_digest(
                     ORDER BY ip DESC, w DESC, latest DESC, src.name
                 )) AS source_names
             FROM stories s
-            WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
-              AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)<?
+            WHERE {story_rel}>=?
+              AND {story_rel}<?
               AND (s.status IN ('verified','mostly') OR s.category='开源项目')
               AND {HIDE_PURE_ARXIV}
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
-                     importance DESC,
-                     COALESCE(NULLIF(s.first_published_at,''), s.first_seen) DESC
+                     importance DESC, {story_rel} DESC
             LIMIT 400""",
             (start_iso, end_iso),
         ).fetchall()
         eligible = conn.execute(
             f"""SELECT COUNT(*) FROM stories s
-            WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
-              AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)<?
+            WHERE {story_rel}>=?
+              AND {story_rel}<?
               AND (s.status IN ('verified','mostly') OR s.category='开源项目') AND {HIDE_PURE_ARXIV}""",
             (start_iso, end_iso),
         ).fetchone()[0]
@@ -256,7 +262,7 @@ def build_digest(
                 "confidence": r["confidence"],
                 "importance": round(float(r["importance"] or 0), 1),
                 "source_count": r["source_count"],
-                "published_at": r["first_published_at"] or r["first_seen"],
+                "published_at": r["reliable_at"] or r["first_published_at"] or r["first_seen"],
                 "url": f"/story/{r['id']}",
                 "primary_url": r["primary_url"] or "",
                 "source_names": _source_names(r["source_names"]),

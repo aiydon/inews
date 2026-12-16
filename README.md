@@ -79,7 +79,7 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Meta AI / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS |
+| 美国 · 官方/研究 | OpenAI、Anthropic Newsroom、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Meta AI / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Science、Science News、Quanta、Techmeme、Hacker News、Fortune、ZDNET、Android Authority、MacRumors、The Hollywood Reporter |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
 | 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像）、Sixth Tone |
@@ -87,11 +87,11 @@ flowchart LR
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder、France 24 |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
 | 军事 | 观察者网、The War Zone、Defense News |
-| 政治 | NPR 政治、Politico 政治、中国新闻网国际 |
-| 经济 | NPR 商业、CNBC 经济、中国新闻网财经 |
-| 文化 | NPR 文化、Variety 娱乐、中国新闻网文化 |
+| 政治 | Politico 政治、France 24、中国新闻网国际 |
+| 财经 | CNBC 经济、中国新闻网财经、Fortune |
+| 文化 | The Hollywood Reporter、中国新闻网文化 |
 | 科学 | Nature、Science、Science News、Quanta、Ars Technica Science |
-| 社会 | 中国新闻网国内、中国新闻网社会 |
+| 社会 | 中国新闻网国内、中国新闻网社会、Sixth Tone |
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
@@ -150,7 +150,10 @@ server/
   cluster.py      事件聚类、热度、洗稿检测
   verify.py       声明抽取、引文落地、规则判定
   translate.py    批量标题/摘要中文翻译与缓存
-  digest.py       每日 / 每周新闻汇总
+  digest.py       每日 / 每周精简简报
+  candidates.py   完整选题候选池、分阶段统计和日期待查
+  dates.py        北京时间自然日与日期来源判定
+  date_audit.py   历史日期回填预览、审计和回滚
   agent_prompt.py 统一 agent 提示词与接口说明
   wordcloud.py    词云分词、停用词过滤、热点词统计与缓存
   resources/      内置停用词表 `stopwords.txt`（随仓库提供，不依赖外部路径）
@@ -167,8 +170,9 @@ scripts/          start / stop / status
 
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算；事件带 `media_count/video_count/cover_url/cover_kind` 摘要字段，不含完整 `media`）
 - `GET /api/feed?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=&sort=` 统一信息流（事件 + GitHub 项目 + 热榜；每条 item 都包含 `kind/title/summary/category/status/importance/confidence/published_at/url/source_names`，事件条目额外带 `media_count/video_count/cover_url/cover_kind` 摘要字段，热榜条目同样带四个零值/空摘要字段；结构体里保留 `story` / `hot` 原始对象且 `story` 内也带相同媒体摘要；GitHub 项目摘要来自 README；热榜历史首次/最近时间和持续次数持久化在 `hot_items`）
-- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周新闻汇总（按日期区间、领域归类、关键声明、来源、媒体数组，含 GitHub 项目与热榜；每个事件的 `media` 最多 12 项）
-- `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口与输出规范
+- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周精简简报（保留旧默认日期和字段；按可信发布日期、领域归类、关键声明、来源、媒体数组，含 GitHub 项目与热榜；每个事件的 `media` 最多 12 项）
+- `GET /api/digest/candidates?date=YYYY-MM-DD&topic=AI&status=verified,mostly&sort=diverse&limit=50&offset=0` 完整选题候选池。默认日期为北京时间昨天，完整窗口内先领域判断、日期可信度过滤、去重、状态统计，再排序分页；返回 `total`、`total_before_pagination`、`count`、`has_more`、事件列表和 `stats`。日期待查用 `mode=date_review` 或 `GET /api/digest/date-review` 按首次发现日读取。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md)。
+- `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口、日期可信度、候选分页和输出规范
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值；每项带 `media_count/video_count/cover_url/cover_kind` 摘要，不含完整 `media`）
 - `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用；事件条目带媒体摘要字段）
 - `GET /api/hot-topics` AIHOT 热点榜（来自已同步的开放接口热点榜数据）
@@ -183,6 +187,8 @@ scripts/          start / stop / status
 ## 边界与已知限制
 
 - 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
+- 日期的可信度与核实状态分开计算。无可信发布日期的事件不进入候选默认主榜，按首次发现日进入日期待查列表；当前生产快照仅对 8 条 Kimi 旧记录运行了只读预览，未执行批量日期改写。`make date-preview` 可复现预览，`uv run python -m server.date_audit apply` 与 `rollback --run <id>` 可回滚。
+- `make test` 运行离线回归测试；测试覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、跨源重复、同厂商独立事件、稳定排序、空结果、状态隔离和 400 条其他领域前置的 73 条 AI 分页。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 默认监听 `0.0.0.0` 供校园网访问；API 为只读且无鉴权，请勿做公网端口转发。如需公网部署，请在前面加反向代理与访问控制。
 - `data/`、`.env` 已在 `.gitignore` 中；公开仓库前不要把本地数据库、日志、API key 或缓存提交进去。

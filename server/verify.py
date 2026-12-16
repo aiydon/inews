@@ -46,6 +46,7 @@ def _norm(s: str) -> str:
 # exists, not that a news claim is true.
 SOLO_OFFICIAL_KEYS = frozenset({
     "openai",
+    "anthropic_news",
     "google_ai",
     "deepmind",
     "kimi_blog",
@@ -84,15 +85,27 @@ def _has_solo_official(conn, sid: int) -> bool:
 def choose_stories(limit: int) -> list[dict[str, Any]]:
     conn = db.connect()
     try:
-        cutoff = (datetime.now(UTC) - timedelta(hours=30)).isoformat(timespec="seconds")
+        cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+        fresh_cutoff = (datetime.now(UTC) - timedelta(hours=6)).isoformat(timespec="seconds")
+        official_keys = sorted(SOLO_OFFICIAL_KEYS)
+        official_marks = ",".join("?" for _ in official_keys)
         rows = conn.execute(
-            """SELECT s.*,
+            f"""SELECT s.*,
                  (SELECT COUNT(*) FROM items i WHERE i.story_id=s.id) n,
                  (SELECT COUNT(*) FROM repo_checks r WHERE r.story_id=s.id) repos
                FROM stories s
                WHERE s.updated_at>=?
-               ORDER BY s.heat DESC, s.updated_at DESC LIMIT 120""",
-            (cutoff,),
+                 AND (s.verified_at IS NULL OR s.verified_at<?)
+                 AND (
+                   s.source_count>=2 OR EXISTS (
+                     SELECT 1 FROM items i JOIN sources src ON src.key=i.source_key
+                     WHERE i.story_id=s.id AND src.key IN ({official_marks})
+                   )
+                 )
+               ORDER BY CASE WHEN s.verified_at IS NULL THEN 0 ELSE 1 END,
+                        s.heat DESC, s.updated_at DESC, s.id ASC
+               LIMIT ?""",
+            (cutoff, fresh_cutoff, *official_keys, max(240, int(limit) * 12)),
         ).fetchall()
         out = []
         for r in rows:
@@ -120,11 +133,14 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             if r["status"] == "unverified" or (r["n"] >= 2 and not verified_at):
                 out.append(dict(r))
         out.sort(key=lambda s: (
+            0 if not s.get("verified_at") else 1,
             -min(3, s["source_count"] or 0),
             -(s["heat"] or 0),
+            s["id"],
         ))
         if not out:
-            out = [dict(r) for r in rows if not r["verified_at"] and (r["source_count"] or 0) >= 2][:limit]
+            out = [dict(r) for r in rows if not r["verified_at"] and (r["source_count"] or 0) >= 2]
+            out.sort(key=lambda s: (-(s["heat"] or 0), s["id"]))
         return out[:limit]
     finally:
         conn.close()

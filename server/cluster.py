@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import db
+from . import dates, db
 
 CN_STOP = set("的了和是在与及或对将已未从为被把向于这那个们我你他她它之中也就都而以及其对于通过一个我们他们可以")
 EN_STOP = set(
@@ -122,7 +122,10 @@ def run_clustering() -> dict[str, int]:
     try:
         cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
         rows = conn.execute(
-            "SELECT * FROM items WHERE story_id IS NULL AND published_at>=? ORDER BY published_at DESC LIMIT 600",
+            """SELECT * FROM items
+               WHERE story_id IS NULL
+                 AND COALESCE(NULLIF(published_at,''), fetched_at)>=?
+               ORDER BY COALESCE(NULLIF(published_at,''), fetched_at) DESC LIMIT 600""",
             (cutoff,),
         ).fetchall()
         stories = conn.execute(
@@ -141,9 +144,10 @@ def run_clustering() -> dict[str, int]:
             toks = tokens(s["title"] + " " + (s["summary"] or ""))
             index.append({"row": s, "tokens": toks})
         for it in rows:
-            published = _valid_published(it["published_at"])
-            if not published:
-                continue
+            item_dict = dict(it)
+            inferred = dates.infer_item_date(item_dict)
+            published = inferred["effective_published_at"]
+            discovered = str(it["fetched_at"] or db.now())
             title = it["title"]
             toks = tokens(title)
             best: dict[str, Any] | None = None
@@ -164,9 +168,11 @@ def run_clustering() -> dict[str, int]:
                     """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
                        source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
                        updated_at=?,
-                       first_published_at=MIN(COALESCE(NULLIF(first_published_at,''), ?), ?)
+                       first_seen=CASE
+                         WHEN COALESCE(first_seen,'')='' OR first_seen>? THEN ?
+                         ELSE first_seen END
                        WHERE id=?""",
-                    (sid, sid, db.now(), published, published, sid),
+                    (sid, sid, db.now(), discovered, discovered, sid),
                 )
             else:
                 now = db.now()
@@ -184,7 +190,7 @@ def run_clustering() -> dict[str, int]:
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (title, it["excerpt"] or "", cat, "unverified", 20, 0, 1, 1,
                      it["canonical_url"], json.dumps(kws, ensure_ascii=False),
-                     it["fingerprint"], now, published, now),
+                     it["fingerprint"], discovered, published, now),
                 )
                 sid = int(cur.lastrowid)
                 conn.execute("UPDATE items SET story_id=? WHERE id=?", (sid, it["id"]))
@@ -198,22 +204,29 @@ def run_clustering() -> dict[str, int]:
         ).fetchall():
             sid = s["id"]
             items = conn.execute(
-                "SELECT source_key, published_at, is_primary FROM items WHERE story_id=?", (sid,)
+                """SELECT source_key, published_at, fetched_at, is_primary,
+                          date_status, date_source, source_updated_at
+                   FROM items WHERE story_id=?""",
+                (sid,),
             ).fetchall()
             if not items:
                 continue
-            dates = [d for row in items if (d := _valid_published(row["published_at"]))]
-            latest = max(dates) if dates else ""
-            earliest = min(dates) if dates else ""
+            infos = [dates.infer_item_date(dict(row)) for row in items]
+            reliable_dates = sorted(
+                i["effective_published_at"] for i in infos if i["effective_published_at"]
+            )
+            fetched_dates = sorted(i["fetched_at"] for i in infos if i.get("fetched_at"))
+            latest = reliable_dates[-1] if reliable_dates else (fetched_dates[-1] if fetched_dates else "")
+            earliest = reliable_dates[0] if reliable_dates else ""
             n = len(items)
             sc = len({row["source_key"] for row in items})
             is_prim = any(row["is_primary"] for row in items)
             heat = story_heat(sc, n, latest or s["first_seen"], bool(is_prim))
-            first_published = earliest or _valid_published(s["first_published_at"]) or s["first_seen"]
+            first_seen = fetched_dates[0] if fetched_dates else s["first_seen"]
             conn.execute(
                 """UPDATE stories SET item_count=?,source_count=?,heat=?,
-                   first_published_at=? WHERE id=?""",
-                (n, sc, heat, first_published, sid),
+                   first_seen=?,first_published_at=? WHERE id=?""",
+                (n, sc, heat, first_seen, earliest, sid),
             )
             if is_prim:
                 conn.execute(
@@ -273,15 +286,18 @@ def merge_similar_stories() -> dict[str, int]:
                     conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
                     conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
                     conn.execute(
-                        """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+                        "INSERT OR IGNORE INTO story_merges(target_story_id,merged_story_id,reason,merged_at) VALUES(?,?,?,?)",
+                        (target["id"], other["id"], "similar_title", db.now()),
+                    )
+                    reliable_sql = dates.reliable_date_sql("i")
+                    conn.execute(
+                        f"""UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
                            source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
                            updated_at=?,
                            first_published_at=COALESCE(
-                             (SELECT MIN(COALESCE(NULLIF(i.published_at,''), ?))
-                              FROM items i WHERE i.story_id=?), first_published_at)
+                             (SELECT MIN({reliable_sql}) FROM items i WHERE i.story_id=?), '')
                            WHERE id=?""",
-                        (target["id"], target["id"], db.now(), target["first_seen"],
-                         target["id"], target["id"]),
+                        (target["id"], target["id"], db.now(), target["id"], target["id"]),
                     )
                     dead.add(other["id"])
                     merged += 1
@@ -310,6 +326,10 @@ def _merge_ids(conn, ids: list[int]) -> int:
     conn.execute("DELETE FROM repo_checks WHERE story_id=?", (target["id"],))
     merged = 0
     for other in stories[1:]:
+        conn.execute(
+            "INSERT OR IGNORE INTO story_merges(target_story_id,merged_story_id,reason,merged_at) VALUES(?,?,?,?)",
+            (target["id"], other["id"], "llm_merge", db.now()),
+        )
         conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (target["id"], other["id"]))
         for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (other["id"],)).fetchall():
             conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
@@ -317,17 +337,16 @@ def _merge_ids(conn, ids: list[int]) -> int:
         conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
         conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
         merged += 1
+    reliable_sql = dates.reliable_date_sql("i")
     conn.execute(
-        """UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+        f"""UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
            source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
            status='unverified',confidence=12,verified_at=NULL,wash_risk='unknown',
            wash_detail='',updated_at=?,
            first_published_at=COALESCE(
-             (SELECT MIN(COALESCE(NULLIF(i.published_at,''), ?))
-              FROM items i WHERE i.story_id=?), first_published_at)
+             (SELECT MIN({reliable_sql}) FROM items i WHERE i.story_id=?), '')
            WHERE id=?""",
-        (target["id"], target["id"], db.now(), target["first_seen"],
-         target["id"], target["id"]),
+        (target["id"], target["id"], db.now(), target["id"], target["id"]),
     )
     conn.commit()
     return merged

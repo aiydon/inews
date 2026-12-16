@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent_prompt, config, db, digest, geo, wordcloud
+from . import agent_prompt, candidates, config, dates, db, digest, geo, wordcloud
 from . import media as media_mod
 
 app = FastAPI(title="inews", docs_url=None, redoc_url=None)
@@ -451,6 +451,43 @@ def digest_view(
         raise HTTPException(400, str(e)) from None
 
 
+@app.get("/api/digest/candidates")
+def digest_candidates_view(
+    date: str | None = None,
+    topic: str | None = None,
+    status: str | None = "verified,mostly",
+    sort: str | None = "importance",
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    mode: str = "published",
+) -> dict[str, Any]:
+    try:
+        return candidates.build_candidates(
+            date=date, topic=topic, status=status, sort=sort,
+            limit=limit, offset=offset, mode=mode,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.get("/api/digest/date-review")
+def digest_date_review_view(
+    date: str | None = None,
+    topic: str | None = None,
+    status: str | None = "verified,mostly",
+    sort: str | None = "importance",
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    try:
+        return candidates.build_candidates(
+            date=date, topic=topic, status=status, sort=sort,
+            limit=limit, offset=offset, mode="date_review",
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
 @app.get("/api/agent/prompt")
 def agent_prompt_view(request: Request) -> PlainTextResponse:
     origin = str(request.base_url).rstrip("/")
@@ -484,6 +521,21 @@ def story_detail(sid: int) -> dict[str, Any]:
         for it in items:
             if len(it.get("content") or "") > 900:
                 it["content"] = it["content"][:900]
+            inferred = dates.infer_item_date(it)
+            it["date_reliable"] = inferred["date_reliable"]
+            it["effective_published_at"] = inferred["effective_published_at"]
+            if not it.get("date_status"):
+                it["date_status"] = inferred["date_status"]
+            if not it.get("date_source"):
+                it["date_source"] = inferred["date_source"]
+        story_date = dates.aggregate_story_date(items, str(story.get("first_seen") or ""))
+        story["date_status"] = story_date["date_status"]
+        story["date_source"] = story_date["date_source"]
+        story["date_reliable"] = story_date["date_reliable"]
+        story["first_seen_date"] = dates.now_shanghai(
+            datetime.fromisoformat(story_date["first_seen"].replace("Z", "+00:00"))
+        ).date().isoformat() if story_date["first_seen"] else ""
+        story["date_basis"] = story_date
         repos = []
         for x in conn.execute("SELECT * FROM repo_checks WHERE story_id=? ORDER BY id", (sid,)):
             rd = dict(x)

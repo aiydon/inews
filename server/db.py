@@ -64,7 +64,10 @@ CREATE TABLE IF NOT EXISTS items (
   relation TEXT DEFAULT 'report',
   raw TEXT DEFAULT '',
   media_checked_at TEXT,
-  media_attempts INTEGER NOT NULL DEFAULT 0
+  media_attempts INTEGER NOT NULL DEFAULT 0,
+  date_status TEXT DEFAULT '',
+  date_source TEXT DEFAULT '',
+  source_updated_at TEXT DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_url ON items(canonical_url);
 CREATE INDEX IF NOT EXISTS idx_items_story ON items(story_id);
@@ -152,6 +155,29 @@ CREATE TABLE IF NOT EXISTS evidence (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_evidence_claim ON evidence(claim_id);
+
+CREATE TABLE IF NOT EXISTS story_merges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  target_story_id INTEGER NOT NULL,
+  merged_story_id INTEGER NOT NULL,
+  reason TEXT DEFAULT '',
+  merged_at TEXT NOT NULL,
+  UNIQUE(target_story_id, merged_story_id)
+);
+CREATE INDEX IF NOT EXISTS idx_story_merges_target ON story_merges(target_story_id);
+
+CREATE TABLE IF NOT EXISTS date_backfill_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  item_id INTEGER NOT NULL,
+  field TEXT NOT NULL,
+  old_value TEXT DEFAULT '',
+  new_value TEXT DEFAULT '',
+  reason TEXT DEFAULT '',
+  applied_at TEXT NOT NULL,
+  rolled_back_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_date_audit_run ON date_backfill_audit(run_id, item_id);
 
 CREATE TABLE IF NOT EXISTS repo_checks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -527,6 +553,11 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "openai", "name": "OpenAI News", "kind": "rss", "url": "https://openai.com/news/rss.xml",
         "home": "https://openai.com/news", "lang": "en", "is_primary": 1, "weight": 1.0,
+    },
+    {
+        "key": "anthropic_news", "name": "Anthropic Newsroom", "kind": "html_links",
+        "url": "https://www.anthropic.com/news", "home": "https://www.anthropic.com/news",
+        "lang": "en", "is_primary": 1, "weight": 1.0, "topic": "AI", "max_items": 12,
     },
     {
         "key": "google_ai", "name": "Google · The Keyword AI", "kind": "rss",
@@ -941,6 +972,7 @@ SOURCE_COUNTRY = {
     "qbitai": "CN", "aihot": "CN", "aihot_all": "CN", "aihot_hot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
     "ifanr": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
+    "anthropic_news": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",
     "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US",
     "huggingface": "US",
@@ -1097,6 +1129,12 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE items ADD COLUMN media_checked_at TEXT")
     if "media_attempts" not in icols:
         conn.execute("ALTER TABLE items ADD COLUMN media_attempts INTEGER NOT NULL DEFAULT 0")
+    if "date_status" not in icols:
+        conn.execute("ALTER TABLE items ADD COLUMN date_status TEXT DEFAULT ''")
+    if "date_source" not in icols:
+        conn.execute("ALTER TABLE items ADD COLUMN date_source TEXT DEFAULT ''")
+    if "source_updated_at" not in icols:
+        conn.execute("ALTER TABLE items ADD COLUMN source_updated_at TEXT DEFAULT ''")
     mcols = {r[1] for r in conn.execute("PRAGMA table_info(media)")}
     if "duration" not in mcols:
         conn.execute("ALTER TABLE media ADD COLUMN duration REAL DEFAULT 0")
@@ -1124,8 +1162,14 @@ def seed(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         """UPDATE stories SET first_published_at=COALESCE(
-             (SELECT MIN(COALESCE(NULLIF(i.published_at,''), stories.first_seen))
-              FROM items i WHERE i.story_id=stories.id), first_seen)
+             (SELECT MIN(CASE
+                WHEN COALESCE(i.published_at,'')='' THEN NULL
+                WHEN COALESCE(i.date_status,'') IN ('missing','updated_only','fallback') THEN NULL
+                WHEN COALESCE(i.date_status,'')=''
+                     AND COALESCE(i.fetched_at,'')!=''
+                     AND i.published_at=i.fetched_at THEN NULL
+                ELSE i.published_at END)
+              FROM items i WHERE i.story_id=stories.id), '')
            WHERE COALESCE(first_published_at,'')=''"""
     )
     conn.execute(

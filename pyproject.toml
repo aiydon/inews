@@ -21,6 +21,11 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.7"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+norecursedirs = ["data", "node_modules", ".venv", "web/dist"]
+
 [tool.ruff]
 line-length = 110
 target-version = "py311"

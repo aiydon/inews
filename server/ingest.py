@@ -16,7 +16,7 @@ import trafilatura
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from . import config, db
+from . import config, dates, db
 from . import media as media_mod
 
 TRACKING = {
@@ -44,9 +44,16 @@ FILTER_SOURCES = {
 HTML_LINK_PATHS = {
     "kimi_blog": ("/blog/",),
     "minimax_blog": ("/blog/", "/news/"),
+    "anthropic_news": ("/news/",),
     "zhidx": ("/p/",),
     "sustech_news": ("/html/",),
     "sustech_math": ("/news/",),
+}
+HTML_LINK_EXCLUDES = {
+    "anthropic_news": {
+        "/news/announcements", "/news/features", "/news/security", "/news/policy",
+        "/news/partnerships", "/news/economic-futures", "/news/rss.xml",
+    },
 }
 
 # Public RSSHub instances can be rate-limited or down; try these in order.
@@ -191,59 +198,91 @@ def source_rows(conn) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute("SELECT * FROM sources WHERE enabled=1 ORDER BY key")]
 
 
+def _date_values(published_at: Any, source_updated_at: Any, date_status: str = "",
+                 date_source: str = "") -> tuple[str, str, str, str]:
+    published = parse_date(published_at)
+    updated = parse_date(source_updated_at)
+    status = (date_status or "").strip().lower()
+    source_name = (date_source or "").strip()
+    if status not in dates.VALID_DATE_STATUSES:
+        status = dates.RELIABLE if published else (dates.UPDATED_ONLY if updated else dates.MISSING)
+    if status == dates.RELIABLE and not published:
+        status = dates.UPDATED_ONLY if updated else dates.MISSING
+    if status != dates.RELIABLE:
+        published = ""
+    if status != dates.UPDATED_ONLY:
+        updated = ""
+    return published, updated, status, source_name or status
+
+
 def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: str = "",
                content: str = "", author: str = "", published_at: str | None = None,
                external_id: str = "", raw: str = "", refresh: bool = False,
-               media: list[dict[str, Any]] | None = None) -> int | None:
+               media: list[dict[str, Any]] | None = None,
+               source_updated_at: str | None = None, date_status: str = "",
+               date_source: str = "") -> int | None:
     title = clean_text(title, 400)
     if not title or not url:
         return None
     cu = canonical_url(url)
     if not cu.startswith("http"):
         return None
-    new_published = parse_date(published_at)
+    new_published, new_updated, new_status, new_source = _date_values(
+        published_at, source_updated_at, date_status, date_source
+    )
     existing = conn.execute(
-        "SELECT id, published_at FROM items WHERE canonical_url=?", (cu,)
+        """SELECT id, published_at, fetched_at, date_status, date_source, source_updated_at
+           FROM items WHERE canonical_url=?""",
+        (cu,),
     ).fetchone()
     if existing:
+        old = dates.infer_item_date(dict(existing))
+        update_date = False
+        if new_status == dates.RELIABLE and (refresh or not old["date_reliable"]):
+            update_date = True
+        elif new_status == dates.UPDATED_ONLY and not old["date_reliable"] and not old["source_updated_at"]:
+            update_date = True
         if refresh:
-            existing_published = parse_date(existing["published_at"])
-            if new_published:
-                updated_published = new_published
-            elif existing_published:
-                updated_published = existing["published_at"]
-            elif source.get("is_primary"):
-                # Explicit fallback: primary sources may be undated; use fetch time.
-                updated_published = db.now()
+            if update_date:
+                conn.execute(
+                    """UPDATE items SET title=?, excerpt=?, content=?, author=?, published_at=?,
+                       source_updated_at=?, date_status=?, date_source=?,
+                       external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
+                    (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
+                     new_published, new_updated, new_status, new_source,
+                     external_id, fingerprint(title), norm_title(title), raw[:6000], existing["id"]),
+                )
             else:
-                updated_published = ""
-            conn.execute(
-                """UPDATE items SET title=?, excerpt=?, content=?, author=?, published_at=?,
-                   external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
-                (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
-                 updated_published, external_id, fingerprint(title), norm_title(title),
-                 raw[:6000], existing["id"]),
-            )
-        elif content:
-            conn.execute(
-                "UPDATE items SET content=CASE WHEN length(content)<length(?) THEN ? ELSE content END WHERE id=?",
-                (content, content, existing["id"]),
-            )
+                conn.execute(
+                    """UPDATE items SET title=?, excerpt=?, content=?, author=?,
+                       external_id=?, fingerprint=?, title_norm=?, raw=? WHERE id=?""",
+                    (title, clean_text(excerpt, 2000), content, clean_text(author, 200),
+                     external_id, fingerprint(title), norm_title(title), raw[:6000], existing["id"]),
+                )
+        else:
+            if content:
+                conn.execute(
+                    "UPDATE items SET content=CASE WHEN length(content)<length(?) THEN ? ELSE content END WHERE id=?",
+                    (content, content, existing["id"]),
+                )
+            if update_date:
+                conn.execute(
+                    """UPDATE items SET published_at=?, source_updated_at=?, date_status=?,
+                       date_source=? WHERE id=?""",
+                    (new_published, new_updated, new_status, new_source, existing["id"]),
+                )
         if media:
             media_mod.save_candidates(conn, int(existing["id"]), media, source_url=url)
         return None
-    if not new_published:
-        if not source.get("is_primary"):
-            return None
-        # Explicit fallback: primary sources may be undated; use fetch time.
-        new_published = db.now()
     cur = conn.execute(
         """INSERT INTO items(source_key,external_id,url,canonical_url,title,excerpt,content,author,
-           published_at,fetched_at,lang,is_primary,fingerprint,title_norm,raw)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           published_at,fetched_at,lang,is_primary,fingerprint,title_norm,raw,
+           date_status,date_source,source_updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (source["key"], external_id, url, cu, title, clean_text(excerpt, 2000), content,
          clean_text(author, 200), new_published, db.now(), source["lang"],
-         source["is_primary"], fingerprint(title), norm_title(title), raw[:6000]),
+         source["is_primary"], fingerprint(title), norm_title(title), raw[:6000],
+         new_status, new_source, new_updated),
     )
     item_id = int(cur.lastrowid) if cur.lastrowid else None
     if item_id and media:
@@ -272,12 +311,26 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
             summary = ""
         if not link or not title:
             continue
-        published = parse_date(e.get("published") or e.get("updated") or e.get("created_parsed"))
-        if not published and not source.get("is_primary"):
-            continue
-        if published:
+        published_raw = e.get("published") or e.get("created") or ""
+        updated_raw = e.get("updated") or ""
+        published = parse_date(published_raw)
+        source_updated = parse_date(updated_raw)
+        if not published:
             try:
-                if dateparser.parse(published) < cutoff:
+                if e.get("published_parsed"):
+                    published = parse_date(datetime(*e.published_parsed[:6], tzinfo=UTC))
+            except Exception:
+                published = ""
+        if not source_updated:
+            try:
+                if e.get("updated_parsed"):
+                    source_updated = parse_date(datetime(*e.updated_parsed[:6], tzinfo=UTC))
+            except Exception:
+                source_updated = ""
+        effective = published or source_updated
+        if effective:
+            try:
+                if dateparser.parse(effective) < cutoff:
                     continue
             except Exception:
                 pass
@@ -291,6 +344,13 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
         out.append({
             "url": link, "title": title, "excerpt": summary, "content": content,
             "author": e.get("author", "") or source_title, "published_at": published,
+            "source_updated_at": source_updated,
+            "date_status": dates.RELIABLE if published else (
+                dates.UPDATED_ONLY if source_updated else dates.MISSING
+            ),
+            "date_source": "feed_published" if published else (
+                "feed_updated_only" if source_updated else "feed_missing"
+            ),
             "external_id": e.get("id", ""),
             "media": media_mod.extract_from_feed(e, link),
         })
@@ -300,7 +360,7 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
 async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
     urls = list(dict.fromkeys([source["url"], *RSS_MIRRORS.get(source["key"], ())]))
     last_error: Exception | None = None
-    for attempt in range(2):
+    for attempt in range(3):
         for url in urls:
             try:
                 r = await client.get(
@@ -312,8 +372,8 @@ async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[d
                     return rows
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as e:
                 last_error = e
-        if attempt == 0:
-            await asyncio.sleep(0.5)
+        if attempt < 2:
+            await asyncio.sleep(0.5 * (attempt + 1))
     if last_error is not None:
         raise last_error
     raise RuntimeError("feed fetch failed")
@@ -345,6 +405,7 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
     base = source["url"]
     base_host = urlparse(base).netloc.replace("www.", "")
     patterns = HTML_LINK_PATHS.get(source["key"], ())
+    excludes = HTML_LINK_EXCLUDES.get(source["key"], set())
     limit = int(source.get("max_items") or 20)
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -355,7 +416,7 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         if not any(frag in p.path for frag in patterns):
             continue
-        if "/category/" in p.path or "/series/" in p.path:
+        if p.path.rstrip("/") in excludes or "/category/" in p.path or "/series/" in p.path:
             continue
         if p.path.rstrip("/") == urlparse(base).path.rstrip("/"):
             continue
@@ -364,12 +425,16 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         if not (8 <= len(title) <= 180) or url in seen:
             continue
         published = ""
+        date_source = ""
         m = re.search(r"\b(20\d\d-\d\d-\d\d)\b", title)
         if m:
             published = parse_date(m.group(1))
+            date_source = "html_title_date"
             title = re.sub(r"\s+" + re.escape(m.group(1)) + r".*$", "", title).strip()
         if not published:
             published = _html_context_date(a)
+            if published:
+                date_source = "html_context"
         title = re.sub(r"\s+Learn More\s*>?$", "", title, flags=re.I).strip()
         if len(title) < 8:
             continue
@@ -379,6 +444,8 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         out.append({
             "url": url, "title": title, "excerpt": "",
             "published_at": published,
+            "date_status": dates.RELIABLE if published else dates.MISSING,
+            "date_source": date_source or "html_link_missing",
             "external_id": p.path,
         })
         if len(out) >= limit:
@@ -425,7 +492,9 @@ async def fetch_html_links(
     r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
     r.raise_for_status()
     rows = _html_links(r.text, source)
-    missing = [row for row in rows if not row.get("published_at") and row["url"] not in (known or set())]
+    # Previously known URLs skipped date backfill forever; refetch missing dates
+    # so an undated item can later gain a trustworthy publication timestamp.
+    missing = [row for row in rows if not row.get("published_at")]
     if missing:
         sem = asyncio.Semaphore(4)
 
@@ -436,14 +505,16 @@ async def fetch_html_links(
                         row["url"], headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
                     )
                     rr.raise_for_status()
-                    row["published_at"] = _article_date(rr.text)
+                    found = _article_date(rr.text)
+                    if found:
+                        row["published_at"] = found
+                        row["date_status"] = dates.RELIABLE
+                        row["date_source"] = "article_metadata"
                 except Exception:
                     pass
 
         await asyncio.gather(*(fill_date(row) for row in missing))
-    if source.get("is_primary"):
-        return rows
-    return [row for row in rows if row.get("published_at")]
+    return rows
 
 
 async def fetch_markdown_updates(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
