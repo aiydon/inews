@@ -79,7 +79,7 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS） |
+| 美国 · 官方/研究 | OpenAI、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Meta AI / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Phys.org、Science、Science News、Quanta、Techmeme、Hacker News |
 | 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
 | 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像） |
@@ -129,8 +129,8 @@ flowchart LR
 - 采集阶段从 RSS `media:content`、`media:thumbnail`、enclosure、正文图片、`og:image`、`<video>`、视频 provider iframe 中提取媒体候选。
 - 图片下载到 `data/media/`，数据库记录 URL、MIME、尺寸、字节数和本地路径；视频小于阈值时缓存，否则保留远程地址；图片大小上限 8MB，视频上限 25MB。
 - `GET /api/stories/{id}` 返回 `media` 列表，包含 `url` 本地缓存地址或原始地址、`original_url`、`kind`、`alt`、`caption`、`source_name`、`source_url`。
-- 详情页展示配图、视频和图片大图预览，默认展示前 8 项，可展开全部。
-- Agent 提示词已说明媒体字段，便于生成视频时使用配图、封面和视频素材。
+- 媒体按事件合并去重，视频和嵌入视频优先展示，图片和视频使用同一套左右切换轮播，详情页和简报页复用。
+- Agent 提示词已说明事件详情和简报都会返回媒体字段，便于生成视频时使用配图、封面和视频素材。
 - 历史新闻补齐媒体可运行 `make backfill-media`，默认补齐近 7 天简报候选事件，支持断点续跑。
 
 ## 目录

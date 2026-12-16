@@ -338,6 +338,7 @@ export type DigestStory = {
   source_names: string[];
   keywords: string[];
   claims: string[];
+  media?: Media[];
   external?: boolean;
 };
 

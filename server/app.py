@@ -404,9 +404,13 @@ def feed(
 
 
 @app.get("/api/digest")
-def digest_view(period: str = "daily", date: str | None = None) -> dict[str, Any]:
+def digest_view(
+    request: Request,
+    period: str = "daily",
+    date: str | None = None,
+) -> dict[str, Any]:
     try:
-        return digest.build_digest(period, date)
+        return digest.build_digest(period, date, str(request.base_url).rstrip("/"))
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
 

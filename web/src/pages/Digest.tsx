@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DigestData, DigestSection, DigestStory } from "../api";
 import { useApi } from "../api";
 import { Empty, Link, Loading, StatusBadge } from "../components";
+import MediaCarousel from "../components/MediaCarousel";
 
 const PERIODS = [
   { key: "daily" as const, label: "每日" },
@@ -54,44 +55,52 @@ function groupSections(data: DigestData): DigestSection[] {
 function DigestCard({ story }: { story: DigestStory }) {
   const sourceNames = story.source_names ?? [];
   const claims = story.claims ?? [];
+  const media = story.media ?? [];
   const sourceCount = story.source_count ?? 0;
   const external = story.external ?? /^https?:\/\//.test(story.url ?? "");
   return (
-    <article className="digest-story">
-      <div className="digest-story-top">
-        <StatusBadge
-          status={story.status || "unverified"}
-          small
-          solo={sourceCount <= 1}
-        />
-        <span className="digest-meta">
-          {fmtCount(sourceCount)} 源 · 重要度 {Math.round(story.importance ?? 0)}
-        </span>
-      </div>
-      {external ? (
-        <a href={story.url} target="_blank" rel="noreferrer" className="digest-title">
-          {story.title}
-        </a>
-      ) : (
-        <Link to={story.url} className="digest-title">
-          {story.title}
-        </Link>
+    <article className={`digest-story ${media.length > 0 ? "has-media" : ""}`}>
+      {media.length > 0 && (
+        <div className="digest-story-media">
+          <MediaCarousel media={media} compact />
+        </div>
       )}
-      {story.summary && <p className="digest-summary">{story.summary}</p>}
-      {claims.length > 0 && (
-        <ul className="digest-claims">
-          {claims.slice(0, 2).map((claim, idx) => (
-            <li key={idx}>{claim}</li>
-          ))}
-        </ul>
-      )}
-      <div className="digest-story-foot">
-        <span>{sourceNames.slice(0, 4).join(" · ")}</span>
+      <div className="digest-story-content">
+        <div className="digest-story-top">
+          <StatusBadge
+            status={story.status || "unverified"}
+            small
+            solo={sourceCount <= 1}
+          />
+          <span className="digest-meta">
+            {fmtCount(sourceCount)} 源 · 重要度 {Math.round(story.importance ?? 0)}
+          </span>
+        </div>
         {external ? (
-          <a href={story.url} target="_blank" rel="noreferrer">打开来源</a>
+          <a href={story.url} target="_blank" rel="noreferrer" className="digest-title">
+            {story.title}
+          </a>
         ) : (
-          <Link to={story.url}>查看证据</Link>
+          <Link to={story.url} className="digest-title">
+            {story.title}
+          </Link>
         )}
+        {story.summary && <p className="digest-summary">{story.summary}</p>}
+        {claims.length > 0 && (
+          <ul className="digest-claims">
+            {claims.slice(0, 2).map((claim, idx) => (
+              <li key={idx}>{claim}</li>
+            ))}
+          </ul>
+        )}
+        <div className="digest-story-foot">
+          <span>{sourceNames.slice(0, 4).join(" · ")}</span>
+          {external ? (
+            <a href={story.url} target="_blank" rel="noreferrer">打开来源</a>
+          ) : (
+            <Link to={story.url}>查看证据</Link>
+          )}
+        </div>
       </div>
     </article>
   );

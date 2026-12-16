@@ -878,12 +878,48 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "home": "https://www.twz.com/", "lang": "en", "is_primary": 0,
         "weight": 0.65, "topic": "军事", "max_items": 15,
     },
-    {
-        "key": "defensenews", "name": "Defense News", "kind": "rss",
-        "url": "https://www.defensenews.com/arc/outboundfeeds/rss/",
-        "home": "https://www.defensenews.com/", "lang": "en", "is_primary": 0,
-        "weight": 0.65, "topic": "军事", "max_items": 10,
-    },
+ {
+ "key": "defensenews", "name": "Defense News", "kind": "rss",
+ "url": "https://www.defensenews.com/arc/outboundfeeds/rss/",
+ "home": "https://www.defensenews.com/", "lang": "en", "is_primary": 0,
+ "weight": 0.65, "topic": "军事", "max_items": 10,
+ },
+ {
+ "key": "youtube_openai", "name": "OpenAI · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A",
+ "home": "https://www.youtube.com/@OpenAI", "lang": "en", "is_primary": 1,
+ "weight": 0.8, "topic": "AI", "max_items": 10,
+ },
+ {
+ "key": "youtube_deepmind", "name": "Google DeepMind · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCP7jMXSY2xbc3KCAE0MHQ-A",
+ "home": "https://www.youtube.com/@GoogleDeepMind", "lang": "en", "is_primary": 1,
+ "weight": 0.8, "topic": "AI", "max_items": 10,
+ },
+ {
+ "key": "youtube_anthropic", "name": "Anthropic · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCrDwWp7EBBv4NwvScIpBDOA",
+ "home": "https://www.youtube.com/@anthropic-ai", "lang": "en", "is_primary": 1,
+ "weight": 0.8, "topic": "AI", "max_items": 10,
+ },
+ {
+ "key": "youtube_nvidia", "name": "NVIDIA · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHuiy8bXnmK5nisYHUd1J5g",
+ "home": "https://www.youtube.com/@NVIDIA", "lang": "en", "is_primary": 1,
+ "weight": 0.75, "topic": "科技", "max_items": 10,
+ },
+ {
+ "key": "youtube_meta_ai", "name": "Meta AI · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5qxlwEKM7-5YZudb24l0bg",
+ "home": "https://www.youtube.com/@AIatMeta", "lang": "en", "is_primary": 1,
+ "weight": 0.75, "topic": "AI", "max_items": 10,
+ },
+ {
+ "key": "youtube_msr", "name": "Microsoft Research · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCCb9_Kn8F_Opb3UCGm-lILQ",
+ "home": "https://www.youtube.com/@MicrosoftResearch", "lang": "en", "is_primary": 1,
+ "weight": 0.75, "topic": "科技", "max_items": 10,
+ },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -911,6 +947,8 @@ SOURCE_COUNTRY = {
     "gnews_south": "CN", "gnews_central": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
     "sustech_news": "CN", "sustech_math": "CN",
     "twz": "US", "defensenews": "US",
+ "youtube_openai": "US", "youtube_deepmind": "US", "youtube_anthropic": "US",
+ "youtube_nvidia": "US", "youtube_meta_ai": "US", "youtube_msr": "US",
 }
 
 

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   Claim,
-  Media,
   StoryDetail,
   fmtDate,
   money,
@@ -11,6 +10,7 @@ import {
   timeAgo,
   useApi,
 } from "../api";
+import MediaCarousel from "../components/MediaCarousel";
 import {
   ConfidenceBar,
   Empty,
@@ -90,18 +90,10 @@ export default function Story({ id }: { id: number }) {
   const [showOriginal, setShowOriginal] = useState(
     () => new URLSearchParams(window.location.search).get("original") === "1",
   );
-  const [preview, setPreview] = useState<Media | null>(null);
-  const [showAllMedia, setShowAllMedia] = useState(false);
 
   useEffect(() => {
     if (s && s.claims.length === 0 && s.repos.length > 0) setTab("repos");
   }, [s?.id, s?.claims.length, s?.repos.length]);
-  useEffect(() => {
-    if (!preview) return;
-    const close = (e: KeyboardEvent) => { if (e.key === "Escape") setPreview(null); };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [preview]);
 
   if (error) return <div className="banner error">{error}</div>;
   if (!s) return <Loading label="读取核查档案" />;
@@ -121,7 +113,6 @@ export default function Story({ id }: { id: number }) {
   const hasTitleOriginal = Boolean(s.title_zh && s.title && s.title_zh !== s.title);
   const hasSummaryOriginal = Boolean(s.summary_zh && s.summary && s.summary_zh !== s.summary);
   const hasOriginal = hasTitleOriginal || hasSummaryOriginal;
-  const visibleMedia = showAllMedia ? s.media : s.media.slice(0, 8);
 
   const timeline = [
     ...(s.first_published_at && s.first_published_at !== s.first_seen
@@ -221,61 +212,9 @@ export default function Story({ id }: { id: number }) {
           <div className="story-media-head">
             <span className="mono k">媒体</span>
             <span>{s.media.length} 项配图与视频</span>
-            {s.media.length > 8 && (
-              <button type="button" className="media-more" onClick={() => setShowAllMedia((v) => !v)}>
-                {showAllMedia ? "收起" : `查看全部 ${s.media.length} 项`}
-              </button>
-            )}
           </div>
-          <div className={`story-media-grid ${visibleMedia.length === 1 ? "single" : visibleMedia.length === 2 ? "duo" : ""}`}>
-            {visibleMedia.map((m, idx) => (
-              <figure key={m.id} className={`media-card kind-${m.kind}`}>
-                {m.kind === "image" ? (
-                  <button type="button" className="media-image-btn" onClick={() => setPreview(m)} aria-label="查看大图">
-                    <img src={m.url} alt={m.alt || m.caption || "新闻配图"} loading={idx < 2 ? "eager" : "lazy"} />
-                  </button>
-                ) : m.kind === "video" ? (
-                  <video src={m.url} controls preload="metadata" playsInline />
-                ) : m.kind === "embed" ? (
-                  <iframe
-                    src={m.url}
-                    title={m.caption || m.alt || "视频"}
-                    loading="lazy"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                ) : m.kind === "audio" ? (
-                  <audio src={m.url} controls preload="metadata" />
-                ) : null}
-                {(m.caption || m.alt || m.source_url) && (
-                  <figcaption>
-                    <span>{m.caption || m.alt}</span>
-                    {m.source_url && (
-                      <a href={m.source_url} target="_blank" rel="noreferrer">
-                        {m.source_name || "来源"}
-                      </a>
-                    )}
-                  </figcaption>
-                )}
-              </figure>
-            ))}
-          </div>
+          <MediaCarousel media={s.media} />
         </section>
-      )}
-
-      {preview && (
-        <div className="media-lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={() => setPreview(null)}>
-          <div className="media-lightbox-inner" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="media-lightbox-close" onClick={() => setPreview(null)} aria-label="关闭">
-              ×
-            </button>
-            <img src={preview.url} alt={preview.alt || preview.caption || "新闻配图"} />
-            {(preview.caption || preview.alt) && <p>{preview.caption || preview.alt}</p>}
-            {preview.source_url && (
-              <a href={preview.source_url} target="_blank" rel="noreferrer">查看来源</a>
-            )}
-          </div>
-        </div>
       )}
 
       <div className="story-layout">

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import html
 import ipaddress
+import json
 import re
 import socket
 from typing import Any
@@ -85,6 +86,26 @@ def _is_video_host(url: str) -> bool:
     return any(h in host for h in VIDEO_HOSTS)
 
 
+def _youtube_embed(url: str) -> str:
+    try:
+        p = urlparse(url)
+    except Exception:
+        return ""
+    host = p.netloc.lower()
+    vid = ""
+    if "youtube.com" in host or "youtube-nocookie.com" in host:
+        if p.path.startswith("/watch"):
+            vid = dict(parse_qsl(p.query)).get("v", "")
+        elif p.path.startswith("/v/") or p.path.startswith("/embed/"):
+            parts = [x for x in p.path.split("/") if x]
+            vid = parts[1] if len(parts) > 1 else ""
+    elif "youtu.be" in host:
+        vid = p.path.lstrip("/").split("/")[0]
+    if vid:
+        return f"https://www.youtube.com/embed/{vid}"
+    return ""
+
+
 def _add(
     out: list[dict[str, Any]],
     seen: set[str],
@@ -146,6 +167,39 @@ def extract_from_html(html_text: str, base_url: str = "") -> list[dict[str, Any]
                 'meta[name="twitter:player:stream"]'):
         for el in soup.select(sel)[:2]:
             _add(out, seen, el.get("content"), "video", base_url, max_items=8)
+    for el in soup.select('meta[name="twitter:player"]')[:2]:
+        src = _clean_url(str(el.get("content") or ""), base_url)
+        if src and _is_video_host(src):
+            _add(out, seen, src, "embed", base_url, max_items=8)
+
+    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        try:
+            data = json.loads(script.string or "{}")
+        except Exception:
+            continue
+
+        def walk(node: Any) -> None:
+            if isinstance(node, list):
+                for item in node:
+                    walk(item)
+                return
+            if not isinstance(node, dict):
+                return
+            types = node.get("@type")
+            type_values = types if isinstance(types, list) else [types]
+            if any(str(t).lower() == "videoobject" for t in type_values if t):
+                _add(out, seen, node.get("thumbnailUrl"), "image", base_url, max_items=10)
+                _add(out, seen, node.get("contentUrl"), "video", base_url,
+                     alt=str(node.get("name") or ""), caption=str(node.get("description") or ""),
+                     width=node.get("width"), height=node.get("height"), max_items=10)
+                _add(out, seen, node.get("embedUrl"), "embed", base_url,
+                     alt=str(node.get("name") or ""), caption=str(node.get("description") or ""),
+                     max_items=10)
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    walk(value)
+
+        walk(data)
 
     scope = (
         soup.select_one("article")
@@ -183,12 +237,14 @@ def extract_from_html(html_text: str, base_url: str = "") -> list[dict[str, Any]
 
     for video in soup.find_all("video"):
         _add(out, seen, video.get("poster"), "image", base_url, max_items=20)
-        _add(out, seen, video.get("src"), "video", base_url, max_items=20)
+        for attr in ("src", "data-src", "data-lazy-src"):
+            _add(out, seen, video.get(attr), "video", base_url, max_items=20)
         for source in video.find_all("source"):
-            _add(out, seen, source.get("src"), "video", base_url, max_items=20)
+            _add(out, seen, source.get("src") or source.get("data-src"), "video", base_url, max_items=20)
 
     for iframe in soup.find_all("iframe"):
-        src = _clean_url(str(iframe.get("src") or ""), base_url)
+        raw = iframe.get("src") or iframe.get("data-src") or iframe.get("data-lazy-src") or ""
+        src = _clean_url(str(raw), base_url)
         if src and _is_video_host(src):
             _add(out, seen, src, "embed", base_url, caption=str(iframe.get("title") or ""), max_items=16)
     return out[:20]
@@ -199,6 +255,9 @@ def extract_from_feed(entry: Any, base_url: str = "") -> list[dict[str, Any]]:
     seen: set[str] = set()
     base = entry.get("link") if hasattr(entry, "get") else ""
     base = base or base_url
+    yt_embed = _youtube_embed(str(base or ""))
+    if yt_embed:
+        _add(out, seen, yt_embed, "embed", base_url, max_items=14)
 
     has_content_image = False
     for item in entry.get("media_content") or []:
@@ -210,7 +269,11 @@ def extract_from_feed(entry: Any, base_url: str = "") -> list[dict[str, Any]]:
         kind = "video" if medium == "video" or mime.startswith("video/") else "image"
         if medium == "audio" or mime.startswith("audio/"):
             continue
-        if kind == "image":
+        embed_url = _youtube_embed(str(url or ""))
+        if embed_url:
+            kind = "embed"
+            url = embed_url
+        elif kind == "image":
             has_content_image = True
         _add(out, seen, url, kind, base_url, width=item.get("width"), height=item.get("height"), max_items=14)
 
@@ -490,9 +553,9 @@ def for_story(conn, story_id: int) -> list[dict[str, Any]]:
            JOIN items i ON i.id=im.item_id
            LEFT JOIN sources src ON src.key=i.source_key
            WHERE i.story_id=? AND m.status IN ('cached','remote','embed')
-           ORDER BY CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1
+           ORDER BY CASE m.kind WHEN 'video' THEN 0 WHEN 'embed' THEN 1 WHEN 'image' THEN 2 ELSE 3 END,
+                    CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1
                                       WHEN 'embed' THEN 2 ELSE 3 END,
-                    CASE m.kind WHEN 'image' THEN 0 WHEN 'video' THEN 1 ELSE 2 END,
                     COALESCE(src.is_primary, 0) DESC, COALESCE(src.weight, 0) DESC,
                     im.position, m.id""",
         (story_id,),
