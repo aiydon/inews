@@ -608,7 +608,13 @@ def story_detail(sid: int) -> dict[str, Any]:
             (sid, sid, story["updated_at"]),
         )]
         media_mod.attach_media_summaries(conn, related)
-        story.update({"claims": claims, "items": items, "repos": repos, "related": related})
+        story.update({
+            "claims": claims,
+            "items": items,
+            "source_items": items,
+            "repos": repos,
+            "related": related,
+        })
         return story
     finally:
         conn.close()

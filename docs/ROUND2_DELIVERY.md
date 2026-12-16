@@ -260,6 +260,8 @@ make check
 | 智谱通用博客 / 腾讯云产品动态 | 404 或普通 HTML 无有效正文 | 未接入；不以 HTTP 200 或品牌名判定健康 |
 | Meta AI / Mistral 页面 | 本次连接超时 | 未接入；待网络可用时重试 |
 
+部署后配置源总数为 92 个，最近一次状态均为 `ok`；本轮新增源实际入库观察值为：Runway 4 条、Seed 6 条、Gemini API 11 条、ZCode 1 条、SiliconFlow 2 条、Transformers Releases 1 条；Cursor 与 Ollama Releases 在当前 7 日窗口为 0 条，按低频观察处理。部署时 Gemini API 首次连接失败、重试后成功，证据是本次 HTTP 试采结果而非长期覆盖率。
+
 ## 五、兼容性、迁移与回滚
 
 兼容性：
