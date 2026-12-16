@@ -8,11 +8,12 @@ DATA = ROOT / "data"
 DB_PATH = DATA / "factlayer.db"
 CACHE = DATA / "cache"
 REPOS = DATA / "repos"
+MEDIA = DATA / "media"
 LOGS = DATA / "logs"
 RUN_DIR = DATA / "run"
 WEB_DIST = ROOT / "web" / "dist"
 
-for d in (DATA, CACHE, REPOS, LOGS, RUN_DIR):
+for d in (DATA, CACHE, REPOS, MEDIA, LOGS, RUN_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 
@@ -38,6 +39,10 @@ CYCLE_INTERVAL_MIN = int(os.getenv("CYCLE_INTERVAL_MIN", "30"))
 MAX_VERIFY_PER_CYCLE = int(os.getenv("MAX_VERIFY_PER_CYCLE", "12"))
 MAX_REPOS_PER_CYCLE = int(os.getenv("MAX_REPOS_PER_CYCLE", "3"))
 MAX_TRANSLATE_PER_CYCLE = int(os.getenv("MAX_TRANSLATE_PER_CYCLE", "80"))
+MAX_MEDIA_ENRICH_PER_CYCLE = int(os.getenv("MAX_MEDIA_ENRICH_PER_CYCLE", "12"))
+MAX_MEDIA_DOWNLOAD_PER_CYCLE = int(os.getenv("MAX_MEDIA_DOWNLOAD_PER_CYCLE", "60"))
+MEDIA_MAX_IMAGE_BYTES = int(os.getenv("MEDIA_MAX_IMAGE_BYTES", str(8 * 1024 * 1024)))
+MEDIA_MAX_VIDEO_BYTES = int(os.getenv("MEDIA_MAX_VIDEO_BYTES", str(25 * 1024 * 1024)))
 PORT = int(os.getenv("PORT", "8791"))
 
 # CNY per 1M tokens, from the model catalog (deepseek-flash).

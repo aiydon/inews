@@ -91,11 +91,29 @@ export type RepoCheck = {
   };
 };
 
+export type Media = {
+  id: number;
+  url: string;
+  original_url: string;
+  kind: string;
+  mime: string;
+  width: number | null;
+  height: number | null;
+  bytes: number;
+  alt: string;
+  caption: string;
+  source_url: string;
+  source_name: string;
+  local: boolean;
+  status: string;
+};
+
 export type StoryDetail = Story & {
   claims: Claim[];
   items: Item[];
   repos: RepoCheck[];
   related: Story[];
+  media: Media[];
 };
 
 export type Keyword = {

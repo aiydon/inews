@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
 from . import config, db
+from . import media as media_mod
 
 TRACKING = {
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid",
@@ -192,7 +193,8 @@ def source_rows(conn) -> list[dict[str, Any]]:
 
 def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: str = "",
                content: str = "", author: str = "", published_at: str | None = None,
-               external_id: str = "", raw: str = "", refresh: bool = False) -> int | None:
+               external_id: str = "", raw: str = "", refresh: bool = False,
+               media: list[dict[str, Any]] | None = None) -> int | None:
     title = clean_text(title, 400)
     if not title or not url:
         return None
@@ -227,6 +229,8 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
                 "UPDATE items SET content=CASE WHEN length(content)<length(?) THEN ? ELSE content END WHERE id=?",
                 (content, content, existing["id"]),
             )
+        if media:
+            media_mod.save_candidates(conn, int(existing["id"]), media, source_url=url)
         return None
     if not new_published:
         if not source.get("is_primary"):
@@ -241,7 +245,10 @@ def store_item(conn, *, source: dict[str, Any], url: str, title: str, excerpt: s
          clean_text(author, 200), new_published, db.now(), source["lang"],
          source["is_primary"], fingerprint(title), norm_title(title), raw[:6000]),
     )
-    return int(cur.lastrowid) if cur.lastrowid else None
+    item_id = int(cur.lastrowid) if cur.lastrowid else None
+    if item_id and media:
+        media_mod.save_candidates(conn, item_id, media, source_url=url)
+    return item_id
 
 
 def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
@@ -285,6 +292,7 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
             "url": link, "title": title, "excerpt": summary, "content": content,
             "author": e.get("author", "") or source_title, "published_at": published,
             "external_id": e.get("id", ""),
+            "media": media_mod.extract_from_feed(e, link),
         })
     return out
 
@@ -773,13 +781,16 @@ async def ingest_all() -> dict[str, Any]:
     return stats
 
 
-async def enrich_content(item: dict[str, Any], conn=None) -> str:
-    """Fetch and extract main article text; returns cached content when present."""
-    if item.get("content") and len(item["content"]) > 400:
+async def enrich_content(item: dict[str, Any], conn=None, force: bool = False) -> str:
+    """Fetch and extract main article text and media; returns cached content when present."""
+    if not force and item.get("content") and len(item["content"]) > 400:
         return item["content"]
     url = item.get("canonical_url") or item.get("url")
     if not url or "github.com" in url or "arxiv.org" in url:
         return item.get("content") or item.get("excerpt") or ""
+    fetched = False
+    text = ""
+    media_rows: list[dict[str, Any]] = []
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=25,
                                      headers={"User-Agent": config.USER_AGENT}) as client:
@@ -790,9 +801,29 @@ async def enrich_content(item: dict[str, Any], conn=None) -> str:
             favor_precision=True,
         ) or ""
         text = re.sub(r"\s+", " ", text).strip()
+        media_rows = media_mod.extract_from_html(r.text, url)
+        fetched = True
     except Exception:
         text = ""
-    if conn is not None and text:
-        conn.execute("UPDATE items SET content=? WHERE id=?", (text[:20000], item["id"]))
-        conn.commit()
+    own = conn is None
+    target = conn or db.connect()
+    try:
+        if fetched:
+            target.execute(
+                """UPDATE items SET
+                     content=CASE WHEN length(COALESCE(content,''))<length(?) THEN ? ELSE content END,
+                     media_checked_at=? WHERE id=?""",
+                (text[:20000], text[:20000], db.now(), item["id"]),
+            )
+            if media_rows:
+                media_mod.save_candidates(target, int(item["id"]), media_rows, source_url=url)
+        else:
+            target.execute(
+                "UPDATE items SET media_checked_at=? WHERE id=?",
+                (db.now(), item["id"]),
+            )
+        target.commit()
+    finally:
+        if own:
+            target.close()
     return text[:20000]

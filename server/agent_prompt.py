@@ -12,7 +12,7 @@ def build_agent_prompt(origin: str) -> str:
 Base URL: `{base}`
 
 1. `GET /api/feed` 统一信息流。参数 `status category keyword country q window sort min_importance min_confidence limit offset`。返回事件和热榜条目，字段含 `kind title summary category status confidence importance published_at url source_names`。
-2. `GET /api/stories/事件编号` 事件详情。返回声明、证据引文、聚合来源和代码仓库核查。
+2. `GET /api/stories/事件编号` 事件详情。返回声明、证据引文、聚合来源、代码仓库核查和媒体列表。媒体列表字段含 `kind`、`url`、`original_url`、`alt`、`caption`、`width`、`height`、`source_url`、`source_name`。`url` 指向本地缓存文件或原始地址，可直接作为配图、封面和视频素材。
 3. `GET /api/digest` 每日或每周简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。返回按主题分组的 `sections`、`claims`、来源和关键词。
 4. `GET /api/wordcloud` 近期热词。参数 `hours=1|6|24|168`。
 5. `GET /api/keyword-graph` 关键词图谱。返回根主题、派生词、共现关系和联想词。

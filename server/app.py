@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import agent_prompt, config, db, digest, geo, wordcloud
+from . import media as media_mod
 
 app = FastAPI(title="inews", docs_url=None, redoc_url=None)
 
@@ -419,13 +420,23 @@ def agent_prompt_view(request: Request) -> PlainTextResponse:
 
 
 @app.get("/api/stories/{sid}")
-def story_detail(sid: int) -> dict[str, Any]:
+def story_detail(sid: int, request: Request) -> dict[str, Any]:
     conn = db.connect()
     try:
         r = conn.execute(LIST_SQL + " WHERE s.id=?", (sid,)).fetchone()
         if not r:
             raise HTTPException(404, "story not found")
         story = _story(r)
+        origin = str(request.base_url).rstrip("/")
+        media_rows = []
+        for m in media_mod.for_story(conn, sid):
+            orig = m.get("url") or ""
+            m["original_url"] = orig
+            if m.get("local_path"):
+                m["url"] = f"{origin}/media/{m['local_path']}"
+            m["local"] = bool(m.get("local_path"))
+            media_rows.append(m)
+        story["media"] = media_rows
         claims = []
         for c in conn.execute(
             "SELECT * FROM claims WHERE story_id=? ORDER BY importance DESC, id", (sid,)
@@ -957,6 +968,8 @@ def keyword_graph() -> dict[str, Any]:
 
 
 # ---- static SPA ----
+config.MEDIA.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=config.MEDIA), name="media")
 if config.WEB_DIST.exists():
     assets = config.WEB_DIST / "assets"
     if assets.exists():

@@ -125,6 +125,13 @@ flowchart LR
 
 新增/停用请改 `server/db.py` 的种子或直接改数据库；下一轮采集自然生效，不会打断循环。核心专业信源始终全量采集。
 
+## 媒体缓存
+- 采集阶段从 RSS `media:content`、`media:thumbnail`、enclosure、正文图片、`og:image`、`<video>`、视频 provider iframe 中提取媒体候选。
+- 图片下载到 `data/media/`，数据库记录 URL、MIME、尺寸、字节数和本地路径；视频小于阈值时缓存，否则保留远程地址；图片大小上限 8MB，视频上限 25MB。
+- `GET /api/stories/{id}` 返回 `media` 列表，包含 `url` 本地缓存地址或原始地址、`original_url`、`kind`、`alt`、`caption`、`source_name`、`source_url`。
+- 详情页展示配图、视频和图片大图预览，默认展示前 8 项，可展开全部。
+- Agent 提示词已说明媒体字段，便于生成视频时使用配图、封面和视频素材。
+
 ## 目录
 
 ```
@@ -132,6 +139,7 @@ server/
   app.py          FastAPI + SPA 静态服务
   worker.py       后台循环（默认 30 分钟）
   pipeline.py     单轮：采集 → 聚类 → 核查 → 仓库 → 翻译 → 入库
+  media.py        媒体提取 / 下载缓存 / story 聚合
   ingest.py       RSS / HN / arXiv / GitHub / 官方页面解析
   cluster.py      事件聚类、热度、洗稿检测
   verify.py       声明抽取、引文落地、规则判定

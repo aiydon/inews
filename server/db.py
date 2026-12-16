@@ -62,11 +62,40 @@ CREATE TABLE IF NOT EXISTS items (
   title_norm TEXT,
   story_id INTEGER,
   relation TEXT DEFAULT 'report',
-  raw TEXT DEFAULT ''
+  raw TEXT DEFAULT '',
+  media_checked_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_url ON items(canonical_url);
 CREATE INDEX IF NOT EXISTS idx_items_story ON items(story_id);
 CREATE INDEX IF NOT EXISTS idx_items_pub ON items(published_at);
+
+CREATE TABLE IF NOT EXISTS media (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  canonical_url TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'image',
+  mime TEXT DEFAULT '',
+  width INTEGER,
+  height INTEGER,
+  bytes INTEGER DEFAULT 0,
+  local_path TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  error TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS item_media (
+  item_id INTEGER NOT NULL,
+  media_id INTEGER NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  alt TEXT DEFAULT '',
+  caption TEXT DEFAULT '',
+  source_url TEXT DEFAULT '',
+  PRIMARY KEY (item_id, media_id)
+);
+CREATE INDEX IF NOT EXISTS idx_media_status ON media(status);
+CREATE INDEX IF NOT EXISTS idx_item_media_item ON item_media(item_id);
+CREATE INDEX IF NOT EXISTS idx_item_media_media ON item_media(media_id);
 
 CREATE TABLE IF NOT EXISTS stories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -941,6 +970,9 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sources ADD COLUMN topic TEXT DEFAULT 'AI'")
     if "max_items" not in cols:
         conn.execute("ALTER TABLE sources ADD COLUMN max_items INTEGER DEFAULT 0")
+    icols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+    if "media_checked_at" not in icols:
+        conn.execute("ALTER TABLE items ADD COLUMN media_checked_at TEXT")
     kcols = {r[1] for r in conn.execute("PRAGMA table_info(keywords)")}
     if "parent" not in kcols:
         conn.execute("ALTER TABLE keywords ADD COLUMN parent TEXT DEFAULT ''")

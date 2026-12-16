@@ -4,7 +4,7 @@ import asyncio
 import json
 import traceback
 
-from . import cluster, config, db, hotlist, ingest, llm, repo_verify, translate, verify
+from . import cluster, config, db, hotlist, ingest, llm, media, repo_verify, translate, verify
 
 
 async def _verify_many(stories: list[dict]) -> tuple[int, list[dict]]:
@@ -91,6 +91,23 @@ async def run_cycle() -> dict:
             stats["hotlists"] = {"error": str(e)[:200]}
         cluster_stats = await asyncio.to_thread(cluster.run_clustering)
         stats["cluster"] = cluster_stats
+        try:
+            need_media = await asyncio.to_thread(
+                media.select_need_enrich, config.MAX_MEDIA_ENRICH_PER_CYCLE
+            )
+            if need_media:
+                sem = asyncio.Semaphore(4)
+                async def enrich_one(item: dict) -> None:
+                    async with sem:
+                        try:
+                            await ingest.enrich_content(item, force=True)
+                        except Exception:
+                            pass
+                await asyncio.gather(*(enrich_one(it) for it in need_media))
+            cache_stats = await media.cache_pending(config.MAX_MEDIA_DOWNLOAD_PER_CYCLE)
+            stats["media"] = {"enriched": len(need_media), **cache_stats}
+        except Exception as e:
+            stats["media"] = {"error": str(e)[:200]}
         stats["story_merge"] = await asyncio.to_thread(cluster.merge_similar_stories)
         try:
             stats["merge"] = await cluster.merge_with_llm()
