@@ -649,11 +649,31 @@ def _source_quality(row: dict[str, Any], now: datetime) -> dict[str, Any]:
     if not row.get("is_primary") and total <= 1:
         grade = "D"
     label = {"A": "优质", "B": "稳定", "C": "观察", "D": "低质"}[grade]
+    m_total = int(row.get("media_total") or 0)
+    m_usable = int(row.get("media_usable") or 0)
+    m_rejected = int(row.get("media_rejected") or 0)
+    m_videos = int(row.get("media_videos") or 0)
+    m_avg = float(row.get("media_avg_quality") or 0)
+    if m_total == 0:
+        m_score, m_grade, m_label = 0.0, "-", "纯文本"
+    else:
+        usable_rate = m_usable / max(m_total, 1)
+        m_score = round(min(100.0, usable_rate * 55 + min(m_avg, 100) * 0.35 + min(m_videos, 5) * 2), 1)
+        m_grade = "A" if m_score >= 80 else "B" if m_score >= 60 else "C" if m_score >= 40 else "D"
+        m_label = {"A": "媒体优质", "B": "媒体稳定", "C": "媒体一般", "D": "媒体低质"}[m_grade]
     return {
         "quality_grade": grade,
         "quality_score": score,
         "quality_label": label,
         "age_days": round(age_days, 1) if age_days is not None else None,
+        "media_total": m_total,
+        "media_usable": m_usable,
+        "media_rejected": m_rejected,
+        "media_videos": m_videos,
+        "media_avg_quality": round(m_avg, 1),
+        "media_score": m_score,
+        "media_grade": m_grade,
+        "media_label": m_label,
     }
 
 
@@ -675,9 +695,29 @@ def sources() -> list[dict[str, Any]]:
                FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""",
             (cutoff30, cutoff7, cutoff30),
         ).fetchall()
+        media_stats = {}
+        for m in conn.execute(
+            """SELECT i.source_key,
+                      COUNT(DISTINCT im.media_id) media_total,
+                      COUNT(DISTINCT CASE WHEN m.status IN ('cached','remote','embed')
+                                          THEN im.media_id END) media_usable,
+                      COUNT(DISTINCT CASE WHEN m.status='rejected'
+                                          THEN im.media_id END) media_rejected,
+                      COUNT(DISTINCT CASE WHEN m.kind IN ('video','embed')
+                                           AND m.status IN ('cached','remote','embed')
+                                          THEN im.media_id END) media_videos,
+                      ROUND(AVG(CASE WHEN m.status='cached' AND m.kind='image'
+                                     THEN m.quality_score END), 1) media_avg_quality
+               FROM item_media im
+               JOIN items i ON i.id=im.item_id
+               JOIN media m ON m.id=im.media_id
+               GROUP BY i.source_key"""
+        ):
+            media_stats[m["source_key"]] = dict(m)
         out = []
         for r in rows:
             d = dict(r)
+            d.update(media_stats.get(d["key"], {}))
             d["country_name"] = geo.COUNTRIES.get(d.get("country", ""), {}).get("name", d.get("country", ""))
             d.update(_source_quality(d, now))
             out.append(d)

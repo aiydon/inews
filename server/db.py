@@ -586,14 +586,49 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "lang": "en", "is_primary": 0, "weight": 0.65,
     },
     {
-        "key": "phys_ai", "name": "Phys.org · AI", "kind": "rss",
-        "url": "https://phys.org/rss-feed/technology-news/computer-sciences/artificial-intelligence/",
-        "home": "https://phys.org/technology-news/computer-sciences/artificial-intelligence/",
-        "lang": "en", "is_primary": 0, "weight": 0.65,
-    },
-    {
         "key": "decoder", "name": "The Decoder", "kind": "rss", "url": "https://the-decoder.com/feed/",
         "home": "https://the-decoder.com", "lang": "en", "is_primary": 0, "weight": 0.75,
+    },
+    {
+        "key": "fortune", "name": "Fortune", "kind": "rss", "url": "https://fortune.com/feed/",
+        "home": "https://fortune.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.75, "topic": "财经", "max_items": 10,
+    },
+    {
+        "key": "france24", "name": "France 24", "kind": "rss",
+        "url": "https://www.france24.com/en/rss",
+        "home": "https://www.france24.com/en/", "lang": "en", "is_primary": 0,
+        "weight": 0.7, "topic": "政治", "max_items": 10,
+    },
+    {
+        "key": "zdnet", "name": "ZDNET", "kind": "rss",
+        "url": "https://www.zdnet.com/news/rss.xml",
+        "home": "https://www.zdnet.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.7, "topic": "科技", "max_items": 10,
+    },
+    {
+        "key": "androidauthority", "name": "Android Authority", "kind": "rss",
+        "url": "https://www.androidauthority.com/feed/",
+        "home": "https://www.androidauthority.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.65, "topic": "科技", "max_items": 10,
+    },
+    {
+        "key": "macrumors", "name": "MacRumors", "kind": "rss",
+        "url": "https://www.macrumors.com/macrumors.xml",
+        "home": "https://www.macrumors.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.7, "topic": "科技", "max_items": 10,
+    },
+    {
+        "key": "hollywoodreporter", "name": "The Hollywood Reporter", "kind": "rss",
+        "url": "https://www.hollywoodreporter.com/feed/",
+        "home": "https://www.hollywoodreporter.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.75, "topic": "文化", "max_items": 10,
+    },
+    {
+        "key": "sixthtone", "name": "Sixth Tone", "kind": "rss",
+        "url": "https://www.sixthtone.com/rss",
+        "home": "https://www.sixthtone.com/", "lang": "en", "is_primary": 0,
+        "weight": 0.75, "topic": "社会", "max_items": 10,
     },
     {
         "key": "sifted", "name": "Sifted", "kind": "rss", "url": "https://sifted.eu/feed",
@@ -644,40 +679,16 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "lang": "en", "is_primary": 1, "weight": 0.85,
     },
     {
-        "key": "npr_politics", "name": "NPR 政治", "kind": "rss",
-        "url": "https://feeds.npr.org/1014/rss.xml",
-        "home": "https://www.npr.org/sections/politics/", "lang": "en", "is_primary": 0,
-        "weight": 0.55, "topic": "政治", "max_items": 20,
-    },
-    {
         "key": "politico", "name": "Politico 政治", "kind": "rss",
         "url": "https://rss.politico.com/politics-news.xml",
         "home": "https://www.politico.com/politics", "lang": "en", "is_primary": 0,
         "weight": 0.6, "topic": "政治", "max_items": 25,
     },
     {
-        "key": "npr_business", "name": "NPR 商业", "kind": "rss",
-        "url": "https://feeds.npr.org/1006/rss.xml",
-        "home": "https://www.npr.org/sections/business/", "lang": "en", "is_primary": 0,
-        "weight": 0.55, "topic": "经济", "max_items": 20,
-    },
-    {
         "key": "cnbc_economy", "name": "CNBC 经济", "kind": "rss",
         "url": "https://www.cnbc.com/id/20910258/device/rss/rss.html",
         "home": "https://www.cnbc.com/economy/", "lang": "en", "is_primary": 0,
         "weight": 0.6, "topic": "经济", "max_items": 25,
-    },
-    {
-        "key": "npr_culture", "name": "NPR 文化", "kind": "rss",
-        "url": "https://feeds.npr.org/1008/rss.xml",
-        "home": "https://www.npr.org/sections/culture/", "lang": "en", "is_primary": 0,
-        "weight": 0.55, "topic": "文化", "max_items": 20,
-    },
-    {
-        "key": "variety", "name": "Variety 娱乐", "kind": "rss",
-        "url": "https://variety.com/feed/",
-        "home": "https://variety.com", "lang": "en", "is_primary": 0,
-        "weight": 0.55, "topic": "文化", "max_items": 25,
     },
     {
         "key": "kimi_blog", "name": "Kimi · 月之暗面", "kind": "html_links",
@@ -930,13 +941,12 @@ SOURCE_COUNTRY = {
     "ifanr": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
     "wired_ai": "US", "cnbc_tech": "US", "hn": "US", "arxiv": "US", "github": "US",
-    "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US", "phys_ai": "US",
+    "techcrunch_ai": "US", "ieee_ai": "US", "sciencedaily_ai": "US",
     "huggingface": "US",
     "science": "US", "nvidia_blog": "US", "aws_ml": "US",
     "deepmind": "GB", "nature": "GB", "sifted": "GB",
     "decoder": "DE", "techeu": "BE", "techinasia": "SG", "aimindia": "IN",
-    "npr_politics": "US", "politico": "US", "npr_business": "US", "cnbc_economy": "US",
-    "npr_culture": "US", "variety": "US",
+    "politico": "US", "cnbc_economy": "US",
     "kimi_blog": "CN", "minimax_blog": "CN", "zhidx": "CN",
     "deepseek_updates": "CN", "qwen_blog": "CN",
     "chinanews_china": "CN", "chinanews_world": "CN", "chinanews_finance": "CN",
@@ -949,9 +959,80 @@ SOURCE_COUNTRY = {
     "gnews_south": "CN", "gnews_central": "CN", "thepaper": "CN", "kr36": "CN", "guancha": "CN",
     "sustech_news": "CN", "sustech_math": "CN",
     "twz": "US", "defensenews": "US",
+    "fortune": "US", "france24": "FR", "zdnet": "US", "androidauthority": "US",
+    "macrumors": "US", "hollywoodreporter": "US", "sixthtone": "CN",
  "youtube_openai": "US", "youtube_deepmind": "US", "youtube_anthropic": "US",
  "youtube_nvidia": "US", "youtube_meta_ai": "US", "youtube_msr": "US",
 }
+
+
+RETIRED_SOURCE_KEYS = (
+    "phys_ai", "npr_business", "npr_culture", "npr_politics", "variety",
+)
+
+
+def _purge_retired_sources(conn: sqlite3.Connection) -> None:
+    """Remove retired sources and repair stories that referenced them."""
+    marks = ",".join("?" for _ in RETIRED_SOURCE_KEYS)
+    removed = conn.execute(
+        f"SELECT id, story_id FROM items WHERE source_key IN ({marks})", RETIRED_SOURCE_KEYS
+    ).fetchall()
+    conn.execute(f"DELETE FROM sources WHERE key IN ({marks})", RETIRED_SOURCE_KEYS)
+    if not removed:
+        return
+    item_ids = [int(r["id"]) for r in removed]
+    story_ids = sorted({int(r["story_id"]) for r in removed if r["story_id"] is not None})
+    imarks = ",".join("?" for _ in item_ids)
+    conn.execute(f"DELETE FROM item_media WHERE item_id IN ({imarks})", item_ids)
+    conn.execute(f"DELETE FROM evidence WHERE item_id IN ({imarks})", item_ids)
+    conn.execute(f"DELETE FROM items WHERE id IN ({imarks})", item_ids)
+    stamp = now()
+    for sid in story_ids:
+        remaining = conn.execute(
+            """SELECT title, excerpt, url FROM items WHERE story_id=?
+               ORDER BY is_primary DESC, published_at DESC, id LIMIT 1""",
+            (sid,),
+        ).fetchone()
+        if remaining is None:
+            claim_ids = [int(r["id"]) for r in conn.execute(
+                "SELECT id FROM claims WHERE story_id=?", (sid,)
+            )]
+            if claim_ids:
+                cmarks = ",".join("?" for _ in claim_ids)
+                conn.execute(f"DELETE FROM evidence WHERE claim_id IN ({cmarks})", claim_ids)
+            conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
+            conn.execute("DELETE FROM repo_checks WHERE story_id=?", (sid,))
+            conn.execute("DELETE FROM stories WHERE id=?", (sid,))
+            continue
+        conn.execute(
+            "DELETE FROM evidence WHERE claim_id IN (SELECT id FROM claims WHERE story_id=?)",
+            (sid,),
+        )
+        conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
+        conn.execute("DELETE FROM repo_checks WHERE story_id=?", (sid,))
+        conn.execute(
+            """UPDATE stories SET title=?, summary=?, title_zh='', summary_zh='',
+               translated_at=NULL, status='unverified', confidence=20, verified_at=NULL,
+               primary_url=?, source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+               item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
+               first_published_at=COALESCE(
+                 (SELECT MIN(COALESCE(NULLIF(published_at,''), stories.first_seen))
+                  FROM items WHERE story_id=stories.id), first_seen),
+               updated_at=? WHERE id=?""",
+            (remaining["title"], remaining["excerpt"] or "", remaining["url"],
+             sid, sid, stamp, sid),
+        )
+    orphan = conn.execute(
+        "SELECT id, local_path FROM media WHERE id NOT IN (SELECT media_id FROM item_media)"
+    ).fetchall()
+    for m in orphan:
+        rel = str(m["local_path"] or "")
+        if rel:
+            try:
+                (config.MEDIA / rel).unlink(missing_ok=True)
+            except OSError:
+                pass
+        conn.execute("DELETE FROM media WHERE id=?", (m["id"],))
 
 
 def _retag_story_keywords(conn: sqlite3.Connection) -> None:
@@ -1073,6 +1154,7 @@ def seed(conn: sqlite3.Connection) -> None:
         ("xinhua_politics",), ("xinhua_economy",), ("xinhua_culture",),
         ("xinhua_tech",), ("zhipu_research",),
     ])
+    _purge_retired_sources(conn)
     for s in SEED_SOURCES:
         topic = s.get("topic", "AI")
         max_items = int(s.get("max_items", 0) or 0)

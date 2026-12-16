@@ -173,6 +173,14 @@ export type Source = {
   country: string;
   country_name?: string;
   topic?: string;
+  media_total?: number;
+  media_usable?: number;
+  media_rejected?: number;
+  media_videos?: number;
+  media_avg_quality?: number;
+  media_score?: number;
+  media_grade?: string;
+  media_label?: string;
   is_primary: number;
   weight: number;
   enabled: number;

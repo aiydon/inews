@@ -145,7 +145,7 @@ export default function Sources() {
                     <span className="source-topic">{s.topic || "其他"}</span>
                     <span
                       className={`quality-badge grade-${s.quality_grade || "C"}`}
-                      title={`质量分 ${s.quality_score ?? "-"} · 近 30 日 ${s.items_30d ?? 0} 条 · ${s.active_days_30d ?? 0} 天有更新`}
+                      title={`质量分 ${s.quality_score ?? "-"} · 近 30 日 ${s.items_30d ?? 0} 条 · ${s.active_days_30d ?? 0} 天有更新 · 媒体 ${s.media_usable ?? 0}/${s.media_total ?? 0} 可用 · 视频 ${s.media_videos ?? 0}`}
                     >
                       {s.quality_grade || "C"} · {s.quality_label || "观察"}
                     </span>
@@ -161,6 +161,12 @@ export default function Sources() {
                   <a className="source-card-link" href={s.home || s.url} target="_blank" rel="noreferrer">
                     {domainOf(s)}
                   </a>
+                  <div className="source-media-line">
+                    <span>媒体 {s.media_usable ?? 0}</span>
+                    <span>视频 {s.media_videos ?? 0}</span>
+                    <span>拒绝 {s.media_rejected ?? 0}</span>
+                    <span>媒体评分 {s.media_score ?? 0}</span>
+                  </div>
                   <div className="source-card-stats">
                     <div>
                       <b>{s.item_count}</b>
