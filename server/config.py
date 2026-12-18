@@ -54,7 +54,6 @@ IKNOW_API_KEY = os.getenv("IKNOW_API_KEY", "")
 IKNOW_PREFIX = (os.getenv("IKNOW_PREFIX", "/inews").rstrip("/") or "/inews")
 IKNOW_CLIENT = os.getenv("IKNOW_CLIENT", "inews")
 IKNOW_ENABLED = bool(IKNOW_BASE_URL and IKNOW_API_KEY)
-IKNOW_SYNC_PER_CYCLE = int(os.getenv("IKNOW_SYNC_PER_CYCLE", "200"))
 PORT = int(os.getenv("PORT", "8791"))
 
 # CNY per 1M tokens, from the model catalog (deepseek-flash).

@@ -63,6 +63,7 @@ SOLO_OFFICIAL_KEYS = frozenset({
     "gemini_api_changelog",
     "zcode_changelog",
     "siliconflow_updates",
+    "kexue",
 })
 
 

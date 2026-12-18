@@ -20,7 +20,7 @@ import httpx
 from bs4 import BeautifulSoup
 from PIL import Image
 
-from . import config, db, iknow
+from . import config, db
 
 IMAGE_TYPES = {
     "image/jpeg": "jpg",
@@ -532,44 +532,26 @@ def _media_rel(canonical: str, ext: str) -> str:
     return f"{digest[:2]}/{digest}.{ext.lstrip('.') or 'bin'}"
 
 
-def _remote_media_path(rel: str) -> str:
-    return f"{config.IKNOW_PREFIX.rstrip('/')}/media/{rel}"
 
 
 def _store_bytes(canonical: str, data: bytes, ext: str) -> dict[str, str]:
     rel = _media_rel(canonical, ext)
-    if iknow.enabled():
-        remote_path = _remote_media_path(rel)
-        with iknow.client() as client:
-            receipt = client.upload_bytes(
-                remote_path, data, parse=False, overwrite=True,
-                submission=iknow.submission_id("media", rel, iknow.content_sha256(data)),
-            )
-        if receipt.get("available") is False:
-            raise RuntimeError(f"iknow upload unavailable: {receipt.get('moved_to') or remote_path}")
-        return {
-            "local_path": rel,
-            "iknow_path": str(receipt.get("moved_to") or remote_path),
-            "storage_backend": "iknow",
-        }
     path = config.MEDIA / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_bytes(data)
     tmp.replace(path)
-    return {"local_path": rel, "iknow_path": "", "storage_backend": "local"}
+    return {"local_path": rel}
 
 
 def _store_file(canonical: str, src: Path, ext: str) -> dict[str, str]:
-    if iknow.enabled():
-        return _store_bytes(canonical, src.read_bytes(), ext)
     rel = _media_rel(canonical, ext)
     dest = config.MEDIA / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         dest.unlink()
     shutil.move(str(src), dest)
-    return {"local_path": rel, "iknow_path": "", "storage_backend": "local"}
+    return {"local_path": rel}
 
 
 def _inspect_video_bytes(data: bytes, ext: str) -> tuple[dict[str, Any] | None, str]:
@@ -672,8 +654,8 @@ def _download_with_ytdlp(media_id: int, kind: str, url: str, canonical: str) -> 
 
 def _media_result(media_id: int, status: str, **kw: Any) -> dict[str, Any]:
     out = {
-        "id": media_id, "status": status, "kind": "", "local_path": "", "iknow_path": "",
-        "storage_backend": "", "mime": "", "bytes": 0, "width": 0, "height": 0,
+        "id": media_id, "status": status, "kind": "", "local_path": "",
+        "mime": "", "bytes": 0, "width": 0, "height": 0,
         "duration": 0.0, "quality_score": 0.0, "error": "",
     }
     out.update(kw)
@@ -775,12 +757,11 @@ def _persist_media_results(results: list[dict[str, Any]]) -> dict[str, int]:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
             conn.execute(
                 """UPDATE media SET status=?, kind=CASE WHEN ?!='' THEN ? ELSE kind END,
-                          local_path=?, iknow_path=?, storage_backend=?, mime=?, bytes=?,
+                          local_path=?, mime=?, bytes=?,
                           width=?, height=?, duration=?, quality_score=?, error=?, updated_at=?
                     WHERE id=?""",
                 (r["status"], r.get("kind") or "", r.get("kind") or "",
-                 r.get("local_path") or "", r.get("iknow_path") or "",
-                 r.get("storage_backend") or "local", r.get("mime") or "",
+                 r.get("local_path") or "", r.get("mime") or "",
                  int(r.get("bytes") or 0), int(r.get("width") or 0), int(r.get("height") or 0),
                  float(r.get("duration") or 0), float(r.get("quality_score") or 0),
                  r.get("error") or "", now, r["id"]),
@@ -903,9 +884,6 @@ def audit_cached(limit: int | None = None) -> dict[str, Any]:
             if status == "cached":
                 rel = str(r.get("local_path") or "")
                 path = config.MEDIA / rel if rel else None
-                if r.get("iknow_path") and (not path or not path.exists()):
-                    counts["cached_ok"] += 1
-                    continue
                 if not path or not path.exists():
                     conn.execute(
                         """UPDATE media SET status='rejected', local_path='', bytes=0,
@@ -1011,7 +989,7 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
     rows = conn.execute(
         """SELECT m.id, m.url, m.canonical_url, m.kind, m.mime, m.width, m.height,
                   m.duration, m.quality_score,
-                  m.bytes, m.local_path, m.iknow_path, m.storage_backend, m.status,
+                  m.bytes, m.local_path, m.status,
                   im.alt, im.caption, im.source_url, im.position, im.item_id source_item_id,
                   i.url source_channel_url, i.original_url source_original_url, i.source_key source_key,
                   src.name source_name
@@ -1041,8 +1019,6 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
             "id": mid,
             "url": d["url"],
             "local_path": d.get("local_path") or "",
-            "iknow_path": d.get("iknow_path") or "",
-            "storage_backend": d.get("storage_backend") or "local",
             "kind": d.get("kind") or "image",
             "mime": d.get("mime") or "",
             "width": d.get("width"),
@@ -1088,8 +1064,6 @@ def serialize_media(row: dict[str, Any]) -> dict[str, Any]:
         "duration": float(row.get("duration") or 0),
         "quality_score": float(row.get("quality_score") or 0),
         "bytes": int(row.get("bytes") or 0),
-        "iknow_path": row.get("iknow_path") or "",
-        "storage_backend": row.get("storage_backend") or "local",
         "status": row.get("status") or "pending",
         "alt": row.get("alt") or "",
         "caption": row.get("caption") or "",

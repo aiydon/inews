@@ -96,8 +96,6 @@ CREATE TABLE IF NOT EXISTS media (
   quality_score REAL DEFAULT 0,
   bytes INTEGER DEFAULT 0,
   local_path TEXT DEFAULT '',
-  iknow_path TEXT DEFAULT '',
-  storage_backend TEXT DEFAULT 'local',
   status TEXT NOT NULL DEFAULT 'pending',
   error TEXT DEFAULT '',
   created_at TEXT NOT NULL,
@@ -555,6 +553,16 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "qbitai", "name": "量子位", "kind": "rss", "url": "https://www.qbitai.com/feed",
         "home": "https://www.qbitai.com", "lang": "zh", "is_primary": 0, "weight": 0.8,
+    },
+    {
+        "key": "aiera", "name": "新智元", "kind": "rss", "url": "https://aiera.com.cn/feed/",
+        "home": "https://aiera.com.cn/", "lang": "zh", "is_primary": 0, "weight": 0.75,
+        "topic": "AI", "max_items": 30,
+    },
+    {
+        "key": "kexue", "name": "科学空间 · 苏剑林", "kind": "rss", "url": "https://kexue.fm/feed",
+        "home": "https://kexue.fm/", "lang": "zh", "is_primary": 1, "weight": 0.8,
+        "topic": "数学", "max_items": 20,
     },
     {
         "key": "aihot", "name": "AIHOT · 精选", "kind": "rss",
@@ -1053,7 +1061,9 @@ SEED_SOURCES: list[dict[str, Any]] = [
 
 # Country centroid markers are maintained in server/geo.py.
 SOURCE_COUNTRY = {
-    "qbitai": "CN", "aihot": "CN", "aihot_all": "CN", "aihot_hot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
+    "qbitai": "CN",
+    "aiera": "CN",
+    "kexue": "CN", "aihot": "CN", "aihot_all": "CN", "aihot_hot": "CN", "ithome": "CN", "leiphone": "CN", "infoq": "CN", "tmtpost": "CN",
     "ifanr": "CN",
     "theverge_ai": "US", "mit_tr": "US", "ars_ai": "US", "openai": "US", "google_ai": "US",
     "anthropic_news": "US", "runway_dev": "US", "cursor_changelog": "US",
@@ -1252,10 +1262,6 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE media ADD COLUMN duration REAL DEFAULT 0")
     if "quality_score" not in mcols:
         conn.execute("ALTER TABLE media ADD COLUMN quality_score REAL DEFAULT 0")
-    if "iknow_path" not in mcols:
-        conn.execute("ALTER TABLE media ADD COLUMN iknow_path TEXT DEFAULT ''")
-    if "storage_backend" not in mcols:
-        conn.execute("ALTER TABLE media ADD COLUMN storage_backend TEXT DEFAULT 'local'")
     kcols = {r[1] for r in conn.execute("PRAGMA table_info(keywords)")}
     if "parent" not in kcols:
         conn.execute("ALTER TABLE keywords ADD COLUMN parent TEXT DEFAULT ''")

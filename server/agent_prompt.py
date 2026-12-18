@@ -27,15 +27,15 @@ Base URL: `{base}`
 14. `GET /api/stories` 事件列表。参数同信息流筛选，每项只含媒体摘要字段，不含完整 `media`。
 15. `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单。返回每条 stories 的修正前后独立来源数、建议状态、核实理由和优先复查标记，不修改数据。
 16. `GET /api/audit/sources?days=14` 信源 AI 核心相关性只读审计。返回各来源近 N 天的 AI 领域事件、核心/边缘数量、核心率和建议动作。
-17. `GET /api/search?q=...&mode=hybrid&prefix=/inews&limit=20&offset=0` 或 `GET /api/iknow/search` 语义/关键词检索 iknow 中的新闻知识库。返回 `hits`、`media`、`total`、`has_more`、`truncated`；`snippet` 最多 280 字符，需要全文请读取对应路径。原始新闻文档按 `/inews/articles/<日期>/<来源键>/<条目ID>.md` 保存，事件文档按 `/inews/stories/<日期>/<事件ID>.md` 保存，日报按 `/inews/digests/<日期>.md` 保存，媒体按 `/inews/media/<分片>/<文件>` 保存。
-18. `GET /api/iknow/status` iknow 连接和迁移状态。媒体 API 保持 `/media/<local_path>` 不变，实际从 iknow 代理读取；返回媒体对象新增 `iknow_path` 和 `storage_backend`。语义检索适合发现相关事件和素材，不能替代本地核心相关性过滤、证据独立性和事实核实规则。
+17. `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge&limit=20&offset=0` 或 `GET /api/iknow/search` 语义/关键词检索 iknow 知识库。返回 `hits`、`media`、`total`、`has_more`、`truncated`；`snippet` 最多 280 字符，需要全文请读取对应路径。iknow 只保存 `/inews/knowledge/stories/<日期>.md`（按天合并的 verified/mostly 事件知识卡）和 `/inews/knowledge/digests/<日期>.md`（日报）；原始新闻、历史归档、图片视频全部保留本地。
+18. `GET /api/iknow/status` 本地媒体（文件数/字节）与知识同步状态。`/media/<local_path>` 由本地 `data/media` 文件直接提供，不经过 iknow；iknow 语义检索只用于知识发现，不能替代本地核心相关性过滤、证据独立性和事实核实规则。
 
 ## 媒体字段与质量
 
 - 媒体项字段统一为 `id`、`url`、`original_url`、`local`、`kind`、`mime`、`width`、`height`、`duration`、`quality_score`、`bytes`、`status`、`alt`、`caption`、`source_url`、`source_name`、`source_item_id`、`source_channel_url`、`source_original_url`、`source_key`。
-- 所有返回的媒体都已归档到 iknow,`url` 仍是兼容的相对路径 `/media/<local_path>`,需相对 API Base URL 解析后访问;该路由从 iknow `/inews/media/...` 代理读取并支持 Range。`original_url` 保留原始来源 URL,`local` 恒为 true；`iknow_path` 为知识库路径，`storage_backend` 通常为 `iknow`。仅返回已归档媒体,不返回纯链接或 iframe。
+- 所有返回的媒体都保存在本地 `data/media`,`url` 是相对路径 `/media/<local_path>`,需相对 API Base URL 解析后访问;由本地静态文件路由直接读取。`original_url` 保留原始来源 URL,`local` 恒为 true。仅返回已下载并校验的本地媒体,不返回纯链接或 iframe。
 - 列表摘要字段：`media_count` 为已归档可用媒体数，`video_count` 为可用视频数，`cover_url` 为首个可用图片的兼容相对地址 `/media/...`，无图时为空字符串，`cover_kind` 为 `image` 或空字符串。完整 `media` 仅由事件详情和简报返回。
-- 媒体质量过滤：图片经 Pillow 校验，低于 240×160、过小、过大、极端的宽高比、SVG、静态小 GIF、图标、头像、emoji、logo 和追踪像素会被拒绝；视频经 ffprobe 校验，低于 320×180、短于 2 秒或过小会被拒绝，嵌入视频和超大直连视频由 yt-dlp 临时下载校验后归档到 iknow `/inews/media/`，下载失败或超限的链接型媒体会被排除。每条来源最多 8 个候选，事件媒体按视频、图片排序，同类按一手来源、来源权重、质量分降序后再按来源内位置排序。YouTube 嵌入需要配置 `YTDLP_COOKIES_FILE` 或 `YTDLP_COOKIES_FROM_BROWSER`，未配置时直接排除。
+- 媒体质量过滤：图片经 Pillow 校验，低于 240×160、过小、过大、极端的宽高比、SVG、静态小 GIF、图标、头像、emoji、logo 和追踪像素会被拒绝；视频经 ffprobe 校验，低于 320×180、短于 2 秒或过小会被拒绝，嵌入视频和超大直连视频由 yt-dlp 临时下载校验后保存到本地 `data/media/`，下载失败或超限的链接型媒体会被排除。每条来源最多 8 个候选，事件媒体按视频、图片排序，同类按一手来源、来源权重、质量分降序后再按来源内位置排序。YouTube 嵌入需要配置 `YTDLP_COOKIES_FILE` 或 `YTDLP_COOKIES_FROM_BROWSER`，未配置时直接排除。
 
 ## 日期可信度与候选规则
 
@@ -44,7 +44,7 @@ Base URL: `{base}`
 - 默认候选只返回 `verified` 和 `mostly`,不混入 `disputed`、`unverified` 或热榜;可用 `status` 参数显式筛选其他核实状态,热榜数量单列在 `stats.hot_items_window`。
 - `source_count` 保留为采集渠道数;`independent_source_count` 是满足引文核对、实际支持且原文/出版机构不重复的独立来源数。`origin_key` 相同、转载/翻译/镜像、同一出版机构不同渠道只算 1;官方自述标 `verification_kind=official_self_report`,有独立机构验证时标 `independent_verification`。同标题跨状态记录不会互相吸收置信度或证据,冲突成员在 `conflict_ids` 中,请求 `status=disputed` 可单独取回。
 - `topic=AI` 默认只返回 `relevance=core`;标题明确命中 AI 术语、严格的模型发布/开源类别或专用一手 AI 来源为核心,仅由通用 AI 标签、摘要背景、普通产品应用类别或偶然提及构成的事件属于 `edge`,用 `relevance=all` 或 `edge` 查看。精简简报的 AI 分组使用同一核心规则。`sort=importance` 按重要度降序、稳定 ID 升序;`sort=diverse` 在完整候选集上对同一主体机构、原始出版机构、产品、供应商和连续教程软性降权,不会删除同厂商独立事件。统计同时报告 `top12_max_org_share`、`top12_max_publisher_share`、`top12_max_supplier_share`、独立事件数和题材分布。
-- 知识库存储：新闻条目、事件、日报和媒体统一归档到 iknow 的 `/inews` 前缀。列表接口的完整媒体仍按需查看详情，不要为全量候选批量下载全部媒体；需要跨新闻语义检索时使用 `/api/search`，引用答案时给出 iknow 文件路径和 inews 事件/条目 ID。
+- 知识库存储：本地保存全部新闻原文、证据、元数据和本地媒体；iknow 只保存 `/inews/knowledge` 下 verified/mostly 事件知识卡和日报。列表接口的完整媒体仍按需查看详情，不要为全量候选批量下载全部媒体；需要跨事件语义检索时使用 `/api/search`，引用答案时给出本地 `/api/stories/{id}`、来源 URL 或 iknow knowledge 路径。
 - 候选分页需携带 `snapshot_version`(同义 `data_version`):后台写入改变该版本时提示重读,不要用 `generated_at` 当数据版本。
 
 ## 使用方式

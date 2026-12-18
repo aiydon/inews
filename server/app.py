@@ -18,7 +18,7 @@ from . import (
     evidence_audit,
     geo,
     iknow,
-    iknow_eval,
+    iknow_sync,
     provenance,
     source_audit,
     verify,
@@ -842,37 +842,7 @@ def _source_quality(row: dict[str, Any], now: datetime) -> dict[str, Any]:
 
 @app.get("/api/iknow/status")
 def iknow_status() -> dict[str, Any]:
-    if not iknow.enabled():
-        return {"enabled": False, "prefix": config.IKNOW_PREFIX}
-    conn = db.connect()
-    try:
-        sync_counts = {
-            f"{r['kind']}:{r['status']}": int(r["n"])
-            for r in conn.execute(
-                "SELECT kind,status,COUNT(*) n FROM iknow_sync GROUP BY kind,status"
-            ).fetchall()
-        }
-        media_migrated = int(conn.execute(
-            "SELECT COUNT(*) FROM media WHERE status='cached' AND COALESCE(iknow_path,'')!=''"
-        ).fetchone()[0])
-        media_cached = int(conn.execute(
-            "SELECT COUNT(*) FROM media WHERE status='cached'"
-        ).fetchone()[0])
-    finally:
-        conn.close()
-    try:
-        with iknow.client() as client:
-            stats = client.stats()
-    except iknow.IknowError as exc:
-        stats = {"error": str(exc), "status_code": exc.status_code}
-    return {
-        "enabled": True,
-        "prefix": config.IKNOW_PREFIX,
-        "sync": sync_counts,
-        "media_migrated": media_migrated,
-        "media_cached": media_cached,
-        "stats": stats,
-    }
+    return iknow_sync.status_summary()
 
 
 @app.get("/api/search")
@@ -890,21 +860,14 @@ def semantic_search(
     try:
         with iknow.client() as client:
             return client.search(
-                q, mode=mode, prefix=prefix or config.IKNOW_PREFIX,
+                q, mode=mode,
+                prefix=prefix or f"{config.IKNOW_PREFIX.rstrip('/')}/knowledge",
                 limit=limit, offset=offset, modality=modality,
             )
     except iknow.IknowError as exc:
         raise HTTPException(exc.status_code or 502, str(exc)) from None
 
 
-@app.get("/api/iknow/eval")
-def iknow_eval_view(limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
-    if not iknow.enabled():
-        raise HTTPException(503, "iknow is not configured")
-    try:
-        return iknow_eval.evaluate_semantic(limit=limit)
-    except iknow.IknowError as exc:
-        raise HTTPException(exc.status_code or 502, str(exc)) from None
 
 
 @app.get("/api/sources")
@@ -1246,32 +1209,16 @@ def keyword_graph() -> dict[str, Any]:
 # ---- static SPA ----
 config.MEDIA.mkdir(parents=True, exist_ok=True)
 @app.get("/media/{path:path}")
-def media_file(path: str, request: Request) -> Response:
-    """Serve cached media from iknow; fall back to local files during migration."""
+def media_file(path: str) -> Response:
+    """Serve locally stored media files."""
     conn = db.connect()
     try:
         row = conn.execute(
-            "SELECT mime, iknow_path, local_path FROM media WHERE local_path=? ORDER BY id LIMIT 1",
+            "SELECT mime FROM media WHERE local_path=? ORDER BY id LIMIT 1",
             (path,),
         ).fetchone()
     finally:
         conn.close()
-    if row and row["iknow_path"] and iknow.enabled():
-        try:
-            with iknow.client() as client:
-                status, headers, content = client.file_bytes(
-                    str(row["iknow_path"]), range_header=request.headers.get("range")
-                )
-            out_headers = {
-                "Content-Type": headers.get("content-type") or row["mime"] or "application/octet-stream",
-                "Accept-Ranges": headers.get("accept-ranges") or "bytes",
-            }
-            for key in ("content-range", "etag", "last-modified"):
-                if headers.get(key):
-                    out_headers[key.title()] = headers[key]
-            return Response(content=content, status_code=status, headers=out_headers)
-        except iknow.IknowError:
-            pass
     root = config.MEDIA.resolve()
     local = (config.MEDIA / path).resolve()
     try:
@@ -1279,7 +1226,7 @@ def media_file(path: str, request: Request) -> Response:
     except ValueError:
         raise HTTPException(404, "media not found") from None
     if local.is_file():
-        return FileResponse(local)
+        return FileResponse(local, media_type=(row["mime"] if row and row["mime"] else None))
     raise HTTPException(404, "media not found")
 if config.WEB_DIST.exists():
     assets = config.WEB_DIST / "assets"

@@ -39,8 +39,8 @@ class FakeClient:
             "needs_ocr": False,
             "partial": False,
             "errors": {},
+            "options": kwargs,
         }
-        rec["options"] = kwargs
         FakeClient.uploads.append(rec)
         self.uploads.append(rec)
         return rec
@@ -51,16 +51,30 @@ class FakeClient:
             for i in (ids or [])
         ]
 
-    def wait_job(self, job_id: int, **_kwargs):
-        return {"id": job_id, "stage": "done", "progress": 1.0, "error": None}
-
-    def search(self, query: str, **kwargs: Any):
-        return {"query": query, "mode": kwargs.get("mode", "hybrid"), "hits": [], "media": [],
-                "total": 0, "limit": kwargs.get("limit", 20), "offset": kwargs.get("offset", 0),
-                "has_more": False, "displayable": 0, "truncated": False, "total_is_exact": True}
-
     def stats(self):
         return {"files": 1, "bytes": 1}
+
+
+def _add_story(conn, title: str, status: str, day: str = "2026-12-18T01:00:00+00:00") -> int:
+    cur = conn.execute(
+        """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,item_count,
+               primary_url,keywords_json,fingerprint,first_seen,first_published_at,updated_at,verified_at)
+           VALUES(?,?,?,?,80,10,1,1,?,?,?,?,?,?,?)""",
+        (title, "summary", "模型发布", status, "https://example.com/" + str(abs(hash(title))),
+         json.dumps(["AI"], ensure_ascii=False), "fp-" + title, day, day, day,
+         day if status in {"verified", "mostly"} else None),
+    )
+    sid = int(cur.lastrowid or 0)
+    conn.execute(
+        """INSERT INTO items(source_key,external_id,url,canonical_url,title,excerpt,content,author,
+               published_at,fetched_at,lang,is_primary,fingerprint,title_norm,story_id,
+               date_status,date_source)
+           VALUES('test_source',?,?,?,?,?,?,?,?,?, 'en',0,?,?,?,?,?)""",
+        (f"e{sid}", f"https://example.com/{sid}", f"https://example.com/{sid}", title,
+         "AI model release summary", "Full article body", "Author", day, day,
+         "fp-" + title, title.lower(), sid, "reliable", "feed_published"),
+    )
+    return sid
 
 
 @pytest.fixture()
@@ -85,26 +99,9 @@ def iknow_db(tmp_path, monkeypatch):
                VALUES('test_source','Test Source','rss','https://example.com/rss','https://example.com',
                       'en',0,0.6,'AI')"""
         )
-        conn.execute(
-            """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,item_count,
-                   primary_url,keywords_json,fingerprint,first_seen,first_published_at,updated_at,verified_at)
-               VALUES('AI model release','summary','模型发布','verified',80,10,1,1,
-                      'https://example.com/a',?,?,?,?,?,?)""",
-            (json.dumps(["AI"], ensure_ascii=False), "fp1",
-             "2026-12-18T01:00:00+00:00", "2026-12-18T01:00:00+00:00",
-             "2026-12-18T01:00:00+00:00", "2026-12-18T01:00:00+00:00"),
-        )
-        sid = int(conn.execute("SELECT id FROM stories ORDER BY id DESC LIMIT 1").fetchone()[0])
-        conn.execute(
-            """INSERT INTO items(source_key,external_id,url,canonical_url,title,excerpt,content,author,
-                   published_at,fetched_at,lang,is_primary,fingerprint,title_norm,story_id,
-                   date_status,date_source)
-               VALUES('test_source','e1','https://example.com/a','https://example.com/a',
-                      'AI model release','AI model release summary','Full article body',
-                      'Author','2026-12-18T01:00:00+00:00','2026-12-18T01:00:00+00:00',
-                      'en',0,'fp1','ai model release',?,?,?)""",
-            (sid, "reliable", "feed_published"),
-        )
+        _add_story(conn, "AI model release", "verified")
+        _add_story(conn, "AI model update", "mostly")
+        _add_story(conn, "AI rumour", "unverified")
         conn.commit()
     finally:
         conn.close()
@@ -146,64 +143,45 @@ def test_iknow_client_upload_retry_and_nonretryable(monkeypatch):
     assert exc.value.retryable is False
 
 
-def test_sync_articles_media_stories_and_prune(iknow_db):
-    tmp_path, fake = iknow_db
+def test_sync_knowledge_only_uploads_verified_stories_and_digests(iknow_db):
+    _tmp_path, _fake = iknow_db
     conn = db.connect()
     try:
-        item = dict(conn.execute("SELECT i.*, s.name source_name FROM items i LEFT JOIN sources s ON s.key=i.source_key").fetchone())
-        assert iknow_sync.article_path(item) == f"/inews/articles/2026-12-18/test_source/{item['id']}.md"
-        first = iknow_sync.sync_articles(conn=conn, workers=1)
-        assert first["uploaded"] == 1 and first["failed"] == 0
-        assert any(u["path"].startswith("/inews/articles/2026-12-18/test_source/") for u in FakeClient.uploads)
-        upload = FakeClient.uploads[0]
-        assert upload["options"]["parse"] is True
-        assert upload["options"]["overwrite"] is True
+        first = iknow_sync.sync_knowledge(conn=conn, workers=1, digest_days=3)
+        assert first["stories"]["stories"] == 2  # verified + mostly, not unverified
+        assert first["stories"]["checked"] == 1  # compact: one daily document
+        assert first["stories"]["uploaded"] == 1
+        assert first["digests"]["uploaded"] >= 1
+        paths = [u["path"] for u in FakeClient.uploads]
+        assert all(p.startswith("/inews/knowledge/") for p in paths)
+        assert "/inews/knowledge/stories/2026-12-18.md" in paths
+        assert any(p.startswith("/inews/knowledge/digests/") for p in paths)
+        assert not any("/inews/media/" in p or "/inews/articles/" in p for p in paths)
 
-        second = iknow_sync.sync_articles(conn=conn, workers=1)
-        assert second["skipped"] == 1 and second["uploaded"] == 0
+        second = iknow_sync.sync_knowledge(conn=conn, workers=1, digest_days=3)
+        assert second["stories"]["skipped"] == 1 and second["stories"]["uploaded"] == 0
+        assert second["digests"]["uploaded"] == 0
 
-        conn.execute("UPDATE items SET content=? WHERE id=?", ("Full article body revised", item["id"]))
+        conn.execute("UPDATE stories SET summary='summary revised' WHERE id=(SELECT id FROM stories WHERE status='verified' LIMIT 1)")
         conn.commit()
-        third = iknow_sync.sync_articles(conn=conn, workers=1)
+        third = iknow_sync.sync_stories(conn=conn, workers=1)
         assert third["uploaded"] == 1
-        assert FakeClient.uploads[-1]["path"] == upload["path"]
-        assert FakeClient.uploads[-1]["hash"] != upload["hash"]
+        assert FakeClient.uploads[-1]["path"] == "/inews/knowledge/stories/2026-12-18.md"
 
-        # Media upload sets iknow path and removes local file only after verified upload.
-        media_file = config.MEDIA / "ab" / "test.jpg"
-        media_file.parent.mkdir(parents=True, exist_ok=True)
-        media_file.write_bytes(b"fake-image")
-        conn.execute(
-            """INSERT INTO media(canonical_url,url,kind,mime,bytes,local_path,status,created_at,updated_at)
-               VALUES('https://example.com/img.jpg','https://example.com/img.jpg','image','image/jpeg',
-                      10,'ab/test.jpg','cached',?,?)""",
-            (db.now(), db.now()),
-        )
-        mid = int(conn.execute("SELECT id FROM media ORDER BY id DESC LIMIT 1").fetchone()[0])
-        conn.commit()
-        mres = iknow_sync.sync_media(conn=conn, prune_local=True, workers=1)
-        assert mres["uploaded"] == 1 and mres["pruned"] == 1
-        row = conn.execute("SELECT iknow_path, storage_backend FROM media WHERE id=?", (mid,)).fetchone()
-        assert row["iknow_path"] == "/inews/media/ab/test.jpg"
-        assert row["storage_backend"] == "iknow"
-        assert not media_file.exists()
-        assert any(u["path"] == "/inews/media/ab/test.jpg" and u["options"]["parse"] is False for u in FakeClient.uploads)
-
-        sres = iknow_sync.sync_stories(conn=conn, workers=1)
-        assert sres["uploaded"] == 1 and sres["failed"] == 0
-        assert any("/inews/stories/2026-12-18/" in u["path"] for u in FakeClient.uploads)
-        conn.commit()
+        status = iknow_sync.status_summary(conn)
+        assert status["enabled"] is True
+        assert status["knowledge_stories"] == 2
+        assert status["knowledge_days"] == 1
+        assert status["local_media_cached"] == 0
     finally:
         conn.close()
 
 
-def test_media_store_bytes_does_not_write_local(iknow_db):
-    tmp_path, _fake = iknow_db
+def test_media_stays_local_and_never_uploads(iknow_db):
+    _tmp_path, _fake = iknow_db
+    before = len(FakeClient.uploads)
     stored = media._store_bytes("https://example.com/item", b"abc123", "png")
-    assert stored["storage_backend"] == "iknow"
-    assert stored["iknow_path"].startswith("/inews/media/")
-    assert not (config.MEDIA / stored["local_path"]).exists()
-    upload = FakeClient.uploads[-1]
-    assert upload["path"] == stored["iknow_path"]
-    assert upload["options"]["parse"] is False
-    assert upload["options"]["overwrite"] is True
+    path = config.MEDIA / stored["local_path"]
+    assert path.read_bytes() == b"abc123"
+    assert len(FakeClient.uploads) == before
+    assert "iknow_path" not in stored

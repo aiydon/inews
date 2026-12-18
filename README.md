@@ -81,8 +81,8 @@ flowchart LR
 | --- | --- |
 | 美国 · 官方/研究 | OpenAI、Anthropic Newsroom、Google、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、MIT News AI、GitHub（热门项目 / Blog / Changelog）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Meta AI / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS、Runway Dev Changelog、Cursor Changelog、Google Gemini API 发布记录、Hugging Face Transformers Releases、Ollama Releases |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Science、Science News、Quanta、Techmeme、Hacker News、Fortune、ZDNET、Android Authority、MacRumors、The Hollywood Reporter |
-| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、字节跳动 Seed 博客、智谱 ZCode 更新记录、硅基流动更新公告、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
-| 中国 · 媒体 | 量子位、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像）、Sixth Tone |
+| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、字节跳动 Seed 博客、智谱 ZCode 更新记录、硅基流动更新公告、科学空间 · 苏剑林、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
+| 中国 · 媒体 | 量子位、新智元、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像）、Sixth Tone |
 | 中国 · 地区关注 | 地区观察 RSS：山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春 |
 | 欧洲 | Google DeepMind、Nature、Sifted、Tech.eu、The Decoder、France 24 |
 | 亚洲其他 | Tech in Asia（新加坡）、Analytics India Magazine（印度） |
@@ -92,6 +92,8 @@ flowchart LR
 | 文化 | The Hollywood Reporter、中国新闻网文化 |
 | 科学 | Nature、Science、Science News、Quanta、Ars Technica Science |
 | 社会 | 中国新闻网国内、中国新闻网社会、Sixth Tone |
+
+补充调研（2026-12-18）：量子位 WordPress RSS 已接入并可用；新增新智元 WordPress RSS 和科学空间（苏剑林）RSS（一手研究者博客）；机器之心公开 `/rss` 跳到数据服务页且无稳定近期订阅，李沐博客已停更，未强行接入。详见 [docs/SOURCE_RESEARCH_2026-12-18.md](docs/SOURCE_RESEARCH_2026-12-18.md)。
 
 补充调研（2026-12-14）：B 站「产品君」的《盘点一周 AI 大事》以官方模型发布、实验室博客、X 早期信号、arXiv / GitHub / Hugging Face 为主，媒体只做二次核对。本站据此优先接入 Kimi、MiniMax、DeepSeek、Qwen 的一手发布页（无 RSS 时用官方索引/更新日志解析），并补充 Microsoft Research、Apple ML Research 等实验室博客；AIHOT 精选使用官方 RSS `https://aihot.news/feed.xml` 直连，补足 X 早期信号；X 本身因无稳定公开接口未直接接入。中国新闻网 RSS 提供国内/国际/财经/文化/社会五个通道，补足国内权威与非 AI 主题。Quanta、Science News、Ars Technica Science 补充科学类覆盖。
 
@@ -174,8 +176,8 @@ scripts/          start / stop / status
 - `GET /api/digest/candidates?date=YYYY-MM-DD&topic=AI&status=verified,mostly&sort=diverse&limit=50&offset=0` 完整选题候选池。默认日期为北京时间昨天，完整窗口内先领域判断、核心/边缘相关性过滤、日期可信度过滤、同状态去重、跨标题同公告可逆分组、状态统计，再排序分页；返回 `snapshot_version`、`total`、`total_before_pagination`、`count`、`has_more`、事件列表和分阶段 `stats`。支持 `relevance=core|edge|all`、`view=list`/`light=1`。日期待查用 `mode=date_review` 或 `GET /api/digest/date-review` 按首次发现日读取。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md) 和 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
 - `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单（修正前后独立来源数、建议状态、原因和优先复查标记，不修改数据）
 - `GET /api/audit/sources?days=14` 信源 AI 核心相关性只读审计（核心/边缘数量、核心率和建议动作）
-- `GET /api/search?q=...&mode=hybrid&prefix=/inews&limit=20` / `GET /api/iknow/search` 检索 iknow `/inews` 新闻知识库，返回文档 `hits` 和媒体 `media`；`GET /api/iknow/status` 查看归档与迁移状态
-- iknow 统一存储：新闻条目 `/inews/articles/...`、事件 `/inews/stories/...`、日报 `/inews/digests/...`、媒体 `/inews/media/...`。本地 `data/media` 迁出后不再保存图片视频；`/media/<local_path>` API 地址保持不变，由 iknow 代理读取并支持 Range。详见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
+- `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge&limit=20` / `GET /api/iknow/search` 检索 iknow `/inews/knowledge` 知识卡和日报；`GET /api/iknow/status` 查看本地媒体与知识同步状态
+- 分层存储：本地 SQLite 保存全部事件/来源/证据/日期元数据和新闻原文，本地 `data/media` 保存图片视频原始字节（约 2.2GB，直接由本地文件服务）；iknow 只保存 `/inews/knowledge/stories/<日期>.md`（verified/mostly 每日合并知识卡）与 `/inews/knowledge/digests/<日期>.md`（日报）。不再把逐条原文、历史归档或媒体写入 iknow，避免元数据和 embedding 噪声。详见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
 - AI 简报只保留核心 AI 事件：普通消费电子、政治人物听证、仅含通用 AI 标签/摘要背景提及不会进入 AI 分组；边缘事件保留在候选 `relevance=edge|all`。GitHub Copilot 与 Hugging Face 官方 AI 更新有核查队列和简报展示优先位。详见 [docs/AI_DAILY_QUALITY.md](docs/AI_DAILY_QUALITY.md)。
 - `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口、日期可信度、候选分页和输出规范
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值；每项带 `media_count/video_count/cover_url/cover_kind` 摘要，不含完整 `media`）
@@ -196,7 +198,7 @@ scripts/          start / stop / status
 - `make test` 运行离线回归测试（当前 25 项）；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表和日期/身份审计回滚。
 - 历史 verified 的独立来源复核结果当前为 219 条中 71 条建议状态变化；优先复查集 64 条（同源 53、独立 6、无法判定 5）。这些是当前快照的只读诊断，不直接批量改写历史状态。
 - 信源试采、预算影响、迁移与回滚步骤、下游调用示例和七天快照对照见 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
-- iknow 归档使用 `make iknow-sync`、`make migrate-media`、`make iknow-eval`、`make iknow-status`；离线测试与语义检索评估见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
+- iknow 知识同步使用 `make iknow-sync`、`make iknow-status`；离线测试、语义检索评估结论和本地/远端边界见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 默认监听 `0.0.0.0` 供校园网访问；API 为只读且无鉴权，请勿做公网端口转发。如需公网部署，请在前面加反向代理与访问控制。
 - `data/`、`.env` 已在 `.gitignore` 中；公开仓库前不要把本地数据库、日志、API key 或缓存提交进去。

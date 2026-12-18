@@ -43,6 +43,8 @@ SOURCE_PUBLISHER: dict[str, str] = {
     "chinanews_society": "chinanews",
     "zhihu_rss_hot": "zhihu",
     "runway_dev": "runway",
+    "aiera": "aiera",
+    "kexue": "kexue",
     "cursor_changelog": "cursor",
     "seed_blog": "bytedance",
     "bytedance_seed": "bytedance",
@@ -121,6 +123,8 @@ DOMAIN_PUBLISHER: list[tuple[str, str]] = [
     ("androidauthority.com", "androidauthority"),
     ("macrumors.com", "macrumors"),
     ("sixthtone.com", "sixthtone"),
+    ("aiera.com.cn", "aiera"),
+    ("kexue.fm", "kexue"),
     ("seed.bytedance.com", "bytedance"),
     ("zcode.z.ai", "zhipu"),
     ("siliconflow.cn", "siliconflow"),
@@ -152,6 +156,8 @@ NAME_PUBLISHER: list[tuple[str, str]] = [
     ("澎湃", "thepaper"),
     ("观察者", "guancha"),
     ("量子位", "qbitai"),
+    ("新智元", "aiera"),
+    ("科学空间", "kexue"),
 ]
 
 CHANGELOG_SOURCES = {
