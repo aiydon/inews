@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build start stop restart status logs run-once typecheck test check backfill-media audit-media download-videos date-preview date-apply identity-preview evidence-preview source-audit clean
+.PHONY: help setup build start stop restart status logs run-once typecheck test check backfill-media audit-media download-videos date-preview date-apply identity-preview evidence-preview source-audit iknow-sync migrate-media iknow-status iknow-eval clean
 
 help:
 	@echo "inews"
@@ -20,6 +20,10 @@ help:
 	@echo " make identity-preview 更新日志唯一索引迁移预览"
 	@echo " make evidence-preview 历史 verified 独立来源只读复核"
 	@echo " make source-audit 信源 AI 核心相关性审计"
+	@echo " make iknow-sync 同步新闻/事件/日报到 iknow /inews"
+	@echo " make migrate-media 上传已有本地媒体到 iknow 并可选清理本地"
+	@echo " make iknow-status 查看 iknow 同步状态"
+	@echo " make iknow-eval 评估 iknow 语义检索质量"
 	@echo "  make download-videos  补下载待处理的本地视频"
 	@echo "  make audit-media       重新校验媒体质量"
 
@@ -79,6 +83,18 @@ evidence-preview:
 
 source-audit:
 	uv run python -m server.source_audit
+
+iknow-sync:
+	uv run python -m server.iknow_sync --all --workers 12
+
+migrate-media:
+	uv run python -m server.iknow_sync --media --prune-local --workers 12 --wait
+
+iknow-status:
+	uv run python -c "from server import iknow,db,config; c=db.connect(); print('enabled',iknow.enabled(),'prefix',config.IKNOW_PREFIX); print([dict(r) for r in c.execute('select kind,status,count(*) n from iknow_sync group by kind,status')]); print('media migrated', c.execute(\"select count(*) from media where status='cached' and coalesce(iknow_path,'')!=''\").fetchone()[0], '/', c.execute(\"select count(*) from media where status='cached'\").fetchone()[0]); c.close()"
+
+iknow-eval:
+	uv run python -m server.iknow_eval
 
 check: typecheck
 	uv run python -m compileall -q server

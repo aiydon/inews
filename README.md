@@ -174,6 +174,8 @@ scripts/          start / stop / status
 - `GET /api/digest/candidates?date=YYYY-MM-DD&topic=AI&status=verified,mostly&sort=diverse&limit=50&offset=0` 完整选题候选池。默认日期为北京时间昨天，完整窗口内先领域判断、核心/边缘相关性过滤、日期可信度过滤、同状态去重、跨标题同公告可逆分组、状态统计，再排序分页；返回 `snapshot_version`、`total`、`total_before_pagination`、`count`、`has_more`、事件列表和分阶段 `stats`。支持 `relevance=core|edge|all`、`view=list`/`light=1`。日期待查用 `mode=date_review` 或 `GET /api/digest/date-review` 按首次发现日读取。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md) 和 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
 - `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单（修正前后独立来源数、建议状态、原因和优先复查标记，不修改数据）
 - `GET /api/audit/sources?days=14` 信源 AI 核心相关性只读审计（核心/边缘数量、核心率和建议动作）
+- `GET /api/search?q=...&mode=hybrid&prefix=/inews&limit=20` / `GET /api/iknow/search` 检索 iknow `/inews` 新闻知识库，返回文档 `hits` 和媒体 `media`；`GET /api/iknow/status` 查看归档与迁移状态
+- iknow 统一存储：新闻条目 `/inews/articles/...`、事件 `/inews/stories/...`、日报 `/inews/digests/...`、媒体 `/inews/media/...`。本地 `data/media` 迁出后不再保存图片视频；`/media/<local_path>` API 地址保持不变，由 iknow 代理读取并支持 Range。详见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
 - AI 简报只保留核心 AI 事件：普通消费电子、政治人物听证、仅含通用 AI 标签/摘要背景提及不会进入 AI 分组；边缘事件保留在候选 `relevance=edge|all`。GitHub Copilot 与 Hugging Face 官方 AI 更新有核查队列和简报展示优先位。详见 [docs/AI_DAILY_QUALITY.md](docs/AI_DAILY_QUALITY.md)。
 - `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口、日期可信度、候选分页和输出规范
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值；每项带 `media_count/video_count/cover_url/cover_kind` 摘要，不含完整 `media`）
@@ -191,9 +193,10 @@ scripts/          start / stop / status
 
 - 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
 - 日期的可信度与核实状态分开计算。无可信发布日期的事件不进入候选默认主榜，按首次发现日进入日期待查列表；当前生产快照仅对 8 条 Kimi 旧记录运行了只读预览，未执行批量日期改写。`make date-preview` 可复现预览，`uv run python -m server.date_audit apply` 与 `rollback --run <id>` 可回滚。
-- `make test` 运行离线回归测试（当前 19 项）；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表和日期/身份审计回滚。
+- `make test` 运行离线回归测试（当前 25 项）；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表和日期/身份审计回滚。
 - 历史 verified 的独立来源复核结果当前为 219 条中 71 条建议状态变化；优先复查集 64 条（同源 53、独立 6、无法判定 5）。这些是当前快照的只读诊断，不直接批量改写历史状态。
 - 信源试采、预算影响、迁移与回滚步骤、下游调用示例和七天快照对照见 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
+- iknow 归档使用 `make iknow-sync`、`make migrate-media`、`make iknow-eval`、`make iknow-status`；离线测试与语义检索评估见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 默认监听 `0.0.0.0` 供校园网访问；API 为只读且无鉴权，请勿做公网端口转发。如需公网部署，请在前面加反向代理与访问控制。
 - `data/`、`.env` 已在 `.gitignore` 中；公开仓库前不要把本地数据库、日志、API key 或缓存提交进去。

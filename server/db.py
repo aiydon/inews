@@ -96,11 +96,26 @@ CREATE TABLE IF NOT EXISTS media (
   quality_score REAL DEFAULT 0,
   bytes INTEGER DEFAULT 0,
   local_path TEXT DEFAULT '',
+  iknow_path TEXT DEFAULT '',
+  storage_backend TEXT DEFAULT 'local',
   status TEXT NOT NULL DEFAULT 'pending',
   error TEXT DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS iknow_sync (
+  kind TEXT NOT NULL,
+  object_id TEXT NOT NULL,
+  path TEXT DEFAULT '',
+  content_hash TEXT DEFAULT '',
+  size INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'pending',
+  job_id INTEGER DEFAULT 0,
+  error TEXT DEFAULT '',
+  updated_at TEXT DEFAULT '',
+  PRIMARY KEY (kind, object_id)
+);
+CREATE INDEX IF NOT EXISTS idx_iknow_sync_path ON iknow_sync(path);
 CREATE TABLE IF NOT EXISTS item_media (
   item_id INTEGER NOT NULL,
   media_id INTEGER NOT NULL,
@@ -1237,6 +1252,10 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE media ADD COLUMN duration REAL DEFAULT 0")
     if "quality_score" not in mcols:
         conn.execute("ALTER TABLE media ADD COLUMN quality_score REAL DEFAULT 0")
+    if "iknow_path" not in mcols:
+        conn.execute("ALTER TABLE media ADD COLUMN iknow_path TEXT DEFAULT ''")
+    if "storage_backend" not in mcols:
+        conn.execute("ALTER TABLE media ADD COLUMN storage_backend TEXT DEFAULT 'local'")
     kcols = {r[1] for r in conn.execute("PRAGMA table_info(keywords)")}
     if "parent" not in kcols:
         conn.execute("ALTER TABLE keywords ADD COLUMN parent TEXT DEFAULT ''")

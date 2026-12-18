@@ -4,7 +4,20 @@ import asyncio
 import json
 import traceback
 
-from . import cluster, config, db, hotlist, ingest, llm, media, repo_verify, translate, verify
+from . import (
+    cluster,
+    config,
+    db,
+    hotlist,
+    iknow,
+    iknow_sync,
+    ingest,
+    llm,
+    media,
+    repo_verify,
+    translate,
+    verify,
+)
 
 
 async def _verify_many(stories: list[dict]) -> tuple[int, list[dict]]:
@@ -145,6 +158,13 @@ async def run_cycle() -> dict:
             stats["translate"] = {"skipped": "budget"}
         except Exception as e:
             stats["translate"] = {"error": str(e)[:200]}
+        if iknow.enabled():
+            try:
+                stats["iknow"] = await asyncio.to_thread(
+                    iknow_sync.sync_recent, days=2, wait=False
+                )
+            except Exception as e:
+                stats["iknow"] = {"error": str(e)[:240]}
     except llm.BudgetExceeded as e:
         status = "budget_stop"
         error = str(e)
