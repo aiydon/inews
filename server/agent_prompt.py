@@ -24,9 +24,12 @@ Base URL: `{base}`
 11. 热榜数据通过 `GET /api/feed`（`sort=recent` 或 `category=热榜`）和 `GET /api/bootstrap` 获取，不再单独暴露冗余热榜接口。
 12. `GET /api/world` 全球信源分布。事件条目只含媒体摘要字段，不含完整 `media`。
 13. `GET /api/audit?kind=evidence|sources&days=14` 只读审计：`kind=evidence` 返回历史 verified 独立来源复核清单；`kind=sources` 返回信源 AI 核心相关性统计。不修改数据。
-14. `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge&limit=20&offset=0` 检索 iknow `/inews/knowledge` 知识卡和日报；返回 `hits`、`media`、`total`、`has_more`、`truncated`。`/media/<local_path>` 由本地 `data/media` 直接提供。
-15. `GET /api/health` 服务状态，同时包含本地媒体数/字节和 iknow 同步统计。
-16. `GET /api/agent/prompt` 返回本提示词。
+14. `GET /api/vectors/status` 本地语义向量索引状态（已索引/待索引、领域数、聚类数、模型和维度）。
+15. `GET /api/vectors/map?domain=&limit=800` 返回主题地图点和聚类：`points[{{id,title,domain,cluster_id,cluster_label,x,y,url}}]`、`clusters[]`、`domains[]`。适合聚类浏览和可视化。
+16. `GET /api/vectors/related/{{story_id}}?limit=10&same_domain=false` 返回语义相关文章，分数已做跨领域惩罚；`same_domain=true` 只看同一领域。
+17. `GET /api/vectors/search?q=...&domain=&limit=10` 对本地事件向量做语义检索，返回 `query_domain` 和带分数的 `hits`。
+18. `GET /api/health` 服务状态，包含预算、本地媒体统计和向量索引统计。
+19. `GET /api/agent/prompt` 返回本提示词。
 
 ## 媒体字段与质量
 
@@ -42,7 +45,7 @@ Base URL: `{base}`
 - 默认候选只返回 `verified` 和 `mostly`,不混入 `disputed`、`unverified` 或热榜;可用 `status` 参数显式筛选其他核实状态,热榜数量单列在 `stats.hot_items_window`。
 - `source_count` 保留为采集渠道数;`independent_source_count` 是满足引文核对、实际支持且原文/出版机构不重复的独立来源数。`origin_key` 相同、转载/翻译/镜像、同一出版机构不同渠道只算 1;官方自述标 `verification_kind=official_self_report`,有独立机构验证时标 `independent_verification`。同标题跨状态记录不会互相吸收置信度或证据,冲突成员在 `conflict_ids` 中,请求 `status=disputed` 可单独取回。
 - `topic=AI` 默认只返回 `relevance=core`;标题明确命中 AI 术语、严格的模型发布/开源类别或专用一手 AI 来源为核心,仅由通用 AI 标签、摘要背景、普通产品应用类别或偶然提及构成的事件属于 `edge`,用 `relevance=all` 或 `edge` 查看。精简简报的 AI 分组使用同一核心规则。`sort=importance` 按重要度降序、稳定 ID 升序;`sort=diverse` 在完整候选集上对同一主体机构、原始出版机构、产品、供应商和连续教程软性降权,不会删除同厂商独立事件。统计同时报告 `top12_max_org_share`、`top12_max_publisher_share`、`top12_max_supplier_share`、独立事件数和题材分布。
-- 知识库存储：本地保存全部新闻原文、证据、元数据和本地媒体；iknow 只保存 `/inews/knowledge` 下 verified/mostly 事件知识卡和日报。列表接口的完整媒体仍按需查看详情，不要为全量候选批量下载全部媒体；需要跨事件语义检索时使用 `/api/search`，引用答案时给出本地 `/api/stories/{id}`、来源 URL 或 iknow knowledge 路径。
+- 存储与语义：全部新闻原文、事件、证据、媒体和向量都保存在本地 SQLite/本地 `data/media`，不使用远端知识库存储。向量只用于领域聚类、相关文章和语义检索；领域向量在本地做正交化处理，跨领域相似度乘惩罚系数，不能替代本地独立来源核实、引文和日期规则。列表接口的完整媒体仍按需查看详情，不要为全量候选批量下载全部媒体；引用语义检索结果时同时给出本地 `/api/stories/{id}` 和来源 URL。
 - 候选分页需携带 `snapshot_version`(同义 `data_version`):后台写入改变该版本时提示重读,不要用 `generated_at` 当数据版本。
 
 ## 使用方式

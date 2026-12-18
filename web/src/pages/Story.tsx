@@ -417,6 +417,22 @@ export default function Story({ id }: { id: number }) {
             </div>
           )}
 
+          {(s.semantic_related?.length || 0) > 0 && (
+            <div className="side-block">
+              <div className="side-head">
+                <span className="mono k">语义相关</span>
+              </div>
+              <ul className="related semantic-related">
+                {s.semantic_related!.map((r) => (
+                  <li key={r.id}>
+                    <Link to={`/story/${r.id}`}>{r.title}</Link>
+                    <span>{r.domain} · {r.same_domain ? "同领域" : "跨领域"} · {r.score.toFixed(2)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
         </aside>
       </div>
     </div>

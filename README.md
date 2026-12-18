@@ -170,7 +170,7 @@ scripts/          start / stop / status
 
 ## API
 
-当前精简为 14 个只读 JSON 接口，不再保留重复别名和冗余热榜/列表接口：
+当前精简为 17 个只读 JSON 接口，不再保留重复别名、冗余热榜/列表和远端存储接口：
 
 - `GET /api/feed` 统一信息流（事件 + GitHub 项目 + 热榜；支持 `status category keyword country q window sort min_importance min_confidence limit offset`；列表只带媒体摘要）。
 - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库、完整本地 `media` 与核验状态）。
@@ -183,21 +183,24 @@ scripts/          start / stop / status
 - `GET /api/world` 全球国家分布和多国共同报道。
 - `GET /api/cost` 成本账本。
 - `GET /api/audit?kind=evidence|sources&days=14` 只读审计：`kind=evidence` 历史独立来源复核，`kind=sources` 信源 AI 核心相关性。
-- `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge&limit=20` 检索 iknow `/inews/knowledge` 知识卡和日报。
+- `GET /api/vectors/status` 本地向量索引状态。
+- `GET /api/vectors/map?domain=&limit=800` 事件语义地图、聚类和领域分布。
+- `GET /api/vectors/related/{story_id}?limit=10&same_domain=false` 语义相关文章。
+- `GET /api/vectors/search?q=...&domain=&limit=10` 本地向量语义检索。
 - `GET /api/agent/prompt` 下游模型提示词。
-- `GET /api/health` 服务、预算、本地媒体和 iknow 同步状态。
+- `GET /api/health` 服务、预算、本地媒体和向量索引状态。
 - 媒体通过本地 `GET /media/<local_path>` 提供。
 
-分层存储：本地 SQLite 保存事件/来源/证据/日期元数据和新闻原文，本地 `data/media` 保存图片视频原始字节；iknow 只保存 `/inews/knowledge/stories/<日期>.md` 和 `/inews/knowledge/digests/<日期>.md`。详见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。AI 简报核心相关性规则见 [docs/AI_DAILY_QUALITY.md](docs/AI_DAILY_QUALITY.md)。
+存储全部在本地：SQLite 保存事件、条目、证据、日期、媒体索引和向量；`data/media` 保存图片视频原始字节。向量由本地配置的私有 embedding 服务生成，仅用于领域正交化、聚类、地图和语义检索，不再使用远端知识库存储。详见 [docs/VECTORS.md](docs/VECTORS.md)。AI 简报核心相关性规则见 [docs/AI_DAILY_QUALITY.md](docs/AI_DAILY_QUALITY.md)。
 
 ## 边界与已知限制
 
 - 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
 - 日期的可信度与核实状态分开计算。无可信发布日期的事件不进入候选默认主榜，按首次发现日进入日期待查列表；当前生产快照仅对 8 条 Kimi 旧记录运行了只读预览，未执行批量日期改写。`make date-preview` 可复现预览，`uv run python -m server.date_audit apply` 与 `rollback --run <id>` 可回滚。
-- `make test` 运行离线回归测试（当前 25 项）；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表和日期/身份审计回滚。
+- `make test` 运行离线回归测试（当前 24 项）；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表、日期/身份审计回滚，以及 embedding 客户端、领域正交化、聚类、地图、相关文章和本地语义搜索。
 - 历史 verified 的独立来源复核结果当前为 219 条中 71 条建议状态变化；优先复查集 64 条（同源 53、独立 6、无法判定 5）。这些是当前快照的只读诊断，不直接批量改写历史状态。
 - 信源试采、预算影响、迁移与回滚步骤、下游调用示例和七天快照对照见 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
-- iknow 知识同步使用 `make iknow-sync`、`make iknow-status`；离线测试、语义检索评估结论和本地/远端边界见 [docs/IKNOW_STORAGE.md](docs/IKNOW_STORAGE.md)。
+- 本地向量由 `make embed` 增量生成，`make vectors-status` 查看索引状态，`make vectors-rebuild` 重建领域正交向量、聚类和语义地图；私有 embedding 地址只配置在本地 `.env` 的 `EMBED_BASE_URL`，不写入对外文档或提交到仓库。详见 [docs/VECTORS.md](docs/VECTORS.md)。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 默认监听 `0.0.0.0` 供校园网访问；API 为只读且无鉴权，请勿做公网端口转发。如需公网部署，请在前面加反向代理与访问控制。
 - `data/`、`.env` 已在 `.gitignore` 中；公开仓库前不要把本地数据库、日志、API key 或缓存提交进去。

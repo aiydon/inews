@@ -9,6 +9,7 @@ import Story from "./pages/Story";
 import Cost from "./pages/Cost";
 import Keywords from "./pages/Keywords";
 import Sources from "./pages/Sources";
+import Vectors from "./pages/Vectors";
 
 function usePath() {
   const [path, setPath] = useState(window.location.pathname);
@@ -73,6 +74,7 @@ const NAV = [
   { to: "/feed", label: "信息流", key: "feed" },
   { to: "/digest", label: "简报", key: "digest" },
   { to: "/keywords", label: "关键词", key: "keywords" },
+  { to: "/vectors", label: "语义", key: "vectors" },
   { to: "/sources", label: "信源", key: "sources" },
   { to: "/cost", label: "成本", key: "cost" },
   { to: "/agent", label: "Agent", key: "agent" },
@@ -236,9 +238,10 @@ export default function App() {
           {page === "agent" && <Agent />}
           {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
           {page === "keywords" && <Keywords />}
+          {page === "vectors" && <Vectors />}
           {page === "sources" && <Sources />}
           {page === "cost" && <Cost />}
-          {!["overview", "feed", "digest", "agent", "story", "keywords", "sources", "cost"].includes(page) && (
+          {!["overview", "feed", "digest", "agent", "story", "keywords", "vectors", "sources", "cost"].includes(page) && (
             <div className="notfound">
               <h1>404</h1>
               <p>此页面不存在。</p>

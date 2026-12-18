@@ -9,13 +9,12 @@ from . import (
     config,
     db,
     hotlist,
-    iknow,
-    iknow_sync,
     ingest,
     llm,
     media,
     repo_verify,
     translate,
+    vectors,
     verify,
 )
 
@@ -158,13 +157,13 @@ async def run_cycle() -> dict:
             stats["translate"] = {"skipped": "budget"}
         except Exception as e:
             stats["translate"] = {"error": str(e)[:200]}
-        if iknow.enabled():
+        if vectors.configured():
             try:
-                stats["iknow"] = await asyncio.to_thread(
-                    iknow_sync.sync_recent, days=2, wait=False
+                stats["vectors"] = await asyncio.to_thread(
+                    vectors.embed_pending, limit=config.EMBED_PER_CYCLE
                 )
             except Exception as e:
-                stats["iknow"] = {"error": str(e)[:240]}
+                stats["vectors"] = {"error": str(e)[:240]}
     except llm.BudgetExceeded as e:
         status = "budget_stop"
         error = str(e)

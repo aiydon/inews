@@ -101,19 +101,36 @@ CREATE TABLE IF NOT EXISTS media (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS iknow_sync (
-  kind TEXT NOT NULL,
-  object_id TEXT NOT NULL,
-  path TEXT DEFAULT '',
-  content_hash TEXT DEFAULT '',
-  size INTEGER DEFAULT 0,
-  status TEXT DEFAULT 'pending',
-  job_id INTEGER DEFAULT 0,
-  error TEXT DEFAULT '',
-  updated_at TEXT DEFAULT '',
-  PRIMARY KEY (kind, object_id)
+CREATE TABLE IF NOT EXISTS story_vectors (
+  story_id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL DEFAULT '其他',
+  model TEXT NOT NULL DEFAULT '',
+  dim INTEGER NOT NULL DEFAULT 0,
+  vector BLOB NOT NULL,
+  orth_vector BLOB NOT NULL,
+  content_hash TEXT NOT NULL DEFAULT '',
+  x REAL NOT NULL DEFAULT 0,
+  y REAL NOT NULL DEFAULT 0,
+  cluster_id INTEGER NOT NULL DEFAULT -1,
+  cluster_label TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_iknow_sync_path ON iknow_sync(path);
+CREATE INDEX IF NOT EXISTS idx_story_vectors_domain ON story_vectors(domain);
+CREATE INDEX IF NOT EXISTS idx_story_vectors_cluster ON story_vectors(cluster_id);
+CREATE TABLE IF NOT EXISTS vector_domains (
+  domain TEXT PRIMARY KEY,
+  size INTEGER NOT NULL DEFAULT 0,
+  centroid BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vector_clusters (
+  id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL DEFAULT '',
+  label TEXT NOT NULL DEFAULT '',
+  size INTEGER NOT NULL DEFAULT 0,
+  centroid BLOB,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS item_media (
   item_id INTEGER NOT NULL,
   media_id INTEGER NOT NULL,

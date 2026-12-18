@@ -17,10 +17,9 @@ from . import (
     digest,
     evidence_audit,
     geo,
-    iknow,
-    iknow_sync,
     provenance,
     source_audit,
+    vectors,
     verify,
     wordcloud,
 )
@@ -590,12 +589,17 @@ def story_detail(sid: int) -> dict[str, Any]:
             (sid, sid, story["updated_at"]),
         )]
         media_mod.attach_media_summaries(conn, related)
+        try:
+            semantic_related = vectors.related_stories(conn, sid, limit=5)
+        except Exception:
+            semantic_related = []
         story.update({
             "claims": claims,
             "items": items,
             "source_items": items,
             "repos": repos,
             "related": related,
+            "semantic_related": semantic_related,
         })
         return story
     finally:
@@ -764,26 +768,58 @@ def _source_quality(row: dict[str, Any], now: datetime) -> dict[str, Any]:
     }
 
 
-@app.get("/api/search")
-def semantic_search(
-    q: str = Query("", description="search query"),
-    mode: str = Query("hybrid", pattern="^(keyword|hybrid)$"),
-    prefix: str | None = None,
-    limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    modality: str = Query("all", pattern="^(all|document|image|audio|video)$"),
+@app.get("/api/vectors/status")
+def vectors_status() -> dict[str, Any]:
+    return vectors.status_summary()
+
+
+@app.get("/api/vectors/map")
+def vectors_map(
+    domain: str | None = None,
+    limit: int = Query(800, ge=1, le=2000),
 ) -> dict[str, Any]:
-    if not iknow.enabled():
-        raise HTTPException(503, "iknow is not configured")
+    conn = db.connect()
     try:
-        with iknow.client() as client:
-            return client.search(
-                q, mode=mode,
-                prefix=prefix or f"{config.IKNOW_PREFIX.rstrip('/')}/knowledge",
-                limit=limit, offset=offset, modality=modality,
-            )
-    except iknow.IknowError as exc:
-        raise HTTPException(exc.status_code or 502, str(exc)) from None
+        return vectors.map_data(conn, limit=limit, domain=domain or None)
+    finally:
+        conn.close()
+
+
+@app.get("/api/vectors/related/{story_id}")
+def vectors_related(
+    story_id: int,
+    limit: int = Query(10, ge=1, le=50),
+    same_domain: bool = False,
+) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        return {
+            "story_id": story_id,
+            "same_domain": same_domain,
+            "items": vectors.related_stories(
+                conn, story_id, limit=limit, same_domain=same_domain
+            ),
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/vectors/search")
+def vectors_search(
+    q: str = Query("", description="semantic query"),
+    domain: str | None = None,
+    limit: int = Query(10, ge=1, le=50),
+    min_score: float = Query(0.0, ge=-1.0, le=1.0),
+) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        return vectors.semantic_search(
+            conn, q, limit=limit, domain=domain or None, min_score=min_score
+        )
+    except vectors.EmbeddingError as exc:
+        raise HTTPException(503, str(exc)) from None
+    finally:
+        conn.close()
 
 
 
@@ -848,7 +884,7 @@ def health() -> dict[str, Any]:
             "time": db.now(),
             "worker_live": _worker_live(),
             "budget": _budget(conn),
-            "iknow": iknow_sync.status_summary(),
+            "vectors": vectors.status_summary(conn),
         }
     finally:
         conn.close()

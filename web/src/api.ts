@@ -117,11 +117,25 @@ export type Media = {
   status: string;
 };
 
+export type SemanticRelated = {
+  id: number;
+  title: string;
+  summary: string;
+  domain: string;
+  same_domain: boolean;
+  score: number;
+  category: string;
+  status: string;
+  cluster_label: string;
+  url: string;
+};
+
 export type StoryDetail = Story & {
   claims: Claim[];
   items: Item[];
   repos: RepoCheck[];
   related: Story[];
+  semantic_related?: SemanticRelated[];
   media: Media[];
 };
 

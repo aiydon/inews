@@ -16,6 +16,7 @@ dependencies = [
   "jieba>=0.42.1",
   "pillow>=13.0.0",
   "yt-dlp>=2026.12.12",
+  "numpy>=2.4.6",
 ]
 
 [dependency-groups]

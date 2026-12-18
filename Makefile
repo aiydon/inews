@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build start stop restart status logs run-once typecheck test check backfill-media audit-media download-videos date-preview date-apply identity-preview evidence-preview source-audit iknow-sync iknow-status clean
+.PHONY: help setup build start stop restart status logs run-once typecheck test check backfill-media audit-media download-videos date-preview date-apply identity-preview evidence-preview source-audit embed vectors-status vectors-rebuild clean
 
 help:
 	@echo "inews"
@@ -20,8 +20,9 @@ help:
 	@echo " make identity-preview 更新日志唯一索引迁移预览"
 	@echo " make evidence-preview 历史 verified 独立来源只读复核"
 	@echo " make source-audit 信源 AI 核心相关性审计"
-	@echo " make iknow-sync 同步已核实知识卡和日报到 iknow /inews/knowledge"
-	@echo " make iknow-status 查看 iknow 知识库与本地媒体状态"
+	@echo " make embed 嵌入待处理事件并重建领域/聚类索引"
+	@echo " make vectors-status 查看本地向量索引状态"
+	@echo " make vectors-rebuild 只重建正交向量和聚类/地图"
 	@echo "  make download-videos  补下载待处理的本地视频"
 	@echo "  make audit-media       重新校验媒体质量"
 
@@ -82,11 +83,14 @@ evidence-preview:
 source-audit:
 	uv run python -m server.source_audit
 
-iknow-sync:
-	uv run python -m server.iknow_sync --all --wait --workers 8
+embed:
+	uv run python -m server.vectors embed --limit 500 --rebuild
 
-iknow-status:
-	uv run python -m server.iknow_sync --status --json
+vectors-status:
+	uv run python -m server.vectors status
+
+vectors-rebuild:
+	uv run python -m server.vectors rebuild
 
 check: typecheck
 	uv run python -m compileall -q server
