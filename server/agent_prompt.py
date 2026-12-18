@@ -13,22 +13,20 @@ Base URL: `{base}`
 
 1. `GET /api/feed` 统一信息流。参数 `status category keyword country q window sort min_importance min_confidence limit offset`。返回事件和热榜条目，字段含 `kind title summary category status confidence importance published_at url source_names`。事件条目及其嵌套 `story` 带媒体摘要字段 `media_count`、`video_count`、`cover_url`、`cover_kind`，不含完整 `media`；热榜条目也带这四个字段，值为 0 或空字符串。
 2. `GET /api/stories/事件编号` 事件详情。返回声明、证据引文（含原文/渠道/出版机构/独立支持标记）、聚合来源 `source_items`、`member_ids`/`merged_story_ids`、`verification_reason`、`evaluated_status`、`verification_review_required`、`snapshot_version`、仓库核查和完整本地媒体列表 `media`（最多 24 项）。`source_items` 区分 `url`/`raw_url` 可点击渠道链接、`canonical_url` 页面地址、`original_url` 原文地址、`aggregate_url` 聚合页和 `publisher_key`。媒体项含 `source_item_id`、`source_url`、`source_channel_url`、`source_original_url`。
-3. `GET /api/digest` 每日或每周精简简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。旧接口默认日期、字段和精简上限保持兼容，返回按主题分组的 `sections`，每个事件包含 `claims`、来源、关键词和 `media`，`media` 最多 12 项。AI 分组只保留核心 AI 相关性事件，并在同主题内按来源权重和机构多样性排序，GitHub/Hugging Face 官方更新保留展示优先位。下游日报请优先使用候选池而不是从精简简报截取。
+3. `GET /api/digest` 每日或每周简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。不再按条数截断：返回完整主题 `sections`，主题内按 `rank_score`（重要度 + 来源权重 + 机构/来源多样性 + GitHub/Hugging Face 优先位）排序，每条包含 `claims`、来源、关键词和完整本地 `media`。AI 分组只保留核心 AI 相关性事件。下游日报可优先使用候选池做分页选题。
 4. `GET /api/digest/candidates` 完整选题候选池。参数 `date topic status sort limit offset mode relevance view light`。`date` 按 Asia/Shanghai 自然日，省略时默认昨天；`status` 默认 `verified,mostly`；`sort` 默认 `importance`，可选 `diverse`；`mode` 默认 `published`，可选 `date_review`；`topic=AI` 时 `relevance` 默认 `core`，可选 `edge` 或 `all` 查看边缘/全部 AI 领域事件；`view=list` 或 `light=1` 只返回标题、短摘要、核心依据、状态、日期、原文和媒体计数。顶层返回 `snapshot_version`/`data_version`、日期窗口、总数、页码、`has_more` 和分阶段 `stats`。每条包含 `id`、`title`、`summary`、`category`、`topic`、`relevance`、`status`、`evaluated_status`、`confidence`、`importance`、`published_at`、`date_basis`、`date_status`、`source_count`、`independent_source_count`、`source_items`、`claims`、`claim_state`、`subject_org_key`/`supplier_key`/`product_key`/`publisher_key`、`related_ids`/`conflict_ids`/`member_ids`、媒体摘要和详情入口。`date_source`、`date_reliable`、`url`、`primary_url`、`source_names`、`source_items`、`claims`、`item_ids`、`related_ids`、`media_count`、`video_count`、`cover_url`、`cover_kind`。完整媒体仍需调用事件详情。`stats` 包含 `units`、`filter_order`、`raw_items_window`、`events_before_dedupe`、`events_after_dedupe`、`dedupe_before`、`dedupe_after`、`status_counts_pool`、`status_counts_filtered`、`date_review`、`hot_items_window`、`hot_topic_count`、`top12_max_org_share` 和 `query_ms`。
-5. `GET /api/digest/date-review` 日期待查列表。参数同候选接口，但 `mode` 固定为 `date_review`，按首次发现时间 `first_seen` 的北京时间自然日分组，只返回没有可信发布日期的故事；`date_status` 为 `missing`、`updated_only` 或 `fallback`，原 `published_at`、`fetched_at`、`source_updated_at`、`date_precision` 保留在 `source_items` 中，不冒充发布时间。
+5. 日期待查使用候选接口 `GET /api/digest/candidates?mode=date_review&date=YYYY-MM-DD`；按首次发现时间分日，只返回没有可信发布日期的事件，`date_status` 为 `missing`、`updated_only` 或 `fallback`，原始日期字段保留在 `source_items`。
 6. `GET /api/wordcloud` 近期热词。参数 `hours=1|6|24|168`。
 7. `GET /api/keyword-graph` 关键词图谱。返回根主题、派生词、共现关系和联想词。
 8. `GET /api/sources` 信源列表。返回状态、主题、质量分、更新频率、可用媒体数、视频数、拒绝数和媒体分级。
 9. `GET /api/bootstrap` 总览。返回最新事件、统计、关键词、信源、运行状态和预算。事件列表只含媒体摘要字段，不含完整 `media`。
 10. `GET /api/cost` 成本。返回累计花费、用途、每日趋势和最近循环。
-11. `GET /api/hotlists` 和 `GET /api/hot-topics` 热榜原始数据。
+11. 热榜数据通过 `GET /api/feed`（`sort=recent` 或 `category=热榜`）和 `GET /api/bootstrap` 获取，不再单独暴露冗余热榜接口。
 12. `GET /api/world` 全球信源分布。事件条目只含媒体摘要字段，不含完整 `media`。
-13. `GET /api/health` 服务状态。
-14. `GET /api/stories` 事件列表。参数同信息流筛选，每项只含媒体摘要字段，不含完整 `media`。
-15. `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单。返回每条 stories 的修正前后独立来源数、建议状态、核实理由和优先复查标记，不修改数据。
-16. `GET /api/audit/sources?days=14` 信源 AI 核心相关性只读审计。返回各来源近 N 天的 AI 领域事件、核心/边缘数量、核心率和建议动作。
-17. `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge&limit=20&offset=0` 或 `GET /api/iknow/search` 语义/关键词检索 iknow 知识库。返回 `hits`、`media`、`total`、`has_more`、`truncated`；`snippet` 最多 280 字符，需要全文请读取对应路径。iknow 只保存 `/inews/knowledge/stories/<日期>.md`（按天合并的 verified/mostly 事件知识卡）和 `/inews/knowledge/digests/<日期>.md`（日报）；原始新闻、历史归档、图片视频全部保留本地。
-18. `GET /api/iknow/status` 本地媒体（文件数/字节）与知识同步状态。`/media/<local_path>` 由本地 `data/media` 文件直接提供，不经过 iknow；iknow 语义检索只用于知识发现，不能替代本地核心相关性过滤、证据独立性和事实核实规则。
+13. `GET /api/audit?kind=evidence|sources&days=14` 只读审计：`kind=evidence` 返回历史 verified 独立来源复核清单；`kind=sources` 返回信源 AI 核心相关性统计。不修改数据。
+14. `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge&limit=20&offset=0` 检索 iknow `/inews/knowledge` 知识卡和日报；返回 `hits`、`media`、`total`、`has_more`、`truncated`。`/media/<local_path>` 由本地 `data/media` 直接提供。
+15. `GET /api/health` 服务状态，同时包含本地媒体数/字节和 iknow 同步统计。
+16. `GET /api/agent/prompt` 返回本提示词。
 
 ## 媒体字段与质量
 

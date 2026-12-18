@@ -294,8 +294,7 @@ def build_digest(
               AND (s.status IN ('verified','mostly') OR s.category='开源项目')
               AND {HIDE_PURE_ARXIV}
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
-                     importance DESC, {story_rel} DESC
-            LIMIT 400""",
+                     importance DESC, {story_rel} DESC""",
             (start_iso, end_iso),
         ).fetchall()
         eligible = conn.execute(
@@ -306,8 +305,6 @@ def build_digest(
             (start_iso, end_iso),
         ).fetchone()[0]
 
-        max_total = 64 if period == "daily" else 120
-        per_topic = 12 if period == "daily" else 24
         term_domains = _keyword_domains(
             conn.execute("SELECT term,parent FROM keywords").fetchall()
         )
@@ -351,7 +348,7 @@ def build_digest(
         # first-party GitHub/Hugging Face presence bonus. This keeps the
         # compact digest from being filled by one vendor blog while allowing
         # independent GitHub/Hugging Face updates to appear when available.
-        allowed_ids: set[int] = set()
+        ordered_infos: list[dict[str, Any]] = []
         by_topic: dict[str, list[dict[str, Any]]] = {}
         for info in row_infos:
             by_topic.setdefault(info["topic"], []).append(info)
@@ -360,9 +357,9 @@ def build_digest(
             anchor_counts: Counter[str] = Counter()
             all_counts: Counter[str] = Counter()
             github_hf_picked = 0
-            chosen = 0
-            while remaining and chosen < per_topic:
+            while remaining:
                 best_i = 0
+                best_score = 0.0
                 best_key: tuple[float, int] | None = None
                 for idx, info in enumerate(remaining):
                     anchor = info["primary_source_key"] or (info["source_keys"][0] if info["source_keys"] else "")
@@ -379,8 +376,19 @@ def build_digest(
                     key = (-score, int(info["row"]["id"]))
                     if best_key is None or key < best_key:
                         best_key = key
+                        best_score = score
                         best_i = idx
                 picked = remaining.pop(best_i)
+                picked["rank_score"] = round(best_score, 2)
+                picked["primary_source_weight"] = round(
+                    source_weights.get(
+                        picked["primary_source_key"] or (
+                            picked["source_keys"][0] if picked["source_keys"] else ""
+                        ),
+                        0.5,
+                    ),
+                    3,
+                )
                 anchor = picked["primary_source_key"] or (
                     picked["source_keys"][0] if picked["source_keys"] else ""
                 )
@@ -389,20 +397,14 @@ def build_digest(
                     all_counts[key] += 1
                 if set(picked["source_keys"]) & GITHUB_HF_SOURCES:
                     github_hf_picked += 1
-                allowed_ids.add(int(picked["row"]["id"]))
-                chosen += 1
+                ordered_infos.append(picked)
         selected: list[dict[str, Any]] = []
-        info_by_id = {int(info["row"]["id"]): info for info in row_infos}
-        for r in rows:
-            if len(selected) >= max_total:
-                break
-            if int(r["id"]) not in allowed_ids:
-                continue
-            info = info_by_id[int(r["id"])]
+        for info in ordered_infos:
+            r = info["row"]
             claims = [
                 str(c["text"]) for c in conn.execute(
                     """SELECT text FROM claims WHERE story_id=? AND status='supported'
-                       ORDER BY importance DESC, id LIMIT 3""",
+                       ORDER BY importance DESC, id""",
                     (r["id"],),
                 )
             ]
@@ -416,6 +418,8 @@ def build_digest(
                 "status": r["status"],
                 "confidence": r["confidence"],
                 "importance": round(float(r["importance"] or 0), 1),
+                "rank_score": info.get("rank_score", 0.0),
+                "primary_source_weight": info.get("primary_source_weight", 0.5),
                 "source_count": r["source_count"],
                 "published_at": r["reliable_at"] or r["first_published_at"] or r["first_seen"],
                 "url": f"/story/{r['id']}",
@@ -423,7 +427,7 @@ def build_digest(
                 "source_names": _source_names(r["source_names"]),
                 "keywords": [str(k) for k in info["keywords"][:8]],
                 "claims": claims,
-                "media": media_mod.story_media(conn, int(r["id"]), max_items=12),
+                "media": media_mod.story_media(conn, int(r["id"]), max_items=0),
             })
         hot_rows = conn.execute(
             """SELECT h.* FROM hot_items h
@@ -440,7 +444,6 @@ def build_digest(
         hot_term_domains = term_domains
         hot_by_platform: dict[str, int] = {}
         hot_entries: list[dict[str, Any]] = []
-        max_hot = 18 if period == "daily" else 30
         for h in hot_rows:
             platform = str(h["platform"])
             if hot_by_platform.get(platform, 0) >= 2:
@@ -476,8 +479,6 @@ def build_digest(
                 "cover_kind": "",
                 "external": True,
             })
-            if len(hot_entries) >= max_hot:
-                break
         selected.extend(hot_entries)
         media_mod.attach_media_summaries(conn, selected)
     finally:

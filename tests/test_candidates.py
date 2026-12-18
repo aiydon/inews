@@ -167,23 +167,32 @@ def test_offline_pagination_after_global_top_400_and_legacy_digest_compact(fresh
     assert len(ai_ids) == 73
 
 
-def test_legacy_digest_still_uses_compact_caps(fresh_db):
+def test_digest_is_not_truncated_and_ranks_by_source_weight(fresh_db):
+    ids = []
     for i in range(18):
-        add_story(
-            title=f"Compact AI release {i}",
+        sid, _ = add_story(
+            title=f"Full AI release {i}",
             published_at="2026-12-16T05:00:00+00:00",
             status="verified",
             category="模型发布",
-            confidence=50 + i,
-            source_key=f"compact_source_{i}",
-            source_name=f"Compact Source {i}",
+            confidence=60,
+            source_key=f"full_source_{i}",
+            source_name=f"Full Source {i}",
         )
-    old = digest.build_digest(period="daily", date="2026-12-16")
-    ai_section = next(s for s in old["sections"] if s["topic"] == "AI")
-    assert len(ai_section["stories"]) == 12
-    assert old["story_count"] == 12
-    assert old["eligible_count"] == 18
-    assert all("id" in s and "media" in s for s in ai_section["stories"])
+        ids.append(sid)
+    conn = db.connect()
+    conn.execute("UPDATE sources SET weight=0.1 WHERE key LIKE 'full_source_%'")
+    conn.execute("UPDATE sources SET weight=1.0 WHERE key=?", ("full_source_17",))
+    conn.commit()
+    conn.close()
+    result = digest.build_digest(period="daily", date="2026-12-16")
+    ai_section = next(s for s in result["sections"] if s["topic"] == "AI")
+    assert len(ai_section["stories"]) == 18
+    assert result["story_count"] == 18
+    assert result["eligible_count"] == 18
+    assert ai_section["stories"][0]["id"] == ids[-1]
+    assert "rank_score" in ai_section["stories"][0]
+    assert all("media" in s for s in ai_section["stories"])
 
 
 def test_beijing_day_boundary_and_cross_year_default(fresh_db):

@@ -226,8 +226,7 @@ def _worker_live() -> bool:
         return False
 
 
-@app.get("/api/stories")
-def stories(
+def _stories(
     status: str | None = None,
     category: str | None = None,
     keyword: str | None = None,
@@ -404,7 +403,7 @@ def feed(
         story_limit = limit
     story_payload: dict[str, Any] = {"stories": [], "total": 0}
     if story_limit > 0:
-        story_payload = stories(
+        story_payload = _stories(
             status=status,
             category=category or None,
             keyword=keyword,
@@ -456,7 +455,6 @@ def feed(
 
 @app.get("/api/digest")
 def digest_view(
-    request: Request,
     period: str = "daily",
     date: str | None = None,
 ) -> dict[str, Any]:
@@ -484,25 +482,6 @@ def digest_candidates_view(
             date=date, topic=topic, status=status, sort=sort,
             limit=limit, offset=offset, mode=mode, relevance=relevance,
             view="list" if light else view,
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from None
-
-
-@app.get("/api/digest/date-review")
-def digest_date_review_view(
-    date: str | None = None,
-    topic: str | None = None,
-    status: str | None = "verified,mostly",
-    sort: str | None = "importance",
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    view: str | None = "full",
-) -> dict[str, Any]:
-    try:
-        return candidates.build_candidates(
-            date=date, topic=topic, status=status, sort=sort,
-            limit=limit, offset=offset, mode="date_review", view=view,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
@@ -623,16 +602,15 @@ def story_detail(sid: int) -> dict[str, Any]:
         conn.close()
 
 
-@app.get("/api/audit/evidence")
-def evidence_audit_view() -> dict[str, Any]:
-    """Read-only independent-source review list for historical stories."""
+@app.get("/api/audit")
+def audit_view(
+    kind: str = Query("evidence", pattern="^(evidence|sources)$"),
+    days: int = Query(14, ge=1, le=90),
+) -> dict[str, Any]:
+    """Read-only audit: evidence independence or source precision."""
+    if kind == "sources":
+        return source_audit.audit_sources(days=days)
     return evidence_audit.review_verified()
-
-
-@app.get("/api/audit/sources")
-def source_audit_view(days: int = Query(14, ge=1, le=90)) -> dict[str, Any]:
-    """Read-only source AI-core precision report."""
-    return source_audit.audit_sources(days=days)
 
 
 @app.get("/api/cost")
@@ -672,60 +650,6 @@ def wordcloud_view(
     limit: int = Query(60, ge=10, le=120),
 ) -> dict[str, Any]:
     return wordcloud.build_wordcloud(hours=hours, limit=limit)
-
-
-@app.get("/api/hotlists")
-def hotlists() -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        payload = _j(db.meta_get(conn, "hotlists_json", "{}"), {})
-        if not isinstance(payload, dict):
-            payload = {}
-        return {
-            "fetched_at": payload.get("fetched_at"),
-            "platforms": payload.get("platforms", []),
-        }
-    finally:
-        conn.close()
-
-
-@app.get("/api/hot-topics")
-def hot_topics() -> dict[str, Any]:
-    conn = db.connect()
-    try:
-        rows = conn.execute(
-            "SELECT id, story_id, url, raw, fetched_at FROM items WHERE source_key='aihot_hot'"
-        ).fetchall()
-        topics: list[dict[str, Any]] = []
-        for r in rows:
-            raw = _j(r["raw"], {})
-            if not isinstance(raw, dict):
-                continue
-            links = raw.get("links") or {}
-            topics.append({
-                "rank": int(raw.get("rank") or 999),
-                "id": raw.get("id") or "",
-                "story_public_id": raw.get("storyPublicId") or "",
-                "title": raw.get("title") or "",
-                "source": (raw.get("source") or {}).get("name") or "",
-                "source_count": int(raw.get("sourceCount") or 0),
-                "signal_count": int(raw.get("signalCount") or 0),
-                "participant_count": int(raw.get("participantCount") or 0),
-                "source_names": [str(x) for x in (raw.get("sourceNames") or []) if x],
-                "latest_at": raw.get("latestAt") or "",
-                "aihot_url": links.get("aihot") or r["url"],
-                "original_url": links.get("original") or "",
-                "story_url": links.get("story") or "",
-                "local_story_id": r["story_id"],
-                "fetched_at": r["fetched_at"],
-            })
-        topics.sort(key=lambda x: (x["rank"], x["title"]))
-        return {
-            "topics": topics[:10],
-            "fetched_at": max((t["fetched_at"] for t in topics), default=None),
-        }
-    finally:
-        conn.close()
 
 
 @app.get("/api/world")
@@ -840,13 +764,7 @@ def _source_quality(row: dict[str, Any], now: datetime) -> dict[str, Any]:
     }
 
 
-@app.get("/api/iknow/status")
-def iknow_status() -> dict[str, Any]:
-    return iknow_sync.status_summary()
-
-
 @app.get("/api/search")
-@app.get("/api/iknow/search")
 def semantic_search(
     q: str = Query("", description="search query"),
     mode: str = Query("hybrid", pattern="^(keyword|hybrid)$"),
@@ -925,8 +843,13 @@ def sources() -> list[dict[str, Any]]:
 def health() -> dict[str, Any]:
     conn = db.connect()
     try:
-        return {"ok": True, "time": db.now(), "worker_live": _worker_live(),
-                "budget": _budget(conn)}
+        return {
+            "ok": True,
+            "time": db.now(),
+            "worker_live": _worker_live(),
+            "budget": _budget(conn),
+            "iknow": iknow_sync.status_summary(),
+        }
     finally:
         conn.close()
 

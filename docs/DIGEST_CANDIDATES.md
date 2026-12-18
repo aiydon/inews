@@ -101,7 +101,7 @@ GET /api/digest/candidates?date=2026-12-16&topic=AI&status=verified,mostly&sort=
 ### 日期待查列表
 
 ```http
-GET /api/digest/date-review?date=2026-12-14&topic=AI&limit=50&offset=0
+GET /api/digest/candidates?date=2026-12-14&topic=AI&mode=date_review&limit=50&offset=0
 ```
 
 等价于 `GET /api/digest/candidates?...&mode=date_review`。按 `first_seen` 的北京时间自然日分组，只返回没有可信发布日期的事件。`date_status` 为 `missing`、`updated_only` 或 `fallback`，原始 `published_at` 和 `fetched_at` 保留在 `source_items` 中，不会冒充发布时间。
@@ -172,7 +172,7 @@ uv run python -m server.date_audit rollback --run <run_id>
 
 - 迁移是只增不改：新增 `items.date_status`、`items.date_source`、`items.source_updated_at`、`story_merges`、`date_backfill_audit`。
 - `db.init_db()` 可重复执行；已有 `stories.id`、事件 URL、`/api/feed`、`/api/digest` 默认字段和媒体地址保持不变。
-- 旧 `/api/digest` 默认日期仍按旧行为，默认精简上限保持原规则；新候选接口省略 `date` 时默认北京时间昨天。
+- 新候选接口省略 `date` 时默认北京时间昨天；`/api/digest` 默认日期仍按北京时间当天。精简简报不再按条数截断，主题内按 `rank_score`（重要度、来源权重、来源多样性、GitHub/Hugging Face 优先位）排序。
 - 回滚软件可用 git 回退；新增数据库列可保留不影响旧查询，若需清理先备份并使用可逆审计记录。
 - 没有新增付费模型预算；候选、日期统计、去重和排序全部复用 SQLite 现有数据。新增 Anthropic 文字公告源只走公开页面解析，不改变核查预算上限。
 
@@ -186,7 +186,7 @@ uv run ruff check server
 
 离线覆盖：
 
-- 其他领域占据全局前 400 名后，73 条 AI 事件按 50 条分页返回 50、23、0；按 10 条分页拼接 ID 顺序一致；旧简报保持精简上限。
+- 其他领域占据全局前 400 名后，73 条 AI 事件按 50 条分页返回 50、23、0；按 10 条分页拼接 ID 顺序一致；精简简报不截断事件并按权重排序。
 - 北京时间日边界、跨年默认昨天、延迟入库、缺失发布日期、仅更新时间、可靠日期与回退日期冲突。
 - 跨源重复合并与关联 ID、同厂商独立事件、同分稳定排序、无媒体、空结果、核实状态隔离、热榜独立计数。
 - `store_item` 不伪造抓取时间，已有无日期链接后续可以补全可信日期；feed 只有更新时间不会被当作发布日期。
@@ -210,7 +210,7 @@ GET /api/digest/candidates?...&limit=50&offset=50  -> count=41, total=91, has_mo
 GET /api/digest/candidates?...&limit=50&offset=100 -> count=0, total=91, has_more=false
 ```
 
-离线测试中的 400 条其他领域前置加 73 条 AI 事件场景则按 50 条返回 50、23、0，按 10 条拼接的 ID 顺序与前者一致。旧 `GET /api/digest` 不改变默认日期、字段、精简上限或媒体地址；它的日期过滤改为只接受可信发布日期，不再把抓取回退时间当成发布日。
+离线测试中的 400 条其他领域前置加 73 条 AI 事件场景则按 50 条返回 50、23、0，按 10 条拼接的 ID 顺序与前者一致。`GET /api/digest` 不再按主题或总量截断，主题内按 `rank_score` 排序；日期过滤只接受可信发布日期，不再把抓取回退时间当成发布日。
 
 ## 真实快照结果与限制
 

@@ -46,9 +46,9 @@ iknow 目录最终只保留：
 - `server/media.py`：媒体下载/校验后直接写入本地 `data/media`；`/media/{path}` 继续由本地 `FileResponse` 提供，保持兼容 URL。
 - `server/iknow_sync` 表保留同步对象、路径、hash、状态、job_id；重复同步按 hash 跳过。
 - API：
-  - `GET /api/iknow/status`：本地媒体文件数/大小、知识卡数量、iknow 同步统计。
-  - `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge` 与 `/api/iknow/search`：跨知识卡/日报的语义或关键词检索。
-  - `GET /api/audit/sources`、`/api/audit/evidence` 继续只读。
+  - `GET /api/health`：同时返回本地媒体文件数/大小、知识卡数量、iknow 同步统计。
+  - `GET /api/search?q=...&mode=hybrid&prefix=/inews/knowledge`：跨知识卡/日报的语义或关键词检索。
+  - `GET /api/audit?kind=sources|evidence&days=14`：只读来源/证据审计。
 
 ## 4. 一次清理与回滚记录
 
