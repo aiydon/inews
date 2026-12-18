@@ -202,7 +202,10 @@ def _story_base(
             source_names.append(name)
     if not source_names:
         source_names = [x for x in str(row.get("source_names") or "").split("|") if x]
+    if topic != "AI" and set(source_keys) & digest.AI_OFFICIAL_SOURCES:
+        topic = "AI"
     item_ids = sorted(int(it["id"]) for it in items if it.get("id"))
+    primary_source_weight = float((items[0].get("src_weight") if items else 0) or 0.5)
     provs = [provenance.resolve_item_provenance(it) for it in items]
     publisher_keys: list[str] = []
     publisher_names: list[str] = []
@@ -222,7 +225,8 @@ def _story_base(
         subject_title, keywords, source_keys, source_names, publisher_keys, summary
     )
     relevance_info = digest.assess_relevance(
-        title, summary, keywords, str(row.get("category") or ""), term_domains, topic
+        title, summary, keywords, str(row.get("category") or ""), term_domains, topic,
+        source_keys=source_keys,
     )
     org_key = str(profile["subject_org_key"])
     org_label = str(profile["subject_org_label"])
@@ -266,6 +270,7 @@ def _story_base(
         "publisher_label": publisher_names[0] if publisher_names else "",
         "origin_keys": origin_keys,
         "source_count": len(source_keys) or int(row.get("source_count") or 0),
+        "primary_source_weight": round(primary_source_weight, 3),
         "item_count": len(item_ids) or int(row.get("item_count") or 0),
         "item_ids": item_ids,
         "keywords": keywords[:12],
@@ -539,6 +544,7 @@ def _sort_candidates(items: list[dict[str, Any]], sort: str) -> list[dict[str, A
                 + 4.0 * supplier_counts[item.get("supplier_key") or ""]
                 + (4.0 if item.get("tutorial") else 0.0)
                 + (6.0 if item.get("tutorial") and last_tutorial else 0.0)
+                - 4.0 * float(item.get("primary_source_weight") or 0.5)
             )
             score = float(item["importance"]) - penalty
             key = (-score, item["id"])

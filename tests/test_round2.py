@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from server import candidates, config, dates, db, ingest, verify
+from server import candidates, config, dates, db, digest, ingest, source_audit, verify
 
 
 @pytest.fixture()
@@ -491,3 +491,133 @@ def test_contradictory_independent_evidence_and_raw_provenance(fresh_db):
         assert row["l"] <= 6000
     finally:
         conn.close()
+
+
+def test_ai_core_relevance_rules():
+    moto = digest.assess_relevance(
+        "泄露渲染图显示 Moto G Power 2027 延续织物质感后盖",
+        "摩托罗拉 Moto G Power 2027 渲染图, 5000 万像素主摄, 天玑 7300e 芯片",
+        ["摩托罗拉", "Moto G Power 2027", "智能手机"],
+        "产品应用",
+        {},
+        "AI",
+        source_keys=["androidauthority", "ithome"],
+    )
+    nvidia_politics = digest.assess_relevance(
+        "美商务部长 Lutnick 出席参议院听证会为黄仁勋辩护",
+        "美国商务部长在参议院银行委员会作证, 谈及英伟达股价与出口管制",
+        ["英伟达", "黄仁勋", "出口管制"],
+        "公司商业",
+        {},
+        "AI",
+        source_keys=["techcrunch_ai", "techmeme", "aihot_all"],
+    )
+    assert moto["relevance"] != "core"
+    assert nvidia_politics["relevance"] != "core"
+    assert digest.assess_relevance(
+        "谷歌报告称AI全球采用不均且年轻人领先", "AI 使用率调查", ["AI采用率"], "经济", {}, "AI"
+    )["relevance"] == "core"
+    assert digest.assess_relevance(
+        "Google Flow 推出可规划剪辑60秒多镜头视频的智能体", "", ["Google Flow"], "产品应用", {}, "AI"
+    )["relevance"] == "core"
+    assert digest.assess_relevance(
+        "Granite Switch 4.1.2 发布，用于增强前沿模型", "官方博客模型更新",
+        ["Granite Switch"], "其他", {}, "AI", source_keys=["huggingface"],
+    )["relevance"] == "core"
+    assert digest.assess_relevance(
+        "Enterprise teams now support up to 15,000 members", "",
+        ["github"], "科技", {}, "AI", source_keys=["github_changelog"],
+    )["relevance"] != "core"
+    assert digest.assess_relevance(
+        "GitHub Copilot is now generally available in Xcode", "",
+        ["GitHub Copilot"], "科技", {}, "AI", source_keys=["github_changelog"],
+    )["relevance"] == "core"
+
+
+def test_digest_excludes_non_core_ai_and_keeps_github_hf(fresh_db):
+    conn = db.connect()
+    try:
+        moto, _ = add_story(
+            conn,
+            "泄露渲染图显示 Moto G Power 2027 延续织物质感后盖",
+            category="产品应用", status="verified", confidence=70,
+            published_at="2026-12-18T04:00:00+00:00",
+            source_key="androidauthority", keywords=["摩托罗拉", "Moto G Power 2027", "智能手机"],
+            summary="摩托罗拉新机渲染图、主摄和处理器信息",
+        )
+        lutnick, _ = add_story(
+            conn,
+            "美商务部长Lutnick出席参议院听证会为黄仁勋辩护",
+            category="公司商业", status="verified", confidence=70,
+            published_at="2026-12-18T04:00:00+00:00",
+            source_key="techcrunch_ai", keywords=["英伟达", "黄仁勋", "出口管制"],
+            summary="美国商务部长在参议院就英伟达芯片出口管制作证",
+        )
+        core, _ = add_story(
+            conn,
+            "OpenAI 发布新的智能体工作流产品",
+            category="产品应用", status="verified", confidence=70,
+            published_at="2026-12-18T04:00:00+00:00",
+            source_key="openai", keywords=["OpenAI", "智能体"],
+            summary="OpenAI 发布新的 AI 智能体工作流产品",
+        )
+        github, _ = add_story(
+            conn,
+            "GitHub Copilot 新增云端智能体工作流",
+            category="产品应用", status="verified", confidence=30,
+            published_at="2026-12-18T05:00:00+00:00",
+            source_key="github_blog", keywords=["GitHub Copilot", "智能体"],
+            summary="GitHub Copilot 新增云端智能体工作流",
+        )
+        hf, _ = add_story(
+            conn,
+            "Granite Switch 4.1.2 发布",
+            category="其他", status="verified", confidence=30,
+            published_at="2026-12-18T05:00:00+00:00",
+            source_key="huggingface", keywords=["Granite Switch"],
+            summary="Hugging Face 官方博客发布模型更新",
+        )
+        for i in range(15):
+            add_story(
+                conn,
+                f"AWS SageMaker AI 发布企业智能体能力 {i}",
+                category="产品应用", status="verified", confidence=95,
+                published_at="2026-12-18T03:00:00+00:00",
+                source_key="aws_ml", keywords=["AWS", "SageMaker", "AI"],
+                summary="AWS Machine Learning 官方博客发布智能体功能",
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    result = digest.build_digest("daily", "2026-12-18")
+    ai = next((s for s in result["sections"] if s["topic"] == "AI"), {"stories": []})
+    ids = {int(s["id"]) for s in ai["stories"]}
+    assert moto not in ids
+    assert lutnick not in ids
+    assert core in ids
+    assert github in ids
+    assert hf in ids
+    sources = [" ".join(s.get("source_names", [])) for s in ai["stories"]]
+    assert any("GitHub" in x for x in sources)
+    assert any("Hugging Face" in x for x in sources)
+
+
+def test_source_audit_is_read_only(fresh_db):
+    conn = db.connect()
+    try:
+        add_story(conn, "AI 核心模型发布", source_key="huggingface", category="模型发布", keywords=["AI"])
+        add_story(
+            conn, "Moto G Power 2027 手机渲染图", source_key="android_general",
+            category="产品应用", keywords=["手机"], summary="普通手机硬件泄露",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    report = source_audit.audit_sources(days=14)
+    assert report["read_only"] is True
+    rows = {r["key"]: r for r in report["sources"]}
+    assert rows["huggingface"]["suggested_action"] == "official_keep"
+    assert rows["android_general"]["ai_core_rate"] < 0.65
+    assert rows["android_general"]["suggested_action"] in {
+        "downgrade", "other_topic_keep", "insufficient_ai_sample",
+    }

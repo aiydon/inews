@@ -5,7 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import cluster, db, ingest, llm, provenance
+from . import cluster, db, digest, ingest, llm, provenance
 
 SYSTEM = """你是「inews」的事实核查编辑。你的唯一信息来源是用户提供的 source 列表。
 硬性规则：
@@ -88,6 +88,21 @@ def _has_solo_official(conn, sid: int) -> bool:
     return row is not None
 
 
+def _story_source_keys(conn, sid: int) -> set[str]:
+    return {
+        str(r["source_key"]) for r in conn.execute(
+            "SELECT DISTINCT source_key FROM items WHERE story_id=?", (sid,)
+        )
+    }
+
+
+def _story_core_ai(row: dict[str, Any]) -> bool:
+    title = str(row.get("title_zh") or row.get("title") or "")
+    summary = str(row.get("summary_zh") or row.get("summary") or "")
+    category = str(row.get("category") or "")
+    return digest.assess_relevance(title, summary, [], category, None, "AI")["relevance"] == "core"
+
+
 def _potential_independent_sources(conn, sid: int) -> int:
     rows = conn.execute(
         """SELECT i.*, s.name source_name, s.is_primary src_primary
@@ -117,7 +132,11 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
         rows = conn.execute(
             f"""SELECT s.*,
                  (SELECT COUNT(*) FROM items i WHERE i.story_id=s.id) n,
-                 (SELECT COUNT(*) FROM repo_checks r WHERE r.story_id=s.id) repos
+                 (SELECT COUNT(*) FROM repo_checks r WHERE r.story_id=s.id) repos,
+                 CASE WHEN EXISTS (
+                     SELECT 1 FROM items i WHERE i.story_id=s.id
+                       AND i.source_key IN ('github_blog','github_changelog','huggingface')
+                 ) THEN 1 ELSE 0 END priority_first_party
                FROM stories s
                WHERE s.updated_at>=?
                  AND (s.verified_at IS NULL OR s.verified_at<?)
@@ -125,6 +144,10 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
                    s.source_count>=2 OR EXISTS (
                      SELECT 1 FROM items i JOIN sources src ON src.key=i.source_key
                      WHERE i.story_id=s.id AND src.key IN ({official_marks})
+                   )
+                   OR EXISTS (
+                     SELECT 1 FROM items i
+                     WHERE i.story_id=s.id AND i.source_key IN ('github_blog','github_changelog')
                    )
                  )
                ORDER BY CASE WHEN s.verified_at IS NULL THEN 0 ELSE 1 END,
@@ -151,21 +174,40 @@ def choose_stories(limit: int) -> list[dict[str, Any]]:
             ).fetchone() is None
             if pure_github and (r["source_count"] or 0) < 2:
                 continue
-            solo_official = _has_solo_official(conn, r["id"])
-            # A solo official post can verify its own announcement. Solo
-            # media/repository items still cannot satisfy the cross-source rule, so they are skipped.
+            key_set = _story_source_keys(conn, r["id"])
+            github_official_core = bool(key_set & {"github_blog", "github_changelog"}) and _story_core_ai(dict(r))
+            solo_official = _has_solo_official(conn, r["id"]) or github_official_core
+            # A solo official post can verify its own announcement. Generic
+            # GitHub product changelog posts still need AI relevance or a
+            # second independent source so verification budget is not spent on
+            # billing/security housekeeping.
             if (r["source_count"] or 0) < 2 and not solo_official:
                 continue
             if not solo_official and _potential_independent_sources(conn, r["id"]) < 2:
                 continue
             if r["status"] == "unverified" or (r["n"] >= 2 and not verified_at):
-                out.append(dict(r))
+                item = dict(r)
+                item["priority_first_party"] = 1 if (
+                    "huggingface" in key_set or github_official_core
+                ) else 0
+                out.append(item)
         out.sort(key=lambda s: (
             0 if not s.get("verified_at") else 1,
             -min(3, s["source_count"] or 0),
             -(s["heat"] or 0),
             s["id"],
         ))
+        priority = [s for s in out if int(s.get("priority_first_party") or 0) == 1]
+        if priority:
+            priority_ids = {s["id"] for s in priority}
+            selected_priority = priority[: min(2, limit)]
+            rest = [s for s in out if s["id"] not in priority_ids]
+            result = [*selected_priority, *rest[: max(0, limit - len(selected_priority))]]
+            if len(result) < limit:
+                used = {s["id"] for s in result}
+                result.extend(s for s in priority[2:] if s["id"] not in used)
+                result = result[:limit]
+            return result
         return out[:limit]
     finally:
         conn.close()

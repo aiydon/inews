@@ -18,6 +18,7 @@ from . import (
     evidence_audit,
     geo,
     provenance,
+    source_audit,
     verify,
     wordcloud,
 )
@@ -624,6 +625,12 @@ def story_detail(sid: int) -> dict[str, Any]:
 def evidence_audit_view() -> dict[str, Any]:
     """Read-only independent-source review list for historical stories."""
     return evidence_audit.review_verified()
+
+
+@app.get("/api/audit/sources")
+def source_audit_view(days: int = Query(14, ge=1, le=90)) -> dict[str, Any]:
+    """Read-only source AI-core precision report."""
+    return source_audit.audit_sources(days=days)
 
 
 @app.get("/api/cost")

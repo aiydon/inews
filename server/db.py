@@ -544,7 +544,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "aihot", "name": "AIHOT · 精选", "kind": "rss",
         "url": "https://aihot.news/feed.xml",
-        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.65,
+        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.85,
         "max_items": 50,
     },
     {
@@ -639,7 +639,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "ithome", "name": "IT之家", "kind": "rss", "url": "https://www.ithome.com/rss/",
-        "home": "https://www.ithome.com", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
+        "home": "https://www.ithome.com", "lang": "zh", "is_primary": 0, "weight": 0.45, "filter": 1,
     },
     {
         "key": "wired_ai", "name": "WIRED · AI", "kind": "rss", "url": "https://www.wired.com/feed/tag/ai/latest/rss",
@@ -647,11 +647,11 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "cnbc_tech", "name": "CNBC · Tech", "kind": "rss", "url": "https://www.cnbc.com/id/19854910/device/rss/rss.html",
-        "home": "https://www.cnbc.com/technology/", "lang": "en", "is_primary": 0, "weight": 0.7, "filter": 1,
+        "home": "https://www.cnbc.com/technology/", "lang": "en", "is_primary": 0, "weight": 0.55, "filter": 1,
     },
     {
         "key": "leiphone", "name": "雷锋网", "kind": "rss", "url": "https://www.leiphone.com/feed",
-        "home": "https://www.leiphone.com", "lang": "zh", "is_primary": 0, "weight": 0.6, "filter": 1,
+        "home": "https://www.leiphone.com", "lang": "zh", "is_primary": 0, "weight": 0.5, "filter": 1,
     },
     {
         "key": "infoq", "name": "InfoQ 中文", "kind": "rss", "url": "https://www.infoq.cn/feed",
@@ -672,7 +672,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "techcrunch_ai", "name": "TechCrunch · AI", "kind": "rss",
         "url": "https://techcrunch.com/feed/", "home": "https://techcrunch.com/category/artificial-intelligence/",
-        "lang": "en", "is_primary": 0, "weight": 0.7, "filter": 1,
+        "lang": "en", "is_primary": 0, "weight": 0.62, "filter": 1,
     },
     {
         "key": "ieee_ai", "name": "IEEE Spectrum · AI", "kind": "rss",
@@ -711,7 +711,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "androidauthority", "name": "Android Authority", "kind": "rss",
         "url": "https://www.androidauthority.com/feed/",
         "home": "https://www.androidauthority.com/", "lang": "en", "is_primary": 0,
-        "weight": 0.65, "topic": "科技", "max_items": 10,
+        "weight": 0.5, "topic": "科技", "max_items": 10,
     },
     {
         "key": "macrumors", "name": "MacRumors", "kind": "rss",
@@ -750,7 +750,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "tmtpost", "name": "钛媒体", "kind": "rss", "url": "https://www.tmtpost.com/rss.xml",
-        "home": "https://www.tmtpost.com", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
+        "home": "https://www.tmtpost.com", "lang": "zh", "is_primary": 0, "weight": 0.45, "filter": 1,
     },
     {
         "key": "ifanr", "name": "爱范儿", "kind": "rss", "url": "https://www.ifanr.com/feed",
@@ -858,19 +858,19 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "chinanews_china", "name": "中国新闻网 · 国内", "kind": "rss",
         "url": "https://www.chinanews.com.cn/rss/china.xml",
         "home": "https://www.chinanews.com.cn/china/", "lang": "zh", "is_primary": 0,
-        "weight": 0.65, "topic": "社会", "max_items": 12,
+        "weight": 0.5, "topic": "社会", "max_items": 12,
     },
     {
         "key": "chinanews_world", "name": "中国新闻网 · 国际", "kind": "rss",
         "url": "https://www.chinanews.com.cn/rss/world.xml",
         "home": "https://www.chinanews.com.cn/world/", "lang": "zh", "is_primary": 0,
-        "weight": 0.65, "topic": "政治", "max_items": 12,
+        "weight": 0.5, "topic": "政治", "max_items": 12,
     },
     {
         "key": "chinanews_finance", "name": "中国新闻网 · 财经", "kind": "rss",
         "url": "https://www.chinanews.com.cn/rss/finance.xml",
         "home": "https://www.chinanews.com.cn/cj/", "lang": "zh", "is_primary": 0,
-        "weight": 0.65, "topic": "财经", "max_items": 12,
+        "weight": 0.55, "topic": "财经", "max_items": 12,
     },
     {
         "key": "chinanews_culture", "name": "中国新闻网 · 文化", "kind": "rss",
@@ -888,7 +888,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "techmeme", "name": "Techmeme", "kind": "rss",
         "url": "https://www.techmeme.com/feed.xml",
         "home": "https://www.techmeme.com/", "lang": "en", "is_primary": 0,
-        "weight": 0.65, "topic": "科技", "max_items": 15,
+        "weight": 0.5, "topic": "科技", "max_items": 15,
     },
     {
         "key": "zhihu_rss_hot", "name": "知乎热榜", "kind": "rss",
@@ -930,37 +930,37 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "gnews_shandong", "name": "地区观察 · 山东/济南", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E6%B5%8E%E5%8D%97%20OR%20%E5%B1%B1%E4%B8%9C%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12,
     },
     {
         "key": "gnews_beijing", "name": "地区观察 · 北京", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E5%8C%97%E4%BA%AC%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12,
     },
     {
         "key": "gnews_shanghai", "name": "地区观察 · 上海", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E4%B8%8A%E6%B5%B7%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12,
     },
     {
         "key": "gnews_south", "name": "地区观察 · 广东/广州/深圳", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E5%B9%BF%E4%B8%9C%20OR%20%E5%B9%BF%E5%B7%9E%20OR%20%E6%B7%B1%E5%9C%B3%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12,
     },
     {
         "key": "gnews_central", "name": "地区观察 · 湖北/武汉/吉林/长春", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E6%B9%96%E5%8C%97%20OR%20%E6%AD%A6%E6%B1%89%20OR%20%E5%90%89%E6%9E%97%20OR%20%E9%95%BF%E6%98%A5%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "区域", "max_items": 15,
+        "weight": 0.42, "topic": "区域", "max_items": 15,
     },
     {
         "key": "thepaper", "name": "澎湃新闻", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/thepaper/channel/25950",
         "home": "https://www.thepaper.cn/", "lang": "zh", "is_primary": 0,
-        "weight": 0.65, "topic": "其他", "max_items": 15,
+        "weight": 0.5, "topic": "其他", "max_items": 15,
     },
     {
         "key": "sustech_news", "name": "南方科技大学新闻网", "kind": "html_links",
@@ -978,7 +978,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "kr36", "name": "36氪", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/36kr/newsflashes",
         "home": "https://36kr.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.6, "topic": "其他", "max_items": 20,
+        "weight": 0.45, "topic": "其他", "max_items": 20,
     },
     {
         "key": "guancha", "name": "观察者网", "kind": "rss",

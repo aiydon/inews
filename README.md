@@ -173,6 +173,8 @@ scripts/          start / stop / status
 - `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周精简简报（保留旧默认日期和字段；按可信发布日期、领域归类、关键声明、来源、媒体数组，含 GitHub 项目与热榜；每个事件的 `media` 最多 12 项）
 - `GET /api/digest/candidates?date=YYYY-MM-DD&topic=AI&status=verified,mostly&sort=diverse&limit=50&offset=0` 完整选题候选池。默认日期为北京时间昨天，完整窗口内先领域判断、核心/边缘相关性过滤、日期可信度过滤、同状态去重、跨标题同公告可逆分组、状态统计，再排序分页；返回 `snapshot_version`、`total`、`total_before_pagination`、`count`、`has_more`、事件列表和分阶段 `stats`。支持 `relevance=core|edge|all`、`view=list`/`light=1`。日期待查用 `mode=date_review` 或 `GET /api/digest/date-review` 按首次发现日读取。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md) 和 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
 - `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单（修正前后独立来源数、建议状态、原因和优先复查标记，不修改数据）
+- `GET /api/audit/sources?days=14` 信源 AI 核心相关性只读审计（核心/边缘数量、核心率和建议动作）
+- AI 简报只保留核心 AI 事件：普通消费电子、政治人物听证、仅含通用 AI 标签/摘要背景提及不会进入 AI 分组；边缘事件保留在候选 `relevance=edge|all`。GitHub Copilot 与 Hugging Face 官方 AI 更新有核查队列和简报展示优先位。详见 [docs/AI_DAILY_QUALITY.md](docs/AI_DAILY_QUALITY.md)。
 - `GET /api/agent/prompt` 返回完整 agent 提示词，包含全部数据接口、日期可信度、候选分页和输出规范
 - `GET /api/stories?status=&window=&category=&q=&keyword=&country=&min_confidence=&min_importance=` 事件列表（支持可信度/重要度阈值；每项带 `media_count/video_count/cover_url/cover_kind` 摘要，不含完整 `media`）
 - `GET /api/world` 全球国家分布、信源清单、多国共同报道（总览使用；事件条目带媒体摘要字段）

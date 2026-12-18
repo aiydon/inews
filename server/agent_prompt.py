@@ -13,7 +13,7 @@ Base URL: `{base}`
 
 1. `GET /api/feed` 统一信息流。参数 `status category keyword country q window sort min_importance min_confidence limit offset`。返回事件和热榜条目，字段含 `kind title summary category status confidence importance published_at url source_names`。事件条目及其嵌套 `story` 带媒体摘要字段 `media_count`、`video_count`、`cover_url`、`cover_kind`，不含完整 `media`；热榜条目也带这四个字段，值为 0 或空字符串。
 2. `GET /api/stories/事件编号` 事件详情。返回声明、证据引文（含原文/渠道/出版机构/独立支持标记）、聚合来源 `source_items`、`member_ids`/`merged_story_ids`、`verification_reason`、`evaluated_status`、`verification_review_required`、`snapshot_version`、仓库核查和完整本地媒体列表 `media`（最多 24 项）。`source_items` 区分 `url`/`raw_url` 可点击渠道链接、`canonical_url` 页面地址、`original_url` 原文地址、`aggregate_url` 聚合页和 `publisher_key`。媒体项含 `source_item_id`、`source_url`、`source_channel_url`、`source_original_url`。
-3. `GET /api/digest` 每日或每周精简简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。旧接口默认日期、字段和精简上限保持兼容，返回按主题分组的 `sections`，每个事件包含 `claims`、来源、关键词和 `media`，`media` 最多 12 项。下游日报请优先使用候选池而不是从精简简报截取。
+3. `GET /api/digest` 每日或每周精简简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。旧接口默认日期、字段和精简上限保持兼容，返回按主题分组的 `sections`，每个事件包含 `claims`、来源、关键词和 `media`，`media` 最多 12 项。AI 分组只保留核心 AI 相关性事件，并在同主题内按来源权重和机构多样性排序，GitHub/Hugging Face 官方更新保留展示优先位。下游日报请优先使用候选池而不是从精简简报截取。
 4. `GET /api/digest/candidates` 完整选题候选池。参数 `date topic status sort limit offset mode relevance view light`。`date` 按 Asia/Shanghai 自然日，省略时默认昨天；`status` 默认 `verified,mostly`；`sort` 默认 `importance`，可选 `diverse`；`mode` 默认 `published`，可选 `date_review`；`topic=AI` 时 `relevance` 默认 `core`，可选 `edge` 或 `all` 查看边缘/全部 AI 领域事件；`view=list` 或 `light=1` 只返回标题、短摘要、核心依据、状态、日期、原文和媒体计数。顶层返回 `snapshot_version`/`data_version`、日期窗口、总数、页码、`has_more` 和分阶段 `stats`。每条包含 `id`、`title`、`summary`、`category`、`topic`、`relevance`、`status`、`evaluated_status`、`confidence`、`importance`、`published_at`、`date_basis`、`date_status`、`source_count`、`independent_source_count`、`source_items`、`claims`、`claim_state`、`subject_org_key`/`supplier_key`/`product_key`/`publisher_key`、`related_ids`/`conflict_ids`/`member_ids`、媒体摘要和详情入口。`date_source`、`date_reliable`、`url`、`primary_url`、`source_names`、`source_items`、`claims`、`item_ids`、`related_ids`、`media_count`、`video_count`、`cover_url`、`cover_kind`。完整媒体仍需调用事件详情。`stats` 包含 `units`、`filter_order`、`raw_items_window`、`events_before_dedupe`、`events_after_dedupe`、`dedupe_before`、`dedupe_after`、`status_counts_pool`、`status_counts_filtered`、`date_review`、`hot_items_window`、`hot_topic_count`、`top12_max_org_share` 和 `query_ms`。
 5. `GET /api/digest/date-review` 日期待查列表。参数同候选接口，但 `mode` 固定为 `date_review`，按首次发现时间 `first_seen` 的北京时间自然日分组，只返回没有可信发布日期的故事；`date_status` 为 `missing`、`updated_only` 或 `fallback`，原 `published_at`、`fetched_at`、`source_updated_at`、`date_precision` 保留在 `source_items` 中，不冒充发布时间。
 6. `GET /api/wordcloud` 近期热词。参数 `hours=1|6|24|168`。
@@ -26,6 +26,7 @@ Base URL: `{base}`
 13. `GET /api/health` 服务状态。
 14. `GET /api/stories` 事件列表。参数同信息流筛选，每项只含媒体摘要字段，不含完整 `media`。
 15. `GET /api/audit/evidence` 历史 verified 独立来源只读复核清单。返回每条 stories 的修正前后独立来源数、建议状态、核实理由和优先复查标记，不修改数据。
+16. `GET /api/audit/sources?days=14` 信源 AI 核心相关性只读审计。返回各来源近 N 天的 AI 领域事件、核心/边缘数量、核心率和建议动作。
 
 ## 媒体字段与质量
 
@@ -40,7 +41,7 @@ Base URL: `{base}`
 - 日期待查列表按首次发现时间分日,保留原始来源记录和 `source_items` 中的 `published_at`、`fetched_at`、`source_updated_at`、`date_source`。
 - 默认候选只返回 `verified` 和 `mostly`,不混入 `disputed`、`unverified` 或热榜;可用 `status` 参数显式筛选其他核实状态,热榜数量单列在 `stats.hot_items_window`。
 - `source_count` 保留为采集渠道数;`independent_source_count` 是满足引文核对、实际支持且原文/出版机构不重复的独立来源数。`origin_key` 相同、转载/翻译/镜像、同一出版机构不同渠道只算 1;官方自述标 `verification_kind=official_self_report`,有独立机构验证时标 `independent_verification`。同标题跨状态记录不会互相吸收置信度或证据,冲突成员在 `conflict_ids` 中,请求 `status=disputed` 可单独取回。
-- `topic=AI` 默认只返回 `relevance=core`;标题或 AI 类别命中为核心,仅由通用 AI 标签、摘要背景或偶然提及构成的事件属于 `edge`,用 `relevance=all` 或 `edge` 查看。`sort=importance` 按重要度降序、稳定 ID 升序;`sort=diverse` 在完整候选集上对同一主体机构、原始出版机构、产品、供应商和连续教程软性降权,不会删除同厂商独立事件。统计同时报告 `top12_max_org_share`、`top12_max_publisher_share`、`top12_max_supplier_share`、独立事件数和题材分布。
+- `topic=AI` 默认只返回 `relevance=core`;标题明确命中 AI 术语、严格的模型发布/开源类别或专用一手 AI 来源为核心,仅由通用 AI 标签、摘要背景、普通产品应用类别或偶然提及构成的事件属于 `edge`,用 `relevance=all` 或 `edge` 查看。精简简报的 AI 分组使用同一核心规则。`sort=importance` 按重要度降序、稳定 ID 升序;`sort=diverse` 在完整候选集上对同一主体机构、原始出版机构、产品、供应商和连续教程软性降权,不会删除同厂商独立事件。统计同时报告 `top12_max_org_share`、`top12_max_publisher_share`、`top12_max_supplier_share`、独立事件数和题材分布。
 - 候选分页需携带 `snapshot_version`(同义 `data_version`):后台写入改变该版本时提示重读,不要用 `generated_at` 当数据版本。
 
 ## 使用方式

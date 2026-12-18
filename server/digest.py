@@ -26,6 +26,30 @@ AI_TERMS = (
     "openai", "anthropic", "deepseek", "gemini", "claude", "deepmind",
     "agi", "gpt", "copilot", "codex", "nvidia", "英伟达", "算力",
 )
+# Terms that indicate the story itself is about AI/ML products, models, or
+# research. Company names such as Nvidia and broad tech terms are intentionally
+# not enough: a political scandal about Jensen Huang's testimony is adjacent
+# industry news, not core AI news for an AI daily brief.
+CORE_AI_TERMS = (
+    "人工智能", "大模型", "多模态", "智能体", "具身智能", "大语言模型",
+    "生成式", "机器学习", "深度学习", "神经网络", "模型发布", "ai", "llm",
+    "openai", "anthropic", "deepseek", "gemini", "claude", "deepmind",
+    "agi", "gpt", "copilot", "codex", "chatgpt", "sora", "llama", "qwen",
+    "kimi", "minimax", "hugging face", "huggingface", "mistral", "grok",
+    "推理模型", "开源模型",
+)
+STRICT_AI_CATEGORIES = {"模型发布", "开源项目"}
+# Dedicated first-party AI product/research blogs. Broad technology desks and
+# aggregators are excluded; their items still pass when the title/summary
+# explicitly carries a core AI term.
+AI_OFFICIAL_SOURCES = {
+    "openai", "anthropic_news", "google_ai", "deepmind", "msr", "apple_ml",
+    "nvidia_blog", "aws_ml", "huggingface", "kimi_blog", "minimax_blog",
+    "deepseek_updates", "qwen_blog", "seed_blog", "runway_dev",
+    "cursor_changelog", "gemini_api_changelog", "zcode_changelog",
+    "siliconflow_updates",
+}
+GITHUB_HF_SOURCES = {"github", "github_blog", "github_changelog", "huggingface"}
 FINANCE_TERMS = (
     "财经", "金融", "量化投资", "量化交易", "量化私募", "量化金融", "量化研究",
     "量化策略", "因子投资", "统计套利", "高频交易", "算法交易", "对冲基金",
@@ -179,6 +203,7 @@ def assess_relevance(
     category: str,
     term_domains: dict[str, str] | None,
     topic: str,
+    source_keys: list[str] | None = None,
 ) -> dict[str, Any]:
     """Return core/edge relevance with explicit hit reasons.
 
@@ -193,19 +218,27 @@ def assess_relevance(
     if topic != "AI":
         return {"relevance": "core", "reasons": [f"topic:{topic}"]}
     reasons: list[str] = []
-    if cat in AI_CATEGORIES:
-        reasons.append(f"category:{cat}")
-    if _has_term(title_text, AI_TERMS):
-        reasons.append("title_ai_term")
-    if "AI" in keyword_domains:
-        reasons.append("ai_domain_keyword")
+    core_reasons: list[str] = []
+    sources = {str(s) for s in (source_keys or []) if s}
+    if cat in STRICT_AI_CATEGORIES:
+        core_reasons.append(f"category:{cat}")
+    if _has_term(title_text, CORE_AI_TERMS):
+        core_reasons.append("title_ai_term")
+    if sources & AI_OFFICIAL_SOURCES:
+        core_reasons.append("official_ai_source")
+    # Broad "产品应用", background mentions and a company watchlist tag are
+    # kept as edge candidates, not silently promoted to the default AI brief.
+    if cat in AI_CATEGORIES and not core_reasons:
+        reasons.append(f"broad_category:{cat}")
     if _has_term(summary_text, AI_TERMS):
         reasons.append("summary_ai_term")
+    if "AI" in keyword_domains:
+        reasons.append("ai_domain_keyword")
     if any(str(k).casefold() in {t.casefold() for t in AI_TERMS} for k in values):
         reasons.append("generic_ai_tag")
+    if core_reasons:
+        return {"relevance": "core", "reasons": [*core_reasons, *reasons]}
     if reasons:
-        if "category:" in " ".join(reasons) or "title_ai_term" in reasons:
-            return {"relevance": "core", "reasons": reasons}
         return {"relevance": "edge", "reasons": reasons}
     return {"relevance": "none", "reasons": []}
 
@@ -245,7 +278,16 @@ def build_digest(
                     WHERE i.story_id=s.id
                     GROUP BY src.name
                     ORDER BY ip DESC, w DESC, latest DESC, src.name
-                )) AS source_names
+                )) AS source_names,
+                (SELECT group_concat(sk,'|') FROM (
+                    SELECT DISTINCT i.source_key sk FROM items i
+                    WHERE i.story_id=s.id ORDER BY i.source_key
+                )) AS source_keys,
+                COALESCE((
+                    SELECT i.source_key FROM items i JOIN sources src ON src.key=i.source_key
+                    WHERE i.story_id=s.id
+                    ORDER BY src.is_primary DESC, src.weight DESC, i.id DESC LIMIT 1
+                ), '') AS primary_source_key
             FROM stories s
             WHERE {story_rel}>=?
               AND {story_rel}<?
@@ -269,19 +311,94 @@ def build_digest(
         term_domains = _keyword_domains(
             conn.execute("SELECT term,parent FROM keywords").fetchall()
         )
-        selected: list[dict[str, Any]] = []
-        topic_counts: dict[str, int] = {}
+        source_weights = {
+            str(x["key"]): float(x["weight"] or 0.5)
+            for x in conn.execute("SELECT key,weight FROM sources")
+        }
+        row_infos: list[dict[str, Any]] = []
         for r in rows:
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
                 keywords = []
             title = str(r["title_zh"] or r["title"] or "")
             summary = str(r["summary_zh"] or r["summary"] or "")
+            source_keys = [x for x in str(r["source_keys"] or "").split("|") if x]
             topic = _domain_for(
                 title, summary, keywords, str(r["category"] or ""), term_domains
             )
-            if topic_counts.get(topic, 0) >= per_topic:
+            if topic != "AI" and set(source_keys) & AI_OFFICIAL_SOURCES:
+                topic = "AI"
+            relevance = {"relevance": "core", "reasons": []}
+            if topic == "AI":
+                relevance = assess_relevance(
+                    title, summary, keywords, str(r["category"] or ""), term_domains, topic,
+                    source_keys=source_keys,
+                )
+                if relevance["relevance"] != "core":
+                    continue
+            row_infos.append({
+                "row": r,
+                "keywords": keywords,
+                "title": title,
+                "summary": summary,
+                "topic": topic,
+                "relevance": relevance,
+                "source_keys": source_keys,
+                "primary_source_key": str(r["primary_source_key"] or ""),
+                "importance": float(r["importance"] or 0),
+            })
+        # Rank within each topic with soft source diversity and a small
+        # first-party GitHub/Hugging Face presence bonus. This keeps the
+        # compact digest from being filled by one vendor blog while allowing
+        # independent GitHub/Hugging Face updates to appear when available.
+        allowed_ids: set[int] = set()
+        by_topic: dict[str, list[dict[str, Any]]] = {}
+        for info in row_infos:
+            by_topic.setdefault(info["topic"], []).append(info)
+        for topic, infos in by_topic.items():
+            remaining = list(infos)
+            anchor_counts: Counter[str] = Counter()
+            all_counts: Counter[str] = Counter()
+            github_hf_picked = 0
+            chosen = 0
+            while remaining and chosen < per_topic:
+                best_i = 0
+                best_key: tuple[float, int] | None = None
+                for idx, info in enumerate(remaining):
+                    anchor = info["primary_source_key"] or (info["source_keys"][0] if info["source_keys"] else "")
+                    keys_unique = set(info["source_keys"])
+                    score = (
+                        info["importance"]
+                        - 6.0 * anchor_counts[anchor]
+                        - 1.5 * sum(all_counts[k] for k in keys_unique)
+                        + 10.0 * source_weights.get(anchor, 0.5)
+                    )
+                    is_github_hf = bool(keys_unique & GITHUB_HF_SOURCES)
+                    if topic == "AI" and is_github_hf:
+                        score += 8.0 if github_hf_picked == 0 else 4.0
+                    key = (-score, int(info["row"]["id"]))
+                    if best_key is None or key < best_key:
+                        best_key = key
+                        best_i = idx
+                picked = remaining.pop(best_i)
+                anchor = picked["primary_source_key"] or (
+                    picked["source_keys"][0] if picked["source_keys"] else ""
+                )
+                anchor_counts[anchor] += 1
+                for key in set(picked["source_keys"]):
+                    all_counts[key] += 1
+                if set(picked["source_keys"]) & GITHUB_HF_SOURCES:
+                    github_hf_picked += 1
+                allowed_ids.add(int(picked["row"]["id"]))
+                chosen += 1
+        selected: list[dict[str, Any]] = []
+        info_by_id = {int(info["row"]["id"]): info for info in row_infos}
+        for r in rows:
+            if len(selected) >= max_total:
+                break
+            if int(r["id"]) not in allowed_ids:
                 continue
+            info = info_by_id[int(r["id"])]
             claims = [
                 str(c["text"]) for c in conn.execute(
                     """SELECT text FROM claims WHERE story_id=? AND status='supported'
@@ -291,10 +408,10 @@ def build_digest(
             ]
             selected.append({
                 "id": r["id"],
-                "title": title,
-                "summary": summary,
-                "topic": topic,
-                "domain": topic,
+                "title": info["title"],
+                "summary": info["summary"],
+                "topic": info["topic"],
+                "domain": info["topic"],
                 "category": str(r["category"] or ""),
                 "status": r["status"],
                 "confidence": r["confidence"],
@@ -304,13 +421,10 @@ def build_digest(
                 "url": f"/story/{r['id']}",
                 "primary_url": r["primary_url"] or "",
                 "source_names": _source_names(r["source_names"]),
-                "keywords": [str(k) for k in keywords[:8]],
+                "keywords": [str(k) for k in info["keywords"][:8]],
                 "claims": claims,
                 "media": media_mod.story_media(conn, int(r["id"]), max_items=12),
             })
-            topic_counts[topic] = topic_counts.get(topic, 0) + 1
-            if len(selected) >= max_total:
-                break
         hot_rows = conn.execute(
             """SELECT h.* FROM hot_items h
                JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
@@ -334,6 +448,10 @@ def build_digest(
             hot_by_platform[platform] = hot_by_platform.get(platform, 0) + 1
             title = str(h["title"] or "")
             domain = _domain_for_title(title, hot_term_domains)
+            if domain == "AI":
+                hot_rel = assess_relevance(title, "", [], "", hot_term_domains, "AI")
+                if hot_rel["relevance"] != "core":
+                    continue
             hot_entries.append({
                 "id": 1_000_000_000 + int(h["id"]),
                 "title": title,
