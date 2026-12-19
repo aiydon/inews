@@ -569,11 +569,11 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
 SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "qbitai", "name": "量子位", "kind": "rss", "url": "https://www.qbitai.com/feed",
-        "home": "https://www.qbitai.com", "lang": "zh", "is_primary": 0, "weight": 0.8,
+        "home": "https://www.qbitai.com", "lang": "zh", "is_primary": 0, "weight": 0.85,
     },
     {
         "key": "aiera", "name": "新智元", "kind": "rss", "url": "https://aiera.com.cn/feed/",
-        "home": "https://aiera.com.cn/", "lang": "zh", "is_primary": 0, "weight": 0.75,
+        "home": "https://aiera.com.cn/", "lang": "zh", "is_primary": 0, "weight": 0.8,
         "topic": "AI", "max_items": 30,
     },
     {
@@ -590,7 +590,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "aihot_all", "name": "AIHOT · 全部动态", "kind": "aihot_items",
         "url": "https://aihot.news/api/v1/items?mode=all&window=24h&limit=100&by=published",
-        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.6,
+        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.68,
         "max_items": 100,
     },
     {
@@ -631,8 +631,8 @@ SEED_SOURCES: list[dict[str, Any]] = [
  {
  "key": "cursor_changelog", "name": "Cursor Changelog", "kind": "rss",
  "url": "https://cursor.com/changelog/rss.xml",
- "home": "https://cursor.com/changelog", "lang": "en", "is_primary": 1,
- "weight": 0.7, "topic": "AI", "max_items": 30,
+        "home": "https://cursor.com/changelog", "lang": "en", "is_primary": 1,
+        "weight": 0.55, "topic": "AI", "max_items": 30,
  },
  {
  "key": "seed_blog", "name": "字节跳动 Seed 博客", "kind": "html_links",
@@ -679,7 +679,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "ithome", "name": "IT之家", "kind": "rss", "url": "https://www.ithome.com/rss/",
-        "home": "https://www.ithome.com", "lang": "zh", "is_primary": 0, "weight": 0.45, "filter": 1,
+        "home": "https://www.ithome.com", "lang": "zh", "is_primary": 0, "weight": 0.35, "filter": 1,
     },
     {
         "key": "wired_ai", "name": "WIRED · AI", "kind": "rss", "url": "https://www.wired.com/feed/tag/ai/latest/rss",
@@ -687,19 +687,19 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "cnbc_tech", "name": "CNBC · Tech", "kind": "rss", "url": "https://www.cnbc.com/id/19854910/device/rss/rss.html",
-        "home": "https://www.cnbc.com/technology/", "lang": "en", "is_primary": 0, "weight": 0.55, "filter": 1,
+        "home": "https://www.cnbc.com/technology/", "lang": "en", "is_primary": 0, "weight": 0.42, "filter": 1,
     },
     {
         "key": "leiphone", "name": "雷锋网", "kind": "rss", "url": "https://www.leiphone.com/feed",
-        "home": "https://www.leiphone.com", "lang": "zh", "is_primary": 0, "weight": 0.5, "filter": 1,
+        "home": "https://www.leiphone.com", "lang": "zh", "is_primary": 0, "weight": 0.38, "filter": 1,
     },
     {
         "key": "infoq", "name": "InfoQ 中文", "kind": "rss", "url": "https://www.infoq.cn/feed",
-        "home": "https://www.infoq.cn", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
+        "home": "https://www.infoq.cn", "lang": "zh", "is_primary": 0, "weight": 0.62, "filter": 1,
     },
     {
         "key": "hn", "name": "Hacker News", "kind": "hackernews", "url": "",
-        "home": "https://news.ycombinator.com", "lang": "en", "is_primary": 0, "weight": 0.6,
+        "home": "https://news.ycombinator.com", "lang": "en", "is_primary": 0, "weight": 0.65,
     },
     {
         "key": "arxiv", "name": "arXiv cs.AI", "kind": "arxiv", "url": "",
@@ -728,7 +728,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "decoder", "name": "The Decoder", "kind": "rss", "url": "https://the-decoder.com/feed/",
-        "home": "https://the-decoder.com", "lang": "en", "is_primary": 0, "weight": 0.75,
+        "home": "https://the-decoder.com", "lang": "en", "is_primary": 0, "weight": 0.8,
     },
     {
         "key": "fortune", "name": "Fortune", "kind": "rss", "url": "https://fortune.com/feed/",
@@ -739,7 +739,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "france24", "name": "France 24", "kind": "rss",
         "url": "https://www.france24.com/en/rss",
         "home": "https://www.france24.com/en/", "lang": "en", "is_primary": 0,
-        "weight": 0.7, "topic": "政治", "max_items": 10,
+        "weight": 0.55, "topic": "政治", "max_items": 10,
     },
     {
         "key": "zdnet", "name": "ZDNET", "kind": "rss",
@@ -763,7 +763,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "hollywoodreporter", "name": "The Hollywood Reporter", "kind": "rss",
         "url": "https://www.hollywoodreporter.com/feed/",
         "home": "https://www.hollywoodreporter.com/", "lang": "en", "is_primary": 0,
-        "weight": 0.75, "topic": "文化", "max_items": 10,
+        "weight": 0.65, "topic": "文化", "max_items": 10,
     },
     {
         "key": "sixthtone", "name": "Sixth Tone", "kind": "rss",
@@ -781,16 +781,16 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "techinasia", "name": "Tech in Asia", "kind": "rss", "url": "https://www.techinasia.com/feed",
-        "home": "https://www.techinasia.com", "lang": "en", "is_primary": 0, "weight": 0.6, "filter": 1,
+        "home": "https://www.techinasia.com", "lang": "en", "is_primary": 0, "weight": 0.65, "filter": 1,
     },
     {
         "key": "aimindia", "name": "Analytics India Magazine", "kind": "rss",
         "url": "https://analyticsindiamag.com/feed/", "home": "https://analyticsindiamag.com",
-        "lang": "en", "is_primary": 0, "weight": 0.6, "filter": 1,
+        "lang": "en", "is_primary": 0, "weight": 0.65, "filter": 1,
     },
     {
         "key": "tmtpost", "name": "钛媒体", "kind": "rss", "url": "https://www.tmtpost.com/rss.xml",
-        "home": "https://www.tmtpost.com", "lang": "zh", "is_primary": 0, "weight": 0.45, "filter": 1,
+        "home": "https://www.tmtpost.com", "lang": "zh", "is_primary": 0, "weight": 0.55, "filter": 1,
     },
     {
         "key": "ifanr", "name": "爱范儿", "kind": "rss", "url": "https://www.ifanr.com/feed",
@@ -898,7 +898,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "chinanews_china", "name": "中国新闻网 · 国内", "kind": "rss",
         "url": "https://www.chinanews.com.cn/rss/china.xml",
         "home": "https://www.chinanews.com.cn/china/", "lang": "zh", "is_primary": 0,
-        "weight": 0.5, "topic": "社会", "max_items": 12,
+        "weight": 0.42, "topic": "社会", "max_items": 12,
     },
     {
         "key": "chinanews_world", "name": "中国新闻网 · 国际", "kind": "rss",
@@ -910,7 +910,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "chinanews_finance", "name": "中国新闻网 · 财经", "kind": "rss",
         "url": "https://www.chinanews.com.cn/rss/finance.xml",
         "home": "https://www.chinanews.com.cn/cj/", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "财经", "max_items": 12,
+        "weight": 0.45, "topic": "财经", "max_items": 12,
     },
     {
         "key": "chinanews_culture", "name": "中国新闻网 · 文化", "kind": "rss",
@@ -928,7 +928,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "techmeme", "name": "Techmeme", "kind": "rss",
         "url": "https://www.techmeme.com/feed.xml",
         "home": "https://www.techmeme.com/", "lang": "en", "is_primary": 0,
-        "weight": 0.5, "topic": "科技", "max_items": 15,
+        "weight": 0.55, "topic": "科技", "max_items": 15,
     },
     {
         "key": "zhihu_rss_hot", "name": "知乎热榜", "kind": "rss",
@@ -1000,7 +1000,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "thepaper", "name": "澎湃新闻", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/thepaper/channel/25950",
         "home": "https://www.thepaper.cn/", "lang": "zh", "is_primary": 0,
-        "weight": 0.5, "topic": "其他", "max_items": 15,
+        "weight": 0.42, "topic": "其他", "max_items": 15,
     },
     {
         "key": "sustech_news", "name": "南方科技大学新闻网", "kind": "html_links",
@@ -1018,13 +1018,13 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "kr36", "name": "36氪", "kind": "rss",
         "url": "https://rsshub.ktachibana.party/36kr/newsflashes",
         "home": "https://36kr.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.45, "topic": "其他", "max_items": 20,
+        "weight": 0.35, "topic": "其他", "max_items": 20,
     },
     {
         "key": "guancha", "name": "观察者网", "kind": "rss",
         "url": "https://rsshub.rssforever.com/guancha/headline",
         "home": "https://www.guancha.cn/", "lang": "zh", "is_primary": 0,
-        "weight": 0.65, "topic": "军事", "max_items": 20,
+        "weight": 0.55, "topic": "军事", "max_items": 20,
     },
     {
         "key": "twz", "name": "The War Zone", "kind": "rss",
@@ -1036,7 +1036,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "key": "defensenews", "name": "Defense News", "kind": "rss",
  "url": "https://www.defensenews.com/arc/outboundfeeds/rss/",
  "home": "https://www.defensenews.com/", "lang": "en", "is_primary": 0,
- "weight": 0.65, "topic": "军事", "max_items": 10,
+ "weight": 0.55, "topic": "军事", "max_items": 10,
  },
  {
  "key": "youtube_openai", "name": "OpenAI · 视频", "kind": "rss",
@@ -1061,12 +1061,6 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHuiy8bXnmK5nisYHUd1J5g",
  "home": "https://www.youtube.com/@NVIDIA", "lang": "en", "is_primary": 1,
  "weight": 0.75, "topic": "科技", "max_items": 10,
- },
- {
- "key": "youtube_meta_ai", "name": "Meta AI · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5qxlwEKM7-5YZudb24l0bg",
- "home": "https://www.youtube.com/@AIatMeta", "lang": "en", "is_primary": 1,
- "weight": 0.75, "topic": "AI", "max_items": 10,
  },
  {
  "key": "youtube_msr", "name": "Microsoft Research · 视频", "kind": "rss",
@@ -1108,12 +1102,12 @@ SOURCE_COUNTRY = {
     "fortune": "US", "france24": "FR", "zdnet": "US", "androidauthority": "US",
     "macrumors": "US", "hollywoodreporter": "US", "sixthtone": "CN",
  "youtube_openai": "US", "youtube_deepmind": "US", "youtube_anthropic": "US",
- "youtube_nvidia": "US", "youtube_meta_ai": "US", "youtube_msr": "US",
+ "youtube_nvidia": "US", "youtube_msr": "US",
 }
 
 
 RETIRED_SOURCE_KEYS = (
-    "phys_ai", "npr_business", "npr_culture", "npr_politics", "variety",
+    "phys_ai", "npr_business", "npr_culture", "npr_politics", "variety", "youtube_meta_ai",
 )
 
 
