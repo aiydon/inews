@@ -109,6 +109,12 @@ async def run_cycle() -> dict:
                 media.select_need_enrich, config.MAX_MEDIA_ENRICH_PER_CYCLE
             )
             if need_media:
+                lookup = db.connect()
+                try:
+                    for it in need_media:
+                        it["proxy_mode"] = ingest.proxy_mode_for_item(lookup, it)
+                finally:
+                    lookup.close()
                 sem = asyncio.Semaphore(4)
                 async def enrich_one(item: dict) -> None:
                     async with sem:

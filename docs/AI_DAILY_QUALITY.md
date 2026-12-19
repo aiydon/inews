@@ -94,7 +94,11 @@ make check
 make source-audit
 ```
 
-## 6. 兼容性、预算与回滚
+## 6. 海外媒体、区域与开发者信源补充（2026-12-20）
+
+本轮新增的海外媒体、区域科技/科学媒体和开发者/社区来源仍按来源权重参与排序，并经过核心相关性闸门过滤：`bbc_tech`、`heise_ai`、`itmedia_aiplus`、`etnews_ai`、`economictimes_tech`、`sciam` 等媒体源沿用来源权重与 `core/edge` 判定；`register_home`、`economictimes_tech` 等宽泛科技源额外走标题/摘要 AI 过滤，避免泛科技内容挤入 AI 简报。开发者/模型框架与官方渠道（GitHub Releases、Hugging Face Daily Papers / Trending Models、Hugging Face Blog、PyTorch / vLLM / TensorFlow / LangChain 工程博客、官方 YouTube 等）保留官方/一手来源权重与展示优先，但同样必须通过核心相关性闸门和既有核验标准，不会突破引文与独立来源规则。各新增来源的试采计数、代理模式和观察/跳过记录见 [SOURCE_RESEARCH_2026-12-20.md](SOURCE_RESEARCH_2026-12-20.md)，不要把单日快照当作长期覆盖率。
+
+## 7. 兼容性、预算与回滚
 
 - 无付费模型新增配置；部署后手动/正常周期 `run 273` 使用既有核查上限核验 8 条（均为 GitHub Copilot 官方更新），成本约 `¥0.04`；GitHub/Hugging Face 优先核查仅调整已有队列顺序和最多 2 个优先名额，单轮 LLM 上限不变。
 - 部署后生产库来源权重已由 `db.init_db()` 幂等更新；迁移前备份为 `/tmp/inews-ai-quality-before.db`。API 与 worker 正常运行，当前 93 个配置源全部 `ok`；2026-12-19 周报 AI 分组为 280 条，`8480` 不再出现，GitHub/Hugging Face 条目进入前排。`youtube_meta_ai` 因长期停更已撤销，低精度来源降权但仍服务非 AI 主题。

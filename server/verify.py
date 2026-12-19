@@ -41,14 +41,27 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s\u3000]+", "", (s or "")).lower()
 
 
-# Official first-party blogs can verify their own announcement without a
-# second outlet. Repositories and papers are excluded: they prove the artifact
-# exists, not that a news claim is true.
+# Official first-party blogs and release notes can verify their own announcement
+# without a second outlet. Bare repositories and papers are excluded: they prove
+# the artifact exists, not that a news claim is true.
 SOLO_OFFICIAL_KEYS = frozenset({
     "openai",
     "anthropic_news",
+    "anthropic_research",
     "google_ai",
+    "google_research",
+    "tensorflow_blog",
     "deepmind",
+    "mistral_news",
+    "meta_newsroom_tech",
+    "together_blog",
+    "vllm_blog",
+    "gh_vllm",
+    "pytorch_blog",
+    "youtube_pytorch",
+    "gh_pytorch",
+    "youtube_huggingface",
+    "langchain_blog",
     "kimi_blog",
     "minimax_blog",
     "deepseek_updates",

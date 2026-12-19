@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS sources (
   enabled INTEGER NOT NULL DEFAULT 1,
   topic TEXT DEFAULT 'AI',
   max_items INTEGER DEFAULT 0,
+  proxy_mode TEXT NOT NULL DEFAULT 'direct',
   last_run_at TEXT,
   last_status TEXT,
   last_error TEXT,
@@ -644,7 +645,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "key": "gemini_api_changelog", "name": "Google Gemini API 更新记录", "kind": "gemini_changelog",
  "url": "https://aistudio.google.com/docs/changelog",
  "home": "https://aistudio.google.com/docs/changelog", "lang": "en", "is_primary": 1,
- "weight": 0.85, "topic": "AI", "max_items": 40,
+ "weight": 0.85, "topic": "AI", "max_items": 40, "proxy_mode": "proxy",
  },
  {
  "key": "zcode_changelog", "name": "智谱 ZCode 版本记录", "kind": "zcode_changelog",
@@ -971,31 +972,31 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "gnews_shandong", "name": "地区观察 · 山东/济南", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E6%B5%8E%E5%8D%97%20OR%20%E5%B1%B1%E4%B8%9C%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.42, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12, "proxy_mode": "proxy",
     },
     {
         "key": "gnews_beijing", "name": "地区观察 · 北京", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E5%8C%97%E4%BA%AC%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.42, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12, "proxy_mode": "proxy",
     },
     {
         "key": "gnews_shanghai", "name": "地区观察 · 上海", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E4%B8%8A%E6%B5%B7%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.42, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12, "proxy_mode": "proxy",
     },
     {
         "key": "gnews_south", "name": "地区观察 · 广东/广州/深圳", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E5%B9%BF%E4%B8%9C%20OR%20%E5%B9%BF%E5%B7%9E%20OR%20%E6%B7%B1%E5%9C%B3%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.42, "topic": "区域", "max_items": 12,
+        "weight": 0.42, "topic": "区域", "max_items": 12, "proxy_mode": "proxy",
     },
     {
         "key": "gnews_central", "name": "地区观察 · 湖北/武汉/吉林/长春", "kind": "rss",
         "url": "https://news.google.com/rss/search?q=%E6%B9%96%E5%8C%97%20OR%20%E6%AD%A6%E6%B1%89%20OR%20%E5%90%89%E6%9E%97%20OR%20%E9%95%BF%E6%98%A5%20when%3A7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "home": "https://news.google.com/", "lang": "zh", "is_primary": 0,
-        "weight": 0.42, "topic": "区域", "max_items": 15,
+        "weight": 0.42, "topic": "区域", "max_items": 15, "proxy_mode": "proxy",
     },
     {
         "key": "thepaper", "name": "澎湃新闻", "kind": "rss",
@@ -1043,31 +1044,172 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "key": "youtube_openai", "name": "OpenAI · 视频", "kind": "rss",
  "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A",
  "home": "https://www.youtube.com/@OpenAI", "lang": "en", "is_primary": 1,
- "weight": 0.8, "topic": "AI", "max_items": 10,
+ "weight": 0.8, "topic": "AI", "max_items": 10, "proxy_mode": "proxy",
  },
  {
  "key": "youtube_deepmind", "name": "Google DeepMind · 视频", "kind": "rss",
  "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCP7jMXSY2xbc3KCAE0MHQ-A",
  "home": "https://www.youtube.com/@GoogleDeepMind", "lang": "en", "is_primary": 1,
- "weight": 0.8, "topic": "AI", "max_items": 10,
+ "weight": 0.8, "topic": "AI", "max_items": 10, "proxy_mode": "proxy",
  },
  {
  "key": "youtube_anthropic", "name": "Anthropic · 视频", "kind": "rss",
  "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCrDwWp7EBBv4NwvScIpBDOA",
  "home": "https://www.youtube.com/@anthropic-ai", "lang": "en", "is_primary": 1,
- "weight": 0.8, "topic": "AI", "max_items": 10,
+ "weight": 0.8, "topic": "AI", "max_items": 10, "proxy_mode": "proxy",
  },
  {
  "key": "youtube_nvidia", "name": "NVIDIA · 视频", "kind": "rss",
  "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHuiy8bXnmK5nisYHUd1J5g",
  "home": "https://www.youtube.com/@NVIDIA", "lang": "en", "is_primary": 1,
- "weight": 0.75, "topic": "科技", "max_items": 10,
+ "weight": 0.75, "topic": "科技", "max_items": 10, "proxy_mode": "proxy",
  },
  {
  "key": "youtube_msr", "name": "Microsoft Research · 视频", "kind": "rss",
  "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCCb9_Kn8F_Opb3UCGm-lILQ",
  "home": "https://www.youtube.com/@MicrosoftResearch", "lang": "en", "is_primary": 1,
- "weight": 0.75, "topic": "科技", "max_items": 10,
+ "weight": 0.75, "topic": "科技", "max_items": 10, "proxy_mode": "proxy",
+ },
+ {
+ "key": "anthropic_research", "name": "Anthropic Research", "kind": "html_links",
+ "url": "https://www.anthropic.com/research", "home": "https://www.anthropic.com/research",
+ "lang": "en", "is_primary": 1, "weight": 0.90, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "mistral_news", "name": "Mistral AI News", "kind": "rss", "url": "https://mistral.ai/rss.xml",
+ "home": "https://mistral.ai/news", "lang": "en", "is_primary": 1, "weight": 0.95,
+ "topic": "AI", "max_items": 30, "proxy_mode": "proxy",
+ },
+ {
+ "key": "google_research", "name": "Google Research Blog", "kind": "rss",
+ "url": "https://research.google/blog/rss/", "home": "https://research.google/blog/rss/",
+ "lang": "en", "is_primary": 1, "weight": 0.85, "topic": "AI", "max_items": 20,
+ "proxy_mode": "proxy",
+ },
+ {
+ "key": "meta_newsroom_tech", "name": "Meta Newsroom · Technology & Innovation",
+ "kind": "rss", "url": "https://about.fb.com/news/category/technology-and-innovation/feed/",
+ "home": "https://about.fb.com/news/", "lang": "en", "is_primary": 1, "weight": 0.80,
+ "topic": "AI", "max_items": 20, "filter": 1,
+ },
+ {
+ "key": "together_blog", "name": "Together AI Blog", "kind": "rss",
+ "url": "https://www.together.ai/blog/rss.xml", "home": "https://www.together.ai/blog",
+ "lang": "en", "is_primary": 1, "weight": 0.85, "topic": "AI", "max_items": 30,
+ },
+ {
+ "key": "hf_daily_papers", "name": "Hugging Face Daily Papers", "kind": "hf_daily_papers",
+ "url": "https://huggingface.co/api/daily_papers?limit=50", "home": "https://huggingface.co/papers",
+ "lang": "en", "is_primary": 0, "weight": 0.85, "topic": "AI", "max_items": 50,
+ "proxy_mode": "proxy",
+ },
+ {
+ "key": "hf_models_trending", "name": "Hugging Face Trending Models", "kind": "hf_models",
+ "url": "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=50",
+ "home": "https://huggingface.co/models", "lang": "en", "is_primary": 0, "weight": 0.70,
+ "topic": "AI", "max_items": 12, "proxy_mode": "proxy",
+ },
+ {
+ "key": "youtube_pytorch", "name": "PyTorch · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCWXI5YeOsh03QvJ59PMaXFw",
+ "home": "https://www.youtube.com/@PyTorch", "lang": "en", "is_primary": 1, "weight": 0.80,
+ "topic": "AI", "max_items": 15, "proxy_mode": "proxy",
+ },
+ {
+ "key": "youtube_huggingface", "name": "Hugging Face · 视频", "kind": "rss",
+ "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHlNU7kIZhRgSbhHvFoy72w",
+ "home": "https://www.youtube.com/@huggingface", "lang": "en", "is_primary": 1, "weight": 0.65,
+ "topic": "AI", "max_items": 15, "proxy_mode": "proxy",
+ },
+ {
+ "key": "vllm_blog", "name": "vLLM Blog", "kind": "rss",
+ "url": "https://vllm.ai/blog/rss.xml", "home": "https://vllm.ai/blog",
+ "lang": "en", "is_primary": 1, "weight": 0.80, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "pytorch_blog", "name": "PyTorch Blog", "kind": "rss",
+ "url": "https://pytorch.org/blog/feed/", "home": "https://pytorch.org/blog/",
+ "lang": "en", "is_primary": 1, "weight": 0.80, "topic": "AI", "max_items": 15,
+ },
+ {
+ "key": "tensorflow_blog", "name": "TensorFlow Blog", "kind": "rss",
+ "url": "https://blog.tensorflow.org/feeds/posts/default?alt=rss",
+ "home": "https://blog.tensorflow.org/", "lang": "en", "is_primary": 1, "weight": 0.68,
+ "topic": "AI", "max_items": 15, "proxy_mode": "proxy",
+ },
+ {
+ "key": "langchain_blog", "name": "LangChain Blog", "kind": "rss",
+ "url": "https://www.langchain.com/blog/rss.xml", "home": "https://www.langchain.com/blog",
+ "lang": "en", "is_primary": 1, "weight": 0.62, "topic": "AI", "max_items": 15,
+ "filter": 1,
+ },
+ {
+ "key": "simonwillison_ai", "name": "Simon Willison · AI", "kind": "rss",
+ "url": "https://simonwillison.net/tags/ai.atom", "home": "https://simonwillison.net/tags/ai/",
+ "lang": "en", "is_primary": 0, "weight": 0.72, "topic": "AI", "max_items": 15,
+ },
+ {
+ "key": "interconnects", "name": "Interconnects", "kind": "rss",
+ "url": "https://www.interconnects.ai/feed", "home": "https://www.interconnects.ai/",
+ "lang": "en", "is_primary": 0, "weight": 0.68, "topic": "AI", "max_items": 12,
+ },
+ {
+ "key": "latent_space_rss", "name": "Latent Space", "kind": "rss",
+ "url": "https://www.latent.space/feed", "home": "https://www.latent.space/",
+ "lang": "en", "is_primary": 0, "weight": 0.75, "topic": "AI", "max_items": 12,
+ },
+ {
+ "key": "gh_vllm", "name": "vLLM Releases", "kind": "github_releases",
+ "url": "https://api.github.com/repos/vllm-project/vllm/releases?per_page=30",
+ "home": "https://github.com/vllm-project/vllm/releases", "lang": "en", "is_primary": 1,
+ "weight": 0.58, "topic": "AI", "max_items": 10,
+ },
+ {
+ "key": "gh_pytorch", "name": "PyTorch Releases", "kind": "github_releases",
+ "url": "https://api.github.com/repos/pytorch/pytorch/releases?per_page=30",
+ "home": "https://github.com/pytorch/pytorch/releases", "lang": "en", "is_primary": 1,
+ "weight": 0.60, "topic": "AI", "max_items": 8,
+ },
+ {
+ "key": "bbc_tech", "name": "BBC News · Technology", "kind": "rss",
+ "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+ "home": "https://www.bbc.com/news/technology", "lang": "en", "is_primary": 0,
+ "weight": 0.72, "topic": "科技", "max_items": 25, "proxy_mode": "proxy",
+ },
+ {
+ "key": "register_home", "name": "The Register", "kind": "rss",
+ "url": "https://www.theregister.com/headlines.atom", "home": "https://www.theregister.com/",
+ "lang": "en", "is_primary": 0, "weight": 0.68, "topic": "AI", "max_items": 40,
+ "filter": 1, "proxy_mode": "proxy",
+ },
+ {
+ "key": "heise_ai", "name": "heise online · Künstliche Intelligenz", "kind": "rss",
+ "url": "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml",
+ "home": "https://www.heise.de/thema/Kuenstliche-Intelligenz", "lang": "de", "is_primary": 0,
+ "weight": 0.68, "topic": "AI", "max_items": 60, "proxy_mode": "proxy",
+ },
+ {
+ "key": "itmedia_aiplus", "name": "ITmedia AI＋", "kind": "rss",
+ "url": "https://rss.itmedia.co.jp/rss/2.0/aiplus.xml",
+ "home": "https://www.itmedia.co.jp/aiplus/", "lang": "ja", "is_primary": 0,
+ "weight": 0.72, "topic": "AI", "max_items": 20,
+ },
+ {
+ "key": "etnews_ai", "name": "전자신문 ETNews · AI", "kind": "rss",
+ "url": "https://rss.etnews.com/04046.xml", "home": "https://www.etnews.com/",
+ "lang": "ko", "is_primary": 0, "weight": 0.68, "topic": "AI", "max_items": 30,
+ },
+ {
+ "key": "economictimes_tech", "name": "The Economic Times · Tech", "kind": "rss",
+ "url": "https://economictimes.indiatimes.com/tech/rssfeeds/13357270.cms",
+ "home": "https://economictimes.indiatimes.com/tech", "lang": "en", "is_primary": 0,
+ "weight": 0.68, "topic": "AI", "max_items": 40, "filter": 1, "proxy_mode": "proxy",
+ },
+ {
+ "key": "sciam", "name": "Scientific American", "kind": "rss",
+ "url": "https://www.scientificamerican.com/platform/syndication/rss/",
+ "home": "https://www.scientificamerican.com/", "lang": "en", "is_primary": 0,
+ "weight": 0.72, "topic": "科学", "max_items": 50,
  },
 ]
 
@@ -1104,6 +1246,16 @@ SOURCE_COUNTRY = {
     "macrumors": "US", "hollywoodreporter": "US", "sixthtone": "CN",
  "youtube_openai": "US", "youtube_deepmind": "US", "youtube_anthropic": "US",
  "youtube_nvidia": "US", "youtube_msr": "US",
+    "anthropic_research": "US", "mistral_news": "FR", "google_research": "US",
+    "meta_newsroom_tech": "US", "together_blog": "US",
+    "hf_daily_papers": "US", "hf_models_trending": "US",
+    "youtube_pytorch": "US", "youtube_huggingface": "US",
+    "vllm_blog": "US", "pytorch_blog": "US", "tensorflow_blog": "US",
+    "langchain_blog": "US", "simonwillison_ai": "GB", "interconnects": "US",
+    "latent_space_rss": "US", "gh_vllm": "US", "gh_pytorch": "US",
+    "bbc_tech": "GB", "register_home": "GB", "heise_ai": "DE",
+    "itmedia_aiplus": "JP", "etnews_ai": "KR", "economictimes_tech": "IN",
+    "sciam": "US",
 }
 
 
@@ -1232,6 +1384,10 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sources ADD COLUMN topic TEXT DEFAULT 'AI'")
     if "max_items" not in cols:
         conn.execute("ALTER TABLE sources ADD COLUMN max_items INTEGER DEFAULT 0")
+    if "proxy_mode" not in cols:
+        conn.execute(
+            "ALTER TABLE sources ADD COLUMN proxy_mode TEXT NOT NULL DEFAULT 'direct'"
+        )
     icols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     if "media_checked_at" not in icols:
         conn.execute("ALTER TABLE items ADD COLUMN media_checked_at TEXT")
@@ -1368,19 +1524,23 @@ def seed(conn: sqlite3.Connection) -> None:
     for s in SEED_SOURCES:
         topic = s.get("topic", "AI")
         max_items = int(s.get("max_items", 0) or 0)
+        proxy_mode = str(s.get("proxy_mode", "direct") or "direct").strip().lower()
+        if proxy_mode not in ("direct", "proxy", "auto"):
+            proxy_mode = "direct"
         conn.execute(
             """INSERT OR IGNORE INTO sources
-               (key,name,kind,url,home,lang,is_primary,country,weight,enabled,topic,max_items)
+               (key,name,kind,url,home,lang,is_primary,country,weight,enabled,topic,max_items,proxy_mode)
                VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:country,:weight,:enabled,
-                       :topic,:max_items)""",
+                       :topic,:max_items,:proxy_mode)""",
             {**s, "enabled": s.get("enabled", 1), "country": SOURCE_COUNTRY.get(s["key"], ""),
-             "topic": topic, "max_items": max_items},
+             "topic": topic, "max_items": max_items, "proxy_mode": proxy_mode},
         )
         conn.execute(
             """UPDATE sources SET name=?,kind=?,url=?,home=?,lang=?,is_primary=?,country=?,weight=?,
-               topic=?,max_items=? WHERE key=?""",
+               topic=?,max_items=?,proxy_mode=? WHERE key=?""",
             (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
-             SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, s["key"]),
+             SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, proxy_mode,
+             s["key"]),
         )
     conn.execute(
         "UPDATE media SET status='pending', error='' WHERE status IN ('embed','remote')"

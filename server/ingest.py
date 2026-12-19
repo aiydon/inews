@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import html
 import json
@@ -16,7 +17,7 @@ import trafilatura
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from . import config, dates, db, provenance
+from . import config, dates, db, net, provenance
 from . import media as media_mod
 
 EN_TERMS = [
@@ -32,6 +33,7 @@ ZH_TERMS = [
 FILTER_SOURCES = {
     "ithome", "cnbc_tech", "leiphone", "infoq", "techcrunch_ai", "sifted", "techeu",
     "techinasia", "aimindia", "tmtpost", "ifanr", "nature", "science",
+    "meta_newsroom_tech", "langchain_blog", "register_home", "economictimes_tech",
 }
 
 # Official / first-hand sites without a usable feed. Each entry is a path fragment
@@ -40,6 +42,7 @@ HTML_LINK_PATHS = {
     "kimi_blog": ("/blog/",),
     "minimax_blog": ("/blog/", "/news/"),
     "anthropic_news": ("/news/",),
+    "anthropic_research": ("/research/", "/conjectures", "/institute/"),
     "seed_blog": ("/zh/blog/",),
     "zhidx": ("/p/",),
     "sustech_news": ("/html/",),
@@ -184,6 +187,26 @@ def parse_date(v: Any) -> str:
 
 def source_rows(conn) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute("SELECT * FROM sources WHERE enabled=1 ORDER BY key")]
+
+
+def proxy_mode_for_item(conn, item: dict[str, Any]) -> str:
+    """Resolve the proxy mode for an item via its explicit value or source row."""
+    if item.get("proxy_mode"):
+        return net.normalize_proxy_mode(item.get("proxy_mode"))
+    source_key = str(item.get("source_key") or "")
+    if not source_key and item.get("id") is not None:
+        row = conn.execute(
+            "SELECT source_key FROM items WHERE id=?", (int(item["id"]),)
+        ).fetchone()
+        if row:
+            source_key = str(row["source_key"] or "")
+    if source_key:
+        row = conn.execute(
+            "SELECT proxy_mode FROM sources WHERE key=?", (source_key,)
+        ).fetchone()
+        if row:
+            return net.normalize_proxy_mode(row["proxy_mode"])
+    return "direct"
 
 
 def _date_values(published_at: Any, source_updated_at: Any, date_status: str = "",
@@ -434,9 +457,36 @@ async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[d
 
 
 _HTML_DATE_RE = re.compile(r"(20\d{2})[-/年.](\d{1,2})[-/月.](\d{1,2})")
+_HTML_ABBR_DATE_RE = re.compile(
+    r"(?<![A-Za-z])"
+    r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})(?![0-9])",
+    re.I,
+)
+_HTML_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
 
 
-def _html_context_date(node: Any) -> str:
+def _html_date_match(text: str) -> tuple[re.Match[str], str] | None:
+    text = text or ""
+    matches: list[tuple[re.Match[str], str]] = []
+    m = _HTML_DATE_RE.search(text)
+    if m:
+        matches.append((m, f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"))
+    m = _HTML_ABBR_DATE_RE.search(text)
+    if m:
+        month = _HTML_MONTHS.get(m.group(1)[:3].lower())
+        if month:
+            matches.append((m, f"{m.group(3)}-{month:02d}-{int(m.group(2)):02d}"))
+    if not matches:
+        return None
+    return min(matches, key=lambda pair: pair[0].start())
+
+
+def _html_context_date_raw(node: Any) -> str:
     cur = node
     for _ in range(3):
         cur = getattr(cur, "parent", None)
@@ -445,13 +495,15 @@ def _html_context_date(node: Any) -> str:
         text = cur.get_text(" ", strip=True)
         if len(text) > 360:
             break
-        m = _HTML_DATE_RE.search(text)
-        if m:
-            try:
-                return parse_date(f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}")
-            except Exception:
-                pass
+        found = _html_date_match(text)
+        if found and parse_date(found[1]):
+            return found[1]
     return ""
+
+
+def _html_context_date(node: Any) -> str:
+    raw = _html_context_date_raw(node)
+    return parse_date(raw) if raw else ""
 
 
 def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
@@ -481,18 +533,23 @@ def _html_links(html_text: str, source: dict[str, Any]) -> list[dict[str, Any]]:
         published = ""
         published_raw = ""
         date_source = ""
-        m = _HTML_DATE_RE.search(title)
-        if m:
-            published_raw = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        found = _html_date_match(title)
+        if found:
+            m, published_raw = found
             published = parse_date(published_raw)
-            date_source = "html_title_date"
-            title = title[: m.start()].strip()
-            title = re.sub(r"\s*了解更多\s*$", "", title).strip()
-        if not published:
-            published = _html_context_date(a)
             if published:
-                date_source = "html_context"
-                published_raw = published
+                date_source = "html_title_date"
+                title = re.sub(
+                    r"\s+", " ", (title[: m.start()] + " " + title[m.end():])
+                ).strip()
+                title = re.sub(r"\s*了解更多\s*$", "", title).strip()
+        if not published:
+            raw_date = _html_context_date_raw(a)
+            if raw_date:
+                published = parse_date(raw_date)
+                if published:
+                    date_source = "html_context"
+                    published_raw = raw_date
         title = re.sub(r"\s+Learn More\s*>?$", "", title, flags=re.I).strip()
         if len(title) < 8:
             continue
@@ -570,10 +627,10 @@ def _article_date(html_text: str) -> str:
         text = el.get_text(" ", strip=True)
         if not text or len(text) > 120:
             continue
-        m = _HTML_DATE_RE.search(text)
-        if m:
+        found = _html_date_match(text)
+        if found:
             try:
-                return parse_date(f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}")
+                return parse_date(found[1])
             except Exception:
                 pass
     return ""
@@ -850,6 +907,177 @@ async def fetch_github_releases(client: httpx.AsyncClient, source: dict[str, Any
     return out
 
 
+async def _fetch_json_list(client: httpx.AsyncClient, source: dict[str, Any]) -> list[Any]:
+    r = await client.get(source["url"], headers={"User-Agent": config.USER_AGENT})
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, list):
+        raise RuntimeError(f"{source.get('key') or 'source'} response is not a list")
+    return data
+
+
+async def fetch_hf_daily_papers(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    data = await _fetch_json_list(client, source)
+    limit = int(source.get("max_items") or 50)
+    cutoff = _recent_cutoff()
+    out: list[dict[str, Any]] = []
+    for it in data:
+        if not isinstance(it, dict):
+            continue
+        paper = it.get("paper") if isinstance(it.get("paper"), dict) else {}
+        title = clean_text(str(it.get("title") or paper.get("title") or ""), 400)
+        paper_id = str(paper.get("id") or it.get("id") or "").strip()
+        provided_url = str(it.get("url") or paper.get("url") or "").strip()
+        url = provided_url or (f"https://huggingface.co/papers/{paper_id}" if paper_id else "")
+        if not title or not url:
+            continue
+        dated_field = "hf_published_at"
+        published_raw = str(paper.get("publishedAt") or it.get("publishedAt") or "").strip()
+        if not published_raw:
+            published_raw = str(
+                paper.get("submittedOnDailyAt") or it.get("submittedOnDailyAt") or ""
+            ).strip()
+            dated_field = "hf_submitted_on_daily_at"
+        published = parse_date(published_raw)
+        if not published:
+            continue
+        try:
+            if dateparser.parse(published) < cutoff:
+                continue
+        except Exception:
+            pass
+        summary = clean_text(str(it.get("summary") or paper.get("summary") or ""), 4000)
+        authors = paper.get("authors") or it.get("authors") or []
+        names: list[str] = []
+        if isinstance(authors, list):
+            for a in authors[:8]:
+                name = str(a.get("name") or a.get("username") or "") if isinstance(a, dict) else str(a or "")
+                if name.strip():
+                    names.append(name.strip())
+        upvotes = paper.get("upvotes")
+        if upvotes is None:
+            upvotes = it.get("upvotes")
+        organization = paper.get("organization") or it.get("organization") or {}
+        org_name = str(organization.get("name") or "") if isinstance(organization, dict) else ""
+        thumbnail = str(it.get("thumbnail") or paper.get("thumbnail") or "").strip()
+        github_repo = str(
+            paper.get("githubRepo") or paper.get("github_repo") or it.get("githubRepo") or ""
+        ).strip()
+        project_page = str(
+            paper.get("projectPage") or paper.get("project_page") or it.get("projectPage") or ""
+        ).strip()
+        media_urls = it.get("mediaUrls") or paper.get("mediaUrls") or []
+        meta_parts = []
+        if upvotes is not None:
+            meta_parts.append(f"Upvotes: {upvotes}")
+        if org_name:
+            meta_parts.append(f"Organization: {org_name}")
+        if github_repo:
+            meta_parts.append(f"GitHub: {github_repo}")
+        if project_page:
+            meta_parts.append(f"Project: {project_page}")
+        content = summary
+        if meta_parts:
+            content = (content + "\n\n" if content else "") + " · ".join(meta_parts)
+        media: list[dict[str, Any]] = []
+        seen_media: set[str] = set()
+        for candidate in [thumbnail, *[u for u in media_urls if isinstance(u, str)]]:
+            if candidate and candidate.startswith("http") and candidate not in seen_media:
+                seen_media.add(candidate)
+                media.append({"url": candidate, "kind": "image"})
+        raw_obj = {
+            "paper_id": paper_id,
+            "title": title,
+            "authors": names,
+            "publishedAt": published_raw,
+            "upvotes": upvotes,
+            "organization": org_name,
+            "thumbnail": thumbnail,
+            "mediaUrls": media_urls,
+            "githubRepo": github_repo,
+            "projectPage": project_page,
+        }
+        out.append({
+            "url": url, "raw_url": url, "request_url": url, "title": title,
+            "excerpt": summary[:1200], "content": clean_text(content, 6000),
+            "author": ", ".join(names),
+            "published_at": published, "published_at_raw": published_raw,
+            "date_precision": dates.date_precision(published_raw) or "date",
+            "date_status": dates.RELIABLE, "date_source": dated_field,
+            "external_id": paper_id or url,
+            "raw": json.dumps(raw_obj, ensure_ascii=False),
+            "media": media[:6],
+        })
+    out.sort(key=lambda r: (r["published_at"], r["external_id"]), reverse=True)
+    return out[:limit]
+
+
+_HF_DERIVATIVE_RE = re.compile(
+    r"(?i)(?<![a-z0-9])"
+    r"(gguf|awq|gptq|int4|int8|quant(?:ized)?|uncensored|abliterated|fp8|4bit|8bit)"
+    r"(?![a-z0-9])"
+)
+
+
+async def fetch_hf_models(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    data = await _fetch_json_list(client, source)
+    limit = int(source.get("max_items") or 12)
+    cutoff = _recent_cutoff()
+    out: list[dict[str, Any]] = []
+    for it in data:
+        if not isinstance(it, dict):
+            continue
+        model_id = str(it.get("id") or it.get("modelId") or it.get("_id") or "").strip().strip("/")
+        if not model_id:
+            continue
+        tags = [str(t) for t in (it.get("tags") or []) if t]
+        if _HF_DERIVATIVE_RE.search(f"{model_id} {' '.join(tags)}"):
+            continue
+        created_raw = str(it.get("createdAt") or "").strip()
+        published = parse_date(created_raw)
+        if not published:
+            continue
+        try:
+            if dateparser.parse(published) < cutoff:
+                continue
+        except Exception:
+            pass
+        meta = []
+        for key in ("pipeline_tag", "library_name"):
+            val = str(it.get(key) or "").strip()
+            if val:
+                meta.append(val)
+        if it.get("likes") is not None:
+            meta.append(f"{it.get('likes')} likes")
+        if it.get("downloads") is not None:
+            meta.append(f"{it.get('downloads')} downloads")
+        if tags:
+            meta.append(", ".join(tags[:10]))
+        excerpt = clean_text(" · ".join(meta), 600) or f"Hugging Face trending model {model_id}"
+        raw_obj = {
+            k: it.get(k)
+            for k in ("id", "createdAt", "pipeline_tag", "library_name", "likes", "downloads", "tags")
+            if k in it
+        }
+        out.append({
+            "url": f"https://huggingface.co/{model_id}",
+            "raw_url": f"https://huggingface.co/{model_id}",
+            "request_url": f"https://huggingface.co/{model_id}",
+            "title": model_id,
+            "excerpt": excerpt,
+            "content": clean_text(f"{model_id}\n{excerpt}", 2000),
+            "author": model_id.split("/", 1)[0] if "/" in model_id else "",
+            "published_at": published, "published_at_raw": created_raw,
+            "date_precision": dates.date_precision(created_raw) or "date",
+            "date_status": dates.RELIABLE, "date_source": "hf_created_at",
+            "external_id": model_id,
+            "raw": json.dumps(raw_obj, ensure_ascii=False),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 async def fetch_hn(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     since = int((datetime.now(UTC) - timedelta(days=3)).timestamp())
     out: list[dict[str, Any]] = []
@@ -1091,10 +1319,36 @@ async def ingest_all() -> dict[str, Any]:
     sem = asyncio.Semaphore(6)
     headers = {"User-Agent": config.USER_AGENT}
     load_topic_terms()
+    proxy_url = net.resolve_proxy_url()
 
-    async with httpx.AsyncClient(
-        follow_redirects=True, timeout=httpx.Timeout(30, connect=10), headers=headers
-    ) as client:
+    async with contextlib.AsyncExitStack() as stack:
+        direct_client = await stack.enter_async_context(
+            net.open_client(
+                "direct", follow_redirects=True,
+                timeout=httpx.Timeout(30, connect=10), headers=headers,
+            )
+        )
+        proxy_client = None
+        if proxy_url:
+            proxy_client = await stack.enter_async_context(
+                net.open_client(
+                    "proxy", proxy_url=proxy_url, follow_redirects=True, headers=headers,
+                )
+            )
+
+        async def fetch_with_mode(source: dict[str, Any], fetch) -> list[dict[str, Any]]:
+            mode = net.normalize_proxy_mode(source.get("proxy_mode"))
+            if mode == "proxy" and proxy_client is not None:
+                return await fetch(proxy_client)
+            if mode == "auto" and proxy_client is not None:
+                try:
+                    return await fetch(direct_client)
+                except Exception as exc:
+                    if not net.is_network_error(exc):
+                        raise
+                return await fetch(proxy_client)
+            return await fetch(direct_client)
+
         async def run_source(source: dict[str, Any]) -> None:
             nonlocal stats
             started = time.monotonic()
@@ -1102,37 +1356,45 @@ async def ingest_all() -> dict[str, Any]:
             try:
                 async with sem:
                     kind = source["kind"]
-                    if kind == "rss":
-                        rows = await fetch_rss(client, source)
-                    elif kind == "html_links":
-                        known = {
-                            r["url"] for r in conn.execute(
-                                "SELECT url FROM items WHERE source_key=?", (source["key"],)
-                            )
-                        }
-                        rows = await fetch_html_links(client, source, known)
-                    elif kind == "markdown_updates":
-                        rows = await fetch_markdown_updates(client, source)
-                    elif kind == "hackernews":
-                        rows = await fetch_hn(client)
-                    elif kind == "arxiv":
-                        rows = await fetch_arxiv(client)
-                    elif kind == "github":
-                        rows = await fetch_github(client)
-                    elif kind == "aihot_items":
-                        rows = await fetch_aihot_items(client, source)
-                    elif kind == "aihot_hot":
-                        rows = await fetch_aihot_hot(client, source)
-                    elif kind == "gemini_changelog":
-                        rows = await fetch_gemini_changelog(client, source)
-                    elif kind == "zcode_changelog":
-                        rows = await fetch_zcode_changelog(client, source)
-                    elif kind == "siliconflow_updates":
-                        rows = await fetch_siliconflow_updates(client, source)
-                    elif kind == "github_releases":
-                        rows = await fetch_github_releases(client, source)
-                    else:
-                        rows = []
+
+                    async def fetch(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+                        if kind == "rss":
+                            return await fetch_rss(client, source)
+                        if kind == "html_links":
+                            known = {
+                                r["url"] for r in conn.execute(
+                                    "SELECT url FROM items WHERE source_key=?",
+                                    (source["key"],),
+                                )
+                            }
+                            return await fetch_html_links(client, source, known)
+                        if kind == "markdown_updates":
+                            return await fetch_markdown_updates(client, source)
+                        if kind == "hackernews":
+                            return await fetch_hn(client)
+                        if kind == "arxiv":
+                            return await fetch_arxiv(client)
+                        if kind == "github":
+                            return await fetch_github(client)
+                        if kind == "aihot_items":
+                            return await fetch_aihot_items(client, source)
+                        if kind == "aihot_hot":
+                            return await fetch_aihot_hot(client, source)
+                        if kind == "gemini_changelog":
+                            return await fetch_gemini_changelog(client, source)
+                        if kind == "zcode_changelog":
+                            return await fetch_zcode_changelog(client, source)
+                        if kind == "siliconflow_updates":
+                            return await fetch_siliconflow_updates(client, source)
+                        if kind == "github_releases":
+                            return await fetch_github_releases(client, source)
+                        if kind == "hf_daily_papers":
+                            return await fetch_hf_daily_papers(client, source)
+                        if kind == "hf_models":
+                            return await fetch_hf_models(client, source)
+                        return []
+
+                    rows = await fetch_with_mode(source, fetch)
                 new = 0
                 refresh = kind in {"aihot_items", "aihot_hot"}
                 for row in rows:
@@ -1178,18 +1440,35 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False, c
     media_rows: list[dict[str, Any]] = []
     own_client = client is None
     if own_client:
-        client = httpx.AsyncClient(
-            follow_redirects=True,
-            timeout=httpx.Timeout(15, connect=4),
-            headers={"User-Agent": config.USER_AGENT},
-        )
+        lookup_conn = conn or db.connect()
+        own_lookup = conn is None
+        try:
+            mode = proxy_mode_for_item(lookup_conn, item)
+        finally:
+            if own_lookup:
+                lookup_conn.close()
+
+        async def get_page(c: httpx.AsyncClient) -> str:
+            rr = await c.get(
+                url, headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
+            )
+            rr.raise_for_status()
+            return rr.text
     try:
-        r = await client.get(url)
-        r.raise_for_status()
+        if own_client:
+            html_text = await net.run_with_mode(
+                mode, get_page, follow_redirects=True,
+                timeout=httpx.Timeout(15, connect=4),
+                headers={"User-Agent": config.USER_AGENT},
+            )
+        else:
+            r = await client.get(url)
+            r.raise_for_status()
+            html_text = r.text
         anchor = str(item.get("section_anchor") or "")
         if anchor:
             section_text, section_html = extract_section(
-                r.text, anchor=anchor, title=str(item.get("title") or "")
+                html_text, anchor=anchor, title=str(item.get("title") or "")
             )
             if section_html:
                 text = section_text or trafilatura.extract(
@@ -1203,17 +1482,14 @@ async def enrich_content(item: dict[str, Any], conn=None, force: bool = False, c
                 media_rows = []
         else:
             text = trafilatura.extract(
-                r.text, include_comments=False, include_tables=False,
+                html_text, include_comments=False, include_tables=False,
                 favor_precision=True,
             ) or ""
             text = re.sub(r"\s+", " ", text).strip()
-            media_rows = media_mod.extract_from_html(r.text, url)
+            media_rows = media_mod.extract_from_html(html_text, url)
         fetched = True
     except Exception:
         text = ""
-    finally:
-        if own_client:
-            await client.aclose()
     own = conn is None
     target = conn or db.connect()
     try:
