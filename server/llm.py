@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -15,14 +16,42 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+_cycle_start_spent: float | None = None
+
+
+def start_cycle(spent: float) -> None:
+    global _cycle_start_spent
+    _cycle_start_spent = float(spent)
+
+
+def end_cycle() -> None:
+    global _cycle_start_spent
+    _cycle_start_spent = None
+
+
 def _guard() -> float:
     conn = db.connect()
     try:
         spent = db.total_cost(conn)
+        today = datetime.now(UTC).date().isoformat()
+        daily = float(conn.execute(
+            "SELECT COALESCE(SUM(cost_cny),0) c FROM llm_calls WHERE substr(ts,1,10)=?",
+            (today,),
+        ).fetchone()["c"])
     finally:
         conn.close()
     if spent >= config.BUDGET_STOP_CNY:
         raise BudgetExceeded(f"budget stop reached: ¥{spent:.2f} >= ¥{config.BUDGET_STOP_CNY:.2f}")
+    if config.BUDGET_DAILY_CNY > 0 and daily >= config.BUDGET_DAILY_CNY:
+        raise BudgetExceeded(f"daily budget reached: ¥{daily:.2f} >= ¥{config.BUDGET_DAILY_CNY:.2f}")
+    if (
+        _cycle_start_spent is not None
+        and config.BUDGET_CYCLE_CNY > 0
+        and spent - _cycle_start_spent >= config.BUDGET_CYCLE_CNY
+    ):
+        raise BudgetExceeded(
+            f"cycle budget reached: ¥{spent - _cycle_start_spent:.2f} >= ¥{config.BUDGET_CYCLE_CNY:.2f}"
+        )
     return spent
 
 

@@ -10,7 +10,7 @@ from . import config, db, llm
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _LATIN = re.compile(r"[A-Za-z]")
 BATCH_SIZE = 10
-SUMMARY_CAP = 1200
+SUMMARY_CAP = 800
 
 SYSTEM = """你是「inews」的新闻翻译编辑。把用户提供的 title / summary 翻译成简体中文。
 要求：
@@ -43,7 +43,9 @@ def _pending(limit: int) -> tuple[list[dict[str, Any]], int, int]:
     try:
         rows = [dict(r) for r in conn.execute(
             """SELECT id,title,summary,title_zh,summary_zh
-               FROM stories WHERE translated_at IS NULL
+               FROM stories
+               WHERE translated_at IS NULL
+                 AND (status IN ('verified','mostly','disputed') OR category='开源项目')
                ORDER BY COALESCE(NULLIF(first_published_at,''), first_seen) DESC"""
         ).fetchall()]
         now = db.now()

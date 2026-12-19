@@ -65,7 +65,9 @@ GET /api/audit/sources?days=14
 
 - 增加 `github_blog`、`github_changelog` 的 AI 核心内容优先核查规则；只对标题/摘要明确与 Copilot、Model、Agent 等 AI 相关的 GitHub 官方更新优先，通用计费、安全检查日志不会消耗核查预算。
 - `choose_stories()` 每轮最多优先 2 条 GitHub/Hugging Face 官方更新，其余名额保持原有跨源队列；不增加单轮调用数量或模型预算。
-- 精简简报主题内给 GitHub/Hugging Face 官方更新首屏软性优先（首次 +8，后续 +4），并增加来源多样性惩罚，避免单个 AWS/OpenAI 源占满前 12。
+- 精简简报主题内给 GitHub/Hugging Face 官方更新首屏软性优先（当前首次 +12，后续 +5），并增加来源多样性惩罚，避免单个 AWS/OpenAI 源占满前 12。
+- 2026-12-19 修复周报问题：政治领导人/峰会/议会/选举等政治语境即使标题提到“人工智能”，如果没有专门 AI 一手来源或严格 AI 类别，只进入边缘候选，不进入 AI 简报；`8480`（习近平在 G20 峰会阐述人工智能主张）已从默认 AI 分组移出。
+- 重复来源惩罚改为对数衰减，并把 GitHub/Hugging Face 来源权重提高到 `0.85-0.92`，避免同源第 8、第 9 条官方更新被线性惩罚压到简报末页；2026-12-19 周报中 GitHub/Hugging Face 相关事件进入前 30 多个位置，Hugging Face 模型/研究更新分别位于第 7、17、26、58 位。
 - 候选接口继续保留 GitHub/Hugging Face 事件，`source_keys`、媒体摘要和详情中的 `source_items` 均可追溯。
 
 修正后 2026-12-18 快照验证：
@@ -81,7 +83,7 @@ GET /api/audit/sources?days=14
 - `assess_relevance`：Moto 手机、黄仁勋政治听证不判核心；AI 采用率调查、Google Flow、官方 Hugging Face 模型更新、GitHub Copilot 更新判核心；通用 GitHub 企业成员更新不判核心。
 - 同一 12 月 18 日测试数据下：精简简报排除 Moto 与 Lutnick 政治事件，保留 core OpenAI、GitHub、Hugging Face，即使前 12 槽位被多个 AWS 事件挤压。
 - `source_audit.audit_sources()` 为只读并给出官方保护/降级建议。
-- 原有 19 项测试继续保留，合计 22 项全部通过。
+- 2026-12-19 新增政治语境边缘判定和周报官方源排序回归测试；当前合计 26 项全部通过。
 
 命令：
 
@@ -95,7 +97,7 @@ make source-audit
 ## 6. 兼容性、预算与回滚
 
 - 无付费模型新增配置；部署后手动/正常周期 `run 273` 使用既有核查上限核验 8 条（均为 GitHub Copilot 官方更新），成本约 `¥0.04`；GitHub/Hugging Face 优先核查仅调整已有队列顺序和最多 2 个优先名额，单轮 LLM 上限不变。
-- 部署后生产库来源权重已由 `db.init_db()` 幂等更新；迁移前备份为 `/tmp/inews-ai-quality-before.db`。API 与 worker 正常运行，92 个配置源状态随后续抓取更新。
+- 部署后生产库来源权重已由 `db.init_db()` 幂等更新；迁移前备份为 `/tmp/inews-ai-quality-before.db`。API 与 worker 正常运行，当前 93 个配置源全部 `ok`；2026-12-19 周报 AI 分组为 280 条，`8480` 不再出现，GitHub/Hugging Face 条目进入前排。`youtube_meta_ai` 因长期停更已撤销，低精度来源降权但仍服务非 AI 主题。
 - 数据库 schema 本轮无新增列；来源权重修改是配置数据变更，可由 `db.init_db()` 幂等应用。
 - 回滚：恢复迁移前数据库备份，或将 `server/db.py` 中上述来源权重恢复原值后重新运行 `db.init_db()`；不涉及数据删除或事件 ID 变更。
-- 未解决：信源审计基于当前 14 天窗口；低精度综合源仍保留给其他主题；AI 核心判定仍是确定性启发式规则，后续应按编辑反馈继续调整关键词、来源白名单和权重。
+- 未解决：信源审计基于当前 14 天窗口；低精度综合源仍保留给其他主题；AI 核心判定仍是确定性启发式规则，政治语境和官方来源覆盖后续应按编辑反馈继续调整关键词、来源白名单和权重。

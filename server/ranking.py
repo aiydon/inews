@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -9,12 +10,14 @@ from typing import Any
 DEFAULT_SOURCE_WEIGHT = 0.5
 GITHUB_HF_SOURCES = frozenset({"github", "github_blog", "github_changelog", "huggingface"})
 
-# Digest ranking weights.
-DIGEST_ANCHOR_PENALTY = 6.0
-DIGEST_SOURCE_KEY_PENALTY = 1.5
+# Digest ranking weights. Logarithmic source-history penalties keep repeated
+# official feeds (GitHub/Hugging Face) from being buried after a handful of
+# entries while still preventing a source from monopolizing the front rows.
+DIGEST_ANCHOR_PENALTY = 4.0
+DIGEST_SOURCE_KEY_PENALTY = 1.2
 DIGEST_SOURCE_WEIGHT_GAIN = 10.0
-DIGEST_GITHUB_HF_FIRST_BONUS = 8.0
-DIGEST_GITHUB_HF_NEXT_BONUS = 4.0
+DIGEST_GITHUB_HF_FIRST_BONUS = 12.0
+DIGEST_GITHUB_HF_NEXT_BONUS = 5.0
 
 # Candidate diverse-ranking weights.
 CANDIDATE_ORG_PENALTY = 8.0
@@ -97,8 +100,9 @@ def rank_items(
                 anchor = source_anchor(item)
                 score = (
                     importance
-                    - DIGEST_ANCHOR_PENALTY * anchor_counts[anchor]
-                    - DIGEST_SOURCE_KEY_PENALTY * sum(all_counts[k] for k in keys_unique)
+                    - DIGEST_ANCHOR_PENALTY * math.log1p(anchor_counts[anchor])
+                    - DIGEST_SOURCE_KEY_PENALTY
+                    * sum(math.log1p(all_counts[k]) for k in keys_unique)
                     + DIGEST_SOURCE_WEIGHT_GAIN * weight
                 )
             if github_hf_bonus_topic and github_hf_bonus_topic == "AI" and keys_unique & GITHUB_HF_SOURCES:

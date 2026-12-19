@@ -366,10 +366,11 @@ async def merge_with_llm() -> dict[str, int]:
         rows = conn.execute(
             """SELECT s.id,s.title,s.summary,s.heat,
                  (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) source_key
-               FROM stories s
-               WHERE s.source_count=1 AND s.updated_at>=? AND s.status='unverified'
-                 AND (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) NOT IN ('github','arxiv')
-               ORDER BY s.heat DESC LIMIT 180""",
+                FROM stories s
+                WHERE s.source_count=1 AND s.updated_at>=? AND s.status='unverified'
+                  AND (COALESCE(s.merge_checked_at,'')='' OR s.updated_at > s.merge_checked_at)
+                  AND (SELECT source_key FROM items i WHERE i.story_id=s.id LIMIT 1) NOT IN ('github','arxiv')
+                ORDER BY s.heat DESC LIMIT 180""",
             (cutoff,),
         ).fetchall()
         entries = [{"id": r["id"], "title": r["title"], "source": r["source_key"],
@@ -388,6 +389,7 @@ async def merge_with_llm() -> dict[str, int]:
 - 每个组至少 2 条且来自不同来源。
 输出严格 JSON：{"groups":[{"ids":[1,2],"reason":"一句话"}]}，没有则 {"groups":[]}"""
     groups: list[dict[str, Any]] = []
+    checked_ids: set[int] = set()
     batch_size = 60
     for start in range(0, len(entries), batch_size):
         chunk = entries[start:start + batch_size]
@@ -400,6 +402,7 @@ async def merge_with_llm() -> dict[str, int]:
             continue
         if isinstance(result.get("groups"), list):
             groups.extend(result["groups"])
+            checked_ids.update(int(e["id"]) for e in chunk)
     print(f"[merge] candidates={len(entries)} batches={(len(entries) + batch_size - 1) // batch_size} groups={len(groups)}", flush=True)
     valid_ids = {e["id"] for e in entries}
     merged = 0
@@ -437,6 +440,7 @@ async def merge_with_llm() -> dict[str, int]:
     pairs.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     pairs = pairs[:24]
     if not pairs:
+        _mark_merge_checked(checked_ids)
         return {"merged": merged, "groups": len(groups)}
     payload = [{"a": p[3]["id"], "b": p[4]["id"], "title_a": p[3]["title"],
                 "title_b": p[4]["title"], "summary_a": p[3]["summary"],
@@ -449,6 +453,7 @@ async def merge_with_llm() -> dict[str, int]:
             purpose="pair_merge", max_tokens=4000)
     except Exception as e:
         print(f"[merge] pair pass failed: {str(e)[:120]}", flush=True)
+        _mark_merge_checked(checked_ids)
         return {"merged": merged, "groups": len(groups)}
     same = decisions.get("same") if isinstance(decisions.get("same"), list) else []
     pair_merged = 0
@@ -463,7 +468,23 @@ async def merge_with_llm() -> dict[str, int]:
     finally:
         conn.close()
     print(f"[merge] pairs={len(pairs)} same={len(same)} pair_merged={pair_merged}", flush=True)
+    _mark_merge_checked(checked_ids)
     return {"merged": merged + pair_merged, "groups": len(groups), "pairs": len(pairs)}
+
+
+def _mark_merge_checked(ids: set[int]) -> None:
+    if not ids:
+        return
+    conn = db.connect()
+    try:
+        now = db.now()
+        conn.executemany(
+            "UPDATE stories SET merge_checked_at=? WHERE id=?",
+            [(now, int(sid)) for sid in ids],
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def detect_wash(story_id: int) -> tuple[str, str]:

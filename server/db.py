@@ -169,7 +169,8 @@ CREATE TABLE IF NOT EXISTS stories (
   translated_at TEXT,
   independent_source_count INTEGER NOT NULL DEFAULT 0,
   verification_reason TEXT DEFAULT '',
-  verification_kind TEXT DEFAULT ''
+  verification_kind TEXT DEFAULT '',
+  merge_checked_at TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_stories_updated ON stories(updated_at);
 
@@ -707,7 +708,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "github", "name": "GitHub 热门 AI 项目", "kind": "github", "url": "",
-        "home": "https://github.com/trending", "lang": "en", "is_primary": 1, "weight": 0.8,
+        "home": "https://github.com/trending", "lang": "en", "is_primary": 1, "weight": 0.86,
     },
     {
         "key": "techcrunch_ai", "name": "TechCrunch · AI", "kind": "rss",
@@ -817,7 +818,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "huggingface", "name": "Hugging Face · Blog", "kind": "rss",
         "url": "https://hf-mirror.com/blog/feed.xml", "home": "https://huggingface.co/blog",
-        "lang": "en", "is_primary": 1, "weight": 0.85,
+        "lang": "en", "is_primary": 1, "weight": 0.92,
     },
     {
         "key": "politico", "name": "Politico 政治", "kind": "rss",
@@ -940,13 +941,13 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "github_blog", "name": "GitHub Blog", "kind": "rss",
         "url": "https://github.blog/feed/",
         "home": "https://github.blog/", "lang": "en", "is_primary": 1,
-        "weight": 0.75, "topic": "科技", "max_items": 10,
+        "weight": 0.85, "topic": "科技", "max_items": 10,
     },
     {
         "key": "github_changelog", "name": "GitHub Changelog", "kind": "rss",
         "url": "https://github.blog/changelog/feed/",
         "home": "https://github.blog/changelog/", "lang": "en", "is_primary": 1,
-        "weight": 0.7, "topic": "科技", "max_items": 10,
+        "weight": 0.85, "topic": "科技", "max_items": 10,
     },
     {
         "key": "arxiv_cs", "name": "arXiv cs · 计算机", "kind": "rss",
@@ -1291,6 +1292,7 @@ def seed(conn: sqlite3.Connection) -> None:
         ("independent_source_count", "INTEGER NOT NULL DEFAULT 0"),
         ("verification_reason", "TEXT DEFAULT ''"),
         ("verification_kind", "TEXT DEFAULT ''"),
+        ("merge_checked_at", "TEXT DEFAULT ''"),
     ):
         if col not in scols:
             conn.execute(f"ALTER TABLE stories ADD COLUMN {col} {ddl}")

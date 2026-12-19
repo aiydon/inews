@@ -1,11 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 
 import pytest
 
-from server import candidates, config, dates, db, digest, ingest, source_audit, verify
+from server import (
+    candidates,
+    cluster,
+    config,
+    dates,
+    db,
+    digest,
+    ingest,
+    llm,
+    ranking,
+    source_audit,
+    translate,
+    verify,
+)
 
 
 @pytest.fixture()
@@ -621,3 +635,113 @@ def test_source_audit_is_read_only(fresh_db):
     assert rows["android_general"]["suggested_action"] in {
         "downgrade", "other_topic_keep", "insufficient_ai_sample",
     }
+
+
+def test_political_context_ai_mention_is_edge_unless_official_ai_source():
+    rel = digest.assess_relevance(
+        "习近平在二十国集团峰会阐述人工智能三个始终有利于主张",
+        "", [], "政策监管", {}, "AI",
+        source_keys=["chinanews_china", "thepaper"],
+    )
+    assert rel["relevance"] == "edge"
+    assert "political_context" in rel["reasons"]
+    official = digest.assess_relevance(
+        "OpenAI 发布全球选举后报告",
+        "", [], "政策监管", {}, "AI",
+        source_keys=["openai"],
+    )
+    assert official["relevance"] == "core"
+
+
+def test_rank_items_keeps_github_hf_visible_after_repeated_feed():
+    items = [
+        {
+            "id": i,
+            "source_keys": ["aws_ml"],
+            "primary_source_key": "aws_ml",
+            "importance": 60.0,
+        }
+        for i in range(1, 31)
+    ]
+    items.append({
+        "id": 999,
+        "source_keys": ["huggingface"],
+        "primary_source_key": "huggingface",
+        "importance": 55.0,
+    })
+    ranked = ranking.rank_items(
+        items,
+        id_of=lambda x: int(x["id"]),
+        importance_of=lambda x: float(x["importance"]),
+        source_weight_of=lambda x: 0.92 if x["id"] == 999 else 0.8,
+        github_hf_bonus_topic="AI",
+    )
+    ids = [int(x["id"]) for x, _ in ranked]
+    assert ids.index(999) < 10
+
+
+def test_llm_merge_cache_and_translation_scope(fresh_db, monkeypatch):
+    conn = db.connect()
+    try:
+        now = db.now()
+        first, _ = add_story(
+            conn, "Alpha artificial intelligence launch", status="unverified",
+            source_key="source_a", fetched_at=now, published_at=now,
+        )
+        second, _ = add_story(
+            conn, "Beta artificial intelligence launch", status="unverified",
+            source_key="source_b", fetched_at=now, published_at=now,
+        )
+        untrusted, _ = add_story(
+            conn, "Untrusted English AI story", status="unverified",
+            source_key="source_a", fetched_at=now, published_at=now,
+            summary="An English summary that is not translated yet.",
+        )
+        trusted, _ = add_story(
+            conn, "Trusted English AI story", status="verified",
+            source_key="source_b", fetched_at=now, published_at=now,
+            summary="An English summary that should be translated.",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    calls: list[str] = []
+
+    async def fake_chat_json(system, user, purpose, **kwargs):
+        calls.append(purpose)
+        if purpose == "cluster_merge":
+            return {"groups": []}
+        return {"same": []}
+
+    monkeypatch.setattr(llm, "chat_json", fake_chat_json)
+    first_result = asyncio.run(cluster.merge_with_llm())
+    assert first_result["merged"] == 0
+    first_calls = len(calls)
+    assert first_calls >= 1
+    second_result = asyncio.run(cluster.merge_with_llm())
+    assert second_result["merged"] == 0
+    assert len(calls) == first_calls  # cached merge check: no second LLM call
+
+    todo, _, _ = translate._pending(10)
+    todo_ids = {r["id"] for r in todo}
+    assert trusted in todo_ids
+    assert untrusted not in todo_ids
+    assert first not in todo_ids and second not in todo_ids
+
+
+def test_llm_daily_and_cycle_budget_guards(fresh_db, monkeypatch):
+    monkeypatch.setattr(config, "BUDGET_STOP_CNY", 100.0)
+    monkeypatch.setattr(config, "BUDGET_DAILY_CNY", 0.01)
+    monkeypatch.setattr(config, "BUDGET_CYCLE_CNY", 0.5)
+    llm._log_call("test", "api", "m", {"cost": {"total": 0.02}}, 0, None)
+    with pytest.raises(llm.BudgetExceeded):
+        llm._guard()
+    monkeypatch.setattr(config, "BUDGET_DAILY_CNY", 0.0)
+    monkeypatch.setattr(config, "BUDGET_CYCLE_CNY", 0.01)
+    llm.start_cycle(0.0)
+    try:
+        with pytest.raises(llm.BudgetExceeded):
+            llm._guard()
+    finally:
+        llm.end_cycle()

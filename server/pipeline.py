@@ -88,6 +88,7 @@ async def run_cycle() -> dict:
         cost_before = db.total_cost(conn)
     finally:
         conn.close()
+    llm.start_cycle(cost_before)
 
     stats: dict = {}
     verified_n = 0
@@ -190,6 +191,7 @@ async def run_cycle() -> dict:
             conn.commit()
         finally:
             conn.close()
+        llm.end_cycle()
     return {"run_id": run_id, "status": status, "verified": verified_n, "repos": repo_n,
             "stats": stats, "error": error}
 

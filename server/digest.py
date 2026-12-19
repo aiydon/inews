@@ -49,6 +49,15 @@ AI_OFFICIAL_SOURCES = {
     "cursor_changelog", "gemini_api_changelog", "zcode_changelog",
     "siliconflow_updates",
 }
+# A political leader/summit story that mentions AI in passing belongs in the
+# politics/edge pool, not the default AI brief, unless it comes from a dedicated
+# AI first-party source or a strict AI category.
+POLITICAL_CONTEXT_TERMS = (
+    "习近平", "特朗普", "拜登", "普京", "马克龙", "王毅", "g20", "二十国集团",
+    "峰会", "总统", "首相", "总理", "白宫", "国务院", "外交部", "人大", "政协",
+    "议会", "国会", "选举", "竞选", "民主党", "共和党", "制裁", "关税", "会晤",
+    "会谈", "国事访问", "领导人",
+)
 FINANCE_TERMS = (
     "财经", "金融", "量化投资", "量化交易", "量化私募", "量化金融", "量化研究",
     "量化策略", "因子投资", "统计套利", "高频交易", "算法交易", "对冲基金",
@@ -220,6 +229,14 @@ def assess_relevance(
         core_reasons.append("title_ai_term")
     if sources & AI_OFFICIAL_SOURCES:
         core_reasons.append("official_ai_source")
+    if (
+        _has_term(title_text, POLITICAL_CONTEXT_TERMS)
+        and not (sources & AI_OFFICIAL_SOURCES)
+        and cat not in STRICT_AI_CATEGORIES
+    ):
+        reasons.extend(core_reasons)
+        reasons.append("political_context")
+        core_reasons = []
     # Broad "产品应用", background mentions and a company watchlist tag are
     # kept as edge candidates, not silently promoted to the default AI brief.
     if cat in AI_CATEGORIES and not core_reasons:
