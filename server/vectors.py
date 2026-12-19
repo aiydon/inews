@@ -19,10 +19,10 @@ class EmbeddingError(RuntimeError):
 
 
 DEFAULT_DOMAIN = "其他"
-VECTOR_STATUSES = ("verified", "mostly")
-EMBED_TEXT_LIMIT = 2400
-CLUSTER_MAX_PER_DOMAIN = 8
-CLUSTER_ITERATIONS = 12
+VECTOR_STATUSES = config.TRUSTED_STATUSES
+EMBED_TEXT_LIMIT = config.EMBED_TEXT_LIMIT
+CLUSTER_MAX_PER_DOMAIN = config.EMBED_CLUSTER_MAX_PER_DOMAIN
+CLUSTER_ITERATIONS = config.EMBED_CLUSTER_ITERATIONS
 
 
 def configured() -> bool:
@@ -71,7 +71,7 @@ class EmbeddingClient:
         self.timeout = float(timeout or config.EMBED_TIMEOUT_SEC)
         self._client = httpx.Client(
             base_url=self.base_url,
-            timeout=httpx.Timeout(self.timeout, connect=10.0),
+            timeout=httpx.Timeout(self.timeout, connect=config.EMBED_CONNECT_TIMEOUT_SEC),
             follow_redirects=True,
             trust_env=False,
             transport=transport,
@@ -89,7 +89,7 @@ class EmbeddingClient:
 
     def _post(self, path: str, **kwargs: Any) -> dict[str, Any]:
         last: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(max(1, config.EMBED_RETRIES)):
             try:
                 response = self._client.post(path, **kwargs)
                 response.raise_for_status()
@@ -99,7 +99,7 @@ class EmbeddingClient:
                 return data
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
                 last = exc
-                if attempt < 2:
+                if attempt + 1 < max(1, config.EMBED_RETRIES):
                     continue
                 break
         raise EmbeddingError(f"embedding request failed: {type(last).__name__ if last else 'unknown'}")

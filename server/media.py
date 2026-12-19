@@ -51,13 +51,24 @@ SKIP_URL_RE = re.compile(
     r"s\.w\.org/images/core/emoji|/include/images/tracking/",
     re.I,
 )
+MAX_MEDIA_DIMENSION = 20_000
 MIN_IMAGE_W = 240
 MIN_IMAGE_H = 160
 MIN_IMAGE_BYTES = 2000
+MAX_IMAGE_PIXELS = 48_000_000
+MIN_IMAGE_ASPECT = 0.22
+MAX_IMAGE_ASPECT = 4.5
+MIN_ANIMATED_GIF_BYTES = 15_000
 MIN_VIDEO_W = 320
 MIN_VIDEO_H = 180
 MIN_VIDEO_SECONDS = 2.0
 MIN_VIDEO_BYTES = 50_000
+IMAGE_SCORE_WIDTH = 1600
+IMAGE_SCORE_HEIGHT = 1000
+VIDEO_SCORE_WIDTH = 1920
+VIDEO_SCORE_HEIGHT = 1080
+SCORE_WIDTH_WEIGHT = 0.6
+SCORE_HEIGHT_WEIGHT = 0.4
 IMAGE_FORMAT_MIME = {
     "JPEG": "image/jpeg",
     "PNG": "image/png",
@@ -100,7 +111,7 @@ def _canonical(url: str) -> str:
 def _int_dim(v: Any) -> int | None:
     try:
         n = int(str(v).strip().lower().replace("px", ""))
-        return n if 0 < n <= 20000 else None
+        return n if 0 < n <= MAX_MEDIA_DIMENSION else None
     except Exception:
         return None
 
@@ -132,14 +143,17 @@ def inspect_image(data: bytes) -> tuple[dict[str, Any] | None, str]:
         return None, f"unsupported image format {fmt or 'unknown'}"
     if width < MIN_IMAGE_W or height < MIN_IMAGE_H:
         return None, f"low resolution {width}x{height}"
-    if width * height > 48_000_000:
+    if width * height > MAX_IMAGE_PIXELS:
         return None, f"oversized image {width}x{height}"
     ratio = width / max(height, 1)
-    if ratio < 0.22 or ratio > 4.5:
+    if ratio < MIN_IMAGE_ASPECT or ratio > MAX_IMAGE_ASPECT:
         return None, f"extreme aspect ratio {width}x{height}"
-    if fmt == "GIF" and (frames <= 1 and len(data) < 15_000):
+    if fmt == "GIF" and (frames <= 1 and len(data) < MIN_ANIMATED_GIF_BYTES):
         return None, "small static gif"
-    resolution = (0.6 * min(width, 1600) / 1600 + 0.4 * min(height, 1000) / 1000) * 100
+    resolution = (
+        SCORE_WIDTH_WEIGHT * min(width, IMAGE_SCORE_WIDTH) / IMAGE_SCORE_WIDTH
+        + SCORE_HEIGHT_WEIGHT * min(height, IMAGE_SCORE_HEIGHT) / IMAGE_SCORE_HEIGHT
+    ) * 100
     score = round(min(100.0, resolution), 1)
     return {"mime": mime, "width": width, "height": height,
             "duration": 0.0, "quality_score": score}, ""
@@ -181,7 +195,10 @@ def inspect_video(path, size: int) -> tuple[dict[str, Any] | None, str]:
         return None, f"low video resolution {width}x{height}"
     if duration and duration < MIN_VIDEO_SECONDS:
         return None, f"video too short ({duration:.1f}s)"
-    resolution = (0.6 * min(width, 1920) / 1920 + 0.4 * min(height, 1080) / 1080) * 100
+    resolution = (
+        SCORE_WIDTH_WEIGHT * min(width, VIDEO_SCORE_WIDTH) / VIDEO_SCORE_WIDTH
+        + SCORE_HEIGHT_WEIGHT * min(height, VIDEO_SCORE_HEIGHT) / VIDEO_SCORE_HEIGHT
+    ) * 100
     return {"width": width, "height": height, "duration": round(duration, 2),
             "quality_score": round(min(100.0, resolution), 1)}, ""
 
@@ -1015,27 +1032,7 @@ def for_story(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
         seen.add(mid)
         if max_items and len(out) >= max_items:
             break
-        out.append({
-            "id": mid,
-            "url": d["url"],
-            "local_path": d.get("local_path") or "",
-            "kind": d.get("kind") or "image",
-            "mime": d.get("mime") or "",
-            "width": d.get("width"),
-            "height": d.get("height"),
-            "duration": float(d.get("duration") or 0),
-            "quality_score": float(d.get("quality_score") or 0),
-            "bytes": int(d.get("bytes") or 0),
-            "status": d.get("status") or "pending",
-            "alt": d.get("alt") or "",
-            "caption": d.get("caption") or "",
-            "source_url": d.get("source_url") or "",
-            "source_name": d.get("source_name") or "",
-            "source_item_id": d.get("source_item_id"),
-            "source_channel_url": d.get("source_channel_url") or "",
-            "source_original_url": d.get("source_original_url") or "",
-            "source_key": d.get("source_key") or "",
-        })
+        out.append(serialize_media(d))
     return out
 
 
@@ -1077,7 +1074,7 @@ def serialize_media(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def story_media(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]]:
-    return [serialize_media(row) for row in for_story(conn, story_id, max_items=max_items)]
+    return for_story(conn, story_id, max_items=max_items)
 
 
 def media_summaries(conn, story_ids: list[int] | set[int]) -> dict[int, dict[str, Any]]:

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { getJSON, useApi } from "../api";
+import { getJSON, useApi, type SemanticRelated } from "../api";
 import { Empty, Link, Loading, SectionTitle } from "../components";
 
 type VectorPoint = {
@@ -39,19 +39,8 @@ type VectorStatus = {
   last_indexed_at: string;
 };
 
-type RelatedItem = {
-  id: number;
-  title: string;
-  summary: string;
-  domain: string;
-  same_domain: boolean;
-  score: number;
-  status: string;
-  cluster_label: string;
-  url: string;
-};
-
-type SearchHit = RelatedItem;
+type RelatedItem = SemanticRelated;
+type SearchHit = SemanticRelated;
 
 const COLORS = ["var(--accent)", "var(--blue)", "var(--green)", "var(--amber)", "var(--red)", "#8b5cf6", "#0f766e", "#b45309"];
 

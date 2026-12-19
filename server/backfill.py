@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from . import config, db, ingest, media
+from . import config, db, ingest, media, queries
 
 
 def select_items(days: int, limit: int, digest_only: bool = False) -> list[dict[str, Any]]:
@@ -25,7 +25,7 @@ def select_items(days: int, limit: int, digest_only: bool = False) -> list[dict[
                    AND i.source_key!='github' AND i.source_key NOT LIKE 'arxiv%'"""
         args: list[Any] = []
         if digest_only:
-            sql += " AND (s.status IN ('verified','mostly') OR s.category='开源项目')"
+            sql += f" AND (s.status IN {queries.TRUSTED_SQL} OR s.category='开源项目')"
         if days > 0:
             sql += " AND COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?"
             args.append(cutoff)

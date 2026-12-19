@@ -18,6 +18,7 @@ from . import (
     evidence_audit,
     geo,
     provenance,
+    queries,
     source_audit,
     vectors,
     verify,
@@ -48,37 +49,11 @@ def _story(r) -> dict[str, Any]:
     return d
 
 
-HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'arxiv%'
-) AND NOT EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'arxiv%'
-)) """
-
-HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github'
-) AND NOT EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='github'
-)) """
-
-FIRST_TIME = "COALESCE(NULLIF(s.first_published_at,''), s.first_seen)"
-
+HIDE_PURE_ARXIV = queries.HIDE_PURE_ARXIV
+HIDE_PURE_GITHUB = queries.HIDE_PURE_GITHUB
+FIRST_TIME = queries.FIRST_TIME
 IMPORTANCE_SQL = db.IMPORTANCE_SQL
-
-LIST_SQL = f"""
-SELECT s.*,
-  ({IMPORTANCE_SQL}) AS importance,
-  (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id) claim_count,
-  (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id AND c.status='supported') supported_count,
-  (SELECT COUNT(*) FROM repo_checks rc WHERE rc.story_id=s.id) repo_count,
-  (SELECT group_concat(name,'|') FROM (
-      SELECT src.name, MAX(src.is_primary) ip, MAX(src.weight) w,
-             MAX(i.published_at) latest
-      FROM items i JOIN sources src ON src.key=i.source_key
-      WHERE i.story_id=s.id
-      GROUP BY src.name
-      ORDER BY ip DESC, w DESC, latest DESC, src.name)) source_names
-FROM stories s
-"""
+LIST_SQL = queries.LIST_SQL
 
 
 @app.get("/api/bootstrap")
@@ -118,9 +93,9 @@ def _activity(conn) -> list[dict[str, Any]]:
     days = [(today - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
     cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT substr(COALESCE(NULLIF(first_published_at,''), first_seen),1,10) day,
+        f"""SELECT substr(COALESCE(NULLIF(first_published_at,''), first_seen),1,10) day,
                   COUNT(*) total,
-                  SUM(CASE WHEN status IN ('verified','mostly') THEN 1 ELSE 0 END) verified
+                  SUM(CASE WHEN status IN {queries.TRUSTED_SQL} THEN 1 ELSE 0 END) verified
            FROM stories
            WHERE COALESCE(NULLIF(first_published_at,''), first_seen)>=?
            GROUP BY day""",
@@ -137,8 +112,8 @@ def _activity(conn) -> list[dict[str, Any]]:
 def _topics(conn) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT category name, COUNT(*) count,
-                  SUM(CASE WHEN status IN ('verified','mostly') THEN 1 ELSE 0 END) verified
+        f"""SELECT category name, COUNT(*) count,
+                  SUM(CASE WHEN status IN {queries.TRUSTED_SQL} THEN 1 ELSE 0 END) verified
            FROM stories
            WHERE COALESCE(NULLIF(first_published_at,''), first_seen)>=?
              AND COALESCE(category,'')!=''

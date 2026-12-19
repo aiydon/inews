@@ -19,11 +19,6 @@ from dateutil import parser as dateparser
 from . import config, dates, db, provenance
 from . import media as media_mod
 
-TRACKING = {
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid",
-    "gclid", "ref", "source", "spm", "from", "share_token", "share_source",
-}
-
 EN_TERMS = [
     "artificial intelligence", " ai ", "llm", "large language model", "openai", "anthropic",
     "deepseek", "gemini", "claude", "chatgpt", "deepmind", "machine learning", "neural",

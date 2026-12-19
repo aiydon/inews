@@ -8,6 +8,11 @@ from typing import Any
 
 from . import db, digest
 
+MIN_AI_SAMPLE = 5
+REMOVE_AI_SAMPLE = 10
+CORE_RATE_KEEP = 0.65
+EDGE_RATE_DOWNGRADE = 0.35
+
 
 def audit_sources(conn=None, days: int = 14) -> dict[str, Any]:
     own = conn is None
@@ -80,11 +85,11 @@ def audit_sources(conn=None, days: int = 14) -> dict[str, Any]:
                 action = "official_keep"
             elif topic != "AI":
                 action = "other_topic_keep"
-            elif ai_domain < 5:
+            elif ai_domain < MIN_AI_SAMPLE:
                 action = "insufficient_ai_sample"
-            elif core == 0 and ai_domain >= 10:
+            elif core == 0 and ai_domain >= REMOVE_AI_SAMPLE:
                 action = "candidate_remove"
-            elif core_rate < 0.65 or edge_rate > 0.35:
+            elif core_rate < CORE_RATE_KEEP or edge_rate > EDGE_RATE_DOWNGRADE:
                 action = "downgrade"
             else:
                 action = "keep"

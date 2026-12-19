@@ -262,44 +262,6 @@ export function nextRunText(run: Run | null): { time: string; hint: string } {
   return { time, hint: `约 ${Math.round(diff / 60)} 小时后` };
 }
 
-export type HotListItem = {
-  rank: number;
-  title: string;
-  url: string;
-  heat?: string;
-  source?: string;
-};
-
-export type HotListPlatform = {
-  key: string;
-  name: string;
-  items: HotListItem[];
-  error?: string;
-};
-
-export type HotLists = {
-  fetched_at: string | null;
-  platforms: HotListPlatform[];
-};
-
-export type HotTopic = {
-  rank: number;
-  id: string;
-  story_public_id: string;
-  title: string;
-  source: string;
-  source_count: number;
-  signal_count: number;
-  participant_count: number;
-  source_names: string[];
-  latest_at: string;
-  aihot_url: string;
-  original_url: string;
-  story_url: string;
-  local_story_id: number | null;
-  fetched_at: string;
-};
-
 export type WordCloudTerm = {
   term: string;
   weight: number;
@@ -415,16 +377,6 @@ export type Bootstrap = {
 
 export async function getJSON<T>(url: string): Promise<T> {
   const r = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
-  return r.json();
-}
-
-export async function sendJSON<T>(url: string, method: string, body?: unknown): Promise<T> {
-  const r = await fetch(url, {
-    method,
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json();
 }

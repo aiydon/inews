@@ -12,7 +12,7 @@ from typing import Any
 warnings.filterwarnings("ignore", category=SyntaxWarning)
 import jieba  # noqa: E402
 
-from . import db  # noqa: E402
+from . import db, queries  # noqa: E402
 
 STOPWORDS_PATH = Path(__file__).resolve().parent / "resources" / "stopwords.txt"
 EXTRA_STOPWORDS = {
@@ -33,12 +33,8 @@ EXTRA_STOPWORDS = {
 EN_RE = re.compile(r"[A-Za-z][A-Za-z0-9.+_-]{1,30}")
 CN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 TRIM = " \t\r\n.,!?;:()[]{}<>\"'“”‘’《》【】"
-HIDE_PURE_GITHUB = """ NOT (s.source_count=1 AND EXISTS (
-SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github')
-AND NOT EXISTS (SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key!='github')) """
-HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
-SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'arxiv%')
-AND NOT EXISTS (SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'arxiv%')) """
+HIDE_PURE_GITHUB = queries.HIDE_PURE_GITHUB
+HIDE_PURE_ARXIV = queries.HIDE_PURE_ARXIV
 
 _CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
 _CACHE_TTL = 45.0

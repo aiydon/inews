@@ -6,11 +6,11 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from . import cluster, dates, db, digest, provenance, subjects
+from . import cluster, config, dates, db, digest, provenance, ranking, subjects
 from . import media as media_mod
 
-STORY_STATUSES = ("verified", "mostly", "disputed", "unverified")
-STATUS_RANK = {"verified": 0, "mostly": 1, "disputed": 2, "unverified": 3}
+STORY_STATUSES = config.STORY_STATUSES
+STATUS_RANK = config.STATUS_RANK
 GENERIC_ORG_WORDS = set(db.ROOT_TERMS) | {
     "人工智能", "大模型", "AI", "ai", "模型发布", "产品应用", "研究论文", "开源项目",
     "硬件算力", "公司商业", "政策监管", "政治", "经济", "文化", "观点分析", "其他",
@@ -526,38 +526,16 @@ def _group_announcements(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _sort_candidates(items: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
     if sort == "importance":
         return sorted(items, key=lambda x: (-x["importance"], x["id"]))
-    remaining = sorted(items, key=lambda x: (-x["importance"], x["id"]))
-    result: list[dict[str, Any]] = []
-    org_counts: Counter[str] = Counter()
-    publisher_counts: Counter[str] = Counter()
-    product_counts: Counter[str] = Counter()
-    supplier_counts: Counter[str] = Counter()
-    last_tutorial = False
-    while remaining:
-        best_i = 0
-        best_key = None
-        for i, item in enumerate(remaining):
-            penalty = (
-                8.0 * org_counts[item.get("subject_org_key") or item.get("org_key") or ""]
-                + 5.0 * publisher_counts[item.get("publisher_key") or ""]
-                + 5.0 * product_counts[item.get("product_key") or ""]
-                + 4.0 * supplier_counts[item.get("supplier_key") or ""]
-                + (4.0 if item.get("tutorial") else 0.0)
-                + (6.0 if item.get("tutorial") and last_tutorial else 0.0)
-                - 4.0 * float(item.get("primary_source_weight") or 0.5)
-            )
-            score = float(item["importance"]) - penalty
-            key = (-score, item["id"])
-            if best_key is None or key < best_key:
-                best_key, best_i = key, i
-        chosen = remaining.pop(best_i)
-        result.append(chosen)
-        org_counts[chosen.get("subject_org_key") or chosen.get("org_key") or ""] += 1
-        publisher_counts[chosen.get("publisher_key") or ""] += 1
-        product_counts[chosen.get("product_key") or ""] += 1
-        supplier_counts[chosen.get("supplier_key") or ""] += 1
-        last_tutorial = bool(chosen.get("tutorial"))
-    return result
+    ranked = ranking.rank_items(
+        items,
+        id_of=lambda item: int(item["id"]),
+        importance_of=lambda item: float(item["importance"]),
+        source_weight_of=lambda item: float(
+            item.get("primary_source_weight") or ranking.DEFAULT_SOURCE_WEIGHT
+        ),
+        include_full_penalties=True,
+    )
+    return [item for item, _score in ranked]
 
 
 def _top12_diversity(items: list[dict[str, Any]]) -> dict[str, Any]:

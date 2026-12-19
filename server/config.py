@@ -51,10 +51,19 @@ YTDLP_COOKIES_FILE = os.getenv("YTDLP_COOKIES_FILE", "")
 YTDLP_COOKIES_FROM_BROWSER = os.getenv("YTDLP_COOKIES_FROM_BROWSER", "")
 EMBED_BASE_URL = os.getenv("EMBED_BASE_URL", "").rstrip("/")
 EMBED_TIMEOUT_SEC = float(os.getenv("EMBED_TIMEOUT_SEC", "60"))
+EMBED_CONNECT_TIMEOUT_SEC = float(os.getenv("EMBED_CONNECT_TIMEOUT_SEC", "10"))
+EMBED_RETRIES = int(os.getenv("EMBED_RETRIES", "3"))
 EMBED_BATCH_SIZE = int(os.getenv("EMBED_BATCH_SIZE", "32"))
 EMBED_PER_CYCLE = int(os.getenv("EMBED_PER_CYCLE", "80"))
 CROSS_DOMAIN_PENALTY = float(os.getenv("CROSS_DOMAIN_PENALTY", "0.25"))
-PORT = int(os.getenv("PORT", "8791"))
+EMBED_TEXT_LIMIT = int(os.getenv("EMBED_TEXT_LIMIT", "2400"))
+EMBED_CLUSTER_MAX_PER_DOMAIN = int(os.getenv("EMBED_CLUSTER_MAX_PER_DOMAIN", "8"))
+EMBED_CLUSTER_ITERATIONS = int(os.getenv("EMBED_CLUSTER_ITERATIONS", "12"))
+PORT = int(os.getenv("PORT", "8871"))
+
+TRUSTED_STATUSES = ("verified", "mostly")
+STORY_STATUSES = ("verified", "mostly", "disputed", "unverified")
+STATUS_RANK = {"verified": 0, "mostly": 1, "disputed": 2, "unverified": 3}
 
 # CNY per 1M tokens, from the model catalog (deepseek-flash).
 PRICE_INPUT = 0.3

@@ -7,7 +7,7 @@ from datetime import date as day_cls
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import dates, db
+from . import dates, db, queries, ranking
 from . import media as media_mod
 
 PERIODS = {
@@ -49,7 +49,6 @@ AI_OFFICIAL_SOURCES = {
     "cursor_changelog", "gemini_api_changelog", "zcode_changelog",
     "siliconflow_updates",
 }
-GITHUB_HF_SOURCES = {"github", "github_blog", "github_changelog", "huggingface"}
 FINANCE_TERMS = (
     "财经", "金融", "量化投资", "量化交易", "量化私募", "量化金融", "量化研究",
     "量化策略", "因子投资", "统计套利", "高频交易", "算法交易", "对冲基金",
@@ -77,11 +76,6 @@ SOCIAL_TERMS = (
     "医院", "环境", "法律", "人口", "城市", "安全", "交通", "警方", "法院",
     "天气", "气象", "灾区", "民生",
 )
-HIDE_PURE_ARXIV = """ NOT (s.source_count=1 AND EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key LIKE 'arxiv%'
-) AND NOT EXISTS (
-  SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key NOT LIKE 'arxiv%'
-)) """
 
 def normalize_period(period: str) -> str:
     period = (period or "daily").strip().lower()
@@ -271,28 +265,14 @@ def build_digest(
                 {story_rel} AS reliable_at,
                 s.source_count, s.first_published_at, s.first_seen,
                 s.keywords_json, s.primary_url,
-                (SELECT group_concat(name,'|') FROM (
-                    SELECT src.name, MAX(src.is_primary) ip, MAX(src.weight) w,
-                           MAX(i.published_at) latest
-                    FROM items i JOIN sources src ON src.key=i.source_key
-                    WHERE i.story_id=s.id
-                    GROUP BY src.name
-                    ORDER BY ip DESC, w DESC, latest DESC, src.name
-                )) AS source_names,
-                (SELECT group_concat(sk,'|') FROM (
-                    SELECT DISTINCT i.source_key sk FROM items i
-                    WHERE i.story_id=s.id ORDER BY i.source_key
-                )) AS source_keys,
-                COALESCE((
-                    SELECT i.source_key FROM items i JOIN sources src ON src.key=i.source_key
-                    WHERE i.story_id=s.id
-                    ORDER BY src.is_primary DESC, src.weight DESC, i.id DESC LIMIT 1
-                ), '') AS primary_source_key
+                {queries.source_names_sql("s")} AS source_names,
+                {queries.source_keys_sql("s")} AS source_keys,
+                {queries.primary_source_sql("s")} AS primary_source_key
             FROM stories s
             WHERE {story_rel}>=?
               AND {story_rel}<?
-              AND (s.status IN ('verified','mostly') OR s.category='开源项目')
-              AND {HIDE_PURE_ARXIV}
+              AND (s.status IN {queries.TRUSTED_SQL} OR s.category='开源项目')
+              AND {queries.HIDE_PURE_ARXIV}
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
                      importance DESC, {story_rel} DESC""",
             (start_iso, end_iso),
@@ -301,7 +281,7 @@ def build_digest(
             f"""SELECT COUNT(*) FROM stories s
             WHERE {story_rel}>=?
               AND {story_rel}<?
-              AND (s.status IN ('verified','mostly') OR s.category='开源项目') AND {HIDE_PURE_ARXIV}""",
+              AND (s.status IN {queries.TRUSTED_SQL} OR s.category='开源项目') AND {queries.HIDE_PURE_ARXIV}""",
             (start_iso, end_iso),
         ).fetchone()[0]
 
@@ -344,59 +324,35 @@ def build_digest(
                 "primary_source_key": str(r["primary_source_key"] or ""),
                 "importance": float(r["importance"] or 0),
             })
-        # Rank within each topic with soft source diversity and a small
-        # first-party GitHub/Hugging Face presence bonus. This keeps the
-        # compact digest from being filled by one vendor blog while allowing
-        # independent GitHub/Hugging Face updates to appear when available.
+        # Rank within each topic with the shared diversity ranker.
         ordered_infos: list[dict[str, Any]] = []
         by_topic: dict[str, list[dict[str, Any]]] = {}
         for info in row_infos:
             by_topic.setdefault(info["topic"], []).append(info)
         for topic, infos in by_topic.items():
-            remaining = list(infos)
-            anchor_counts: Counter[str] = Counter()
-            all_counts: Counter[str] = Counter()
-            github_hf_picked = 0
-            while remaining:
-                best_i = 0
-                best_score = 0.0
-                best_key: tuple[float, int] | None = None
-                for idx, info in enumerate(remaining):
-                    anchor = info["primary_source_key"] or (info["source_keys"][0] if info["source_keys"] else "")
-                    keys_unique = set(info["source_keys"])
-                    score = (
-                        info["importance"]
-                        - 6.0 * anchor_counts[anchor]
-                        - 1.5 * sum(all_counts[k] for k in keys_unique)
-                        + 10.0 * source_weights.get(anchor, 0.5)
+            ranked = ranking.rank_items(
+                infos,
+                id_of=lambda info: int(info["row"]["id"]),
+                importance_of=lambda info: float(info["importance"]),
+                source_weight_of=lambda info: float(
+                    source_weights.get(
+                        info["primary_source_key"]
+                        or (info["source_keys"][0] if info["source_keys"] else ""),
+                        ranking.DEFAULT_SOURCE_WEIGHT,
                     )
-                    is_github_hf = bool(keys_unique & GITHUB_HF_SOURCES)
-                    if topic == "AI" and is_github_hf:
-                        score += 8.0 if github_hf_picked == 0 else 4.0
-                    key = (-score, int(info["row"]["id"]))
-                    if best_key is None or key < best_key:
-                        best_key = key
-                        best_score = score
-                        best_i = idx
-                picked = remaining.pop(best_i)
-                picked["rank_score"] = round(best_score, 2)
+                ),
+                github_hf_bonus_topic=topic,
+            )
+            for picked, score in ranked:
+                picked["rank_score"] = round(score, 2)
                 picked["primary_source_weight"] = round(
                     source_weights.get(
-                        picked["primary_source_key"] or (
-                            picked["source_keys"][0] if picked["source_keys"] else ""
-                        ),
-                        0.5,
+                        picked["primary_source_key"]
+                        or (picked["source_keys"][0] if picked["source_keys"] else ""),
+                        ranking.DEFAULT_SOURCE_WEIGHT,
                     ),
                     3,
                 )
-                anchor = picked["primary_source_key"] or (
-                    picked["source_keys"][0] if picked["source_keys"] else ""
-                )
-                anchor_counts[anchor] += 1
-                for key in set(picked["source_keys"]):
-                    all_counts[key] += 1
-                if set(picked["source_keys"]) & GITHUB_HF_SOURCES:
-                    github_hf_picked += 1
                 ordered_infos.append(picked)
         selected: list[dict[str, Any]] = []
         for info in ordered_infos:
