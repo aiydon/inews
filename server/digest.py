@@ -284,6 +284,7 @@ def build_digest(
                 s.source_count, s.first_published_at, s.first_seen,
                 s.keywords_json, s.primary_url,
                 {queries.source_names_sql("s")} AS source_names,
+                {queries.publisher_names_sql("s")} AS publisher_names,
                 {queries.source_keys_sql("s")} AS source_keys,
                 {queries.primary_source_sql("s")} AS primary_source_key
             FROM stories s
@@ -351,6 +352,7 @@ def build_digest(
                 "relevance": relevance,
                 "source_keys": source_keys,
                 "source_names": source_names,
+                "publisher_names": _source_names(r["publisher_names"]),
                 "subject_org_key": profile["subject_org_key"],
                 "product_key": profile["product_key"],
                 "primary_source_key": str(r["primary_source_key"] or ""),
@@ -408,6 +410,7 @@ def build_digest(
                 "url": f"/story/{r['id']}",
                 "primary_url": r["primary_url"] or "",
                 "source_names": info["source_names"],
+                "publisher_names": info.get("publisher_names", []),
                 "subject_org_key": info.get("subject_org_key", ""),
                 "product_key": info.get("product_key", ""),
                 "keywords": [str(k) for k in info["keywords"][:8]],

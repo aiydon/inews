@@ -66,6 +66,7 @@ export default function Vectors() {
   const [query, setQuery] = useState("");
   const [searchHits, setSearchHits] = useState<SemanticRelated[]>([]);
   const [searchMsg, setSearchMsg] = useState("");
+  const [visibleCount, setVisibleCount] = useState(80);
   const [view, setView] = useState<"map" | "list">(() =>
     typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches ? "list" : "map",
   );
@@ -77,6 +78,7 @@ export default function Vectors() {
   useEffect(() => {
     const url = `/api/vectors/map?limit=800${domain ? `&domain=${encodeURIComponent(domain)}` : ""}`;
     getJSON<VectorMapData>(url).then((d) => setMap(d)).catch(() => undefined);
+    setVisibleCount(80);
   }, [domain]);
 
   useEffect(() => {
@@ -222,31 +224,49 @@ export default function Vectors() {
                   <svg className="vectors-map" viewBox="0 0 800 520" role="img" aria-label="事件向量聚类地图">
                     <line x1="400" y1="20" x2="400" y2="500" className="vectors-axis" />
                     <line x1="20" y1="260" x2="780" y2="260" className="vectors-axis" />
-                    {points.map((p) => {
-                      const active = selectedId === p.id;
-                      return (
-                        <circle
-                          key={p.id}
-                          cx={400 + p.x * 360}
-                          cy={260 - p.y * 220}
-                          r={active ? 8 : 4.5}
-                          tabIndex={0}
-                          role="button"
-                          aria-label={`${p.title}，${p.domain}`}
-                          className={`vectors-point${active ? " is-selected" : ""}`}
-                          style={{ fill: colorFor(p.domain, domainNames) }}
-                          onClick={() => setSelectedId(p.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setSelectedId(p.id);
-                            }
-                          }}
-                        >
-                          <title>{p.domain} · {p.title}</title>
-                        </circle>
-                      );
-                    })}
+                    {[...points]
+                      .sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
+                      .map((p) => {
+                        const active = selectedId === p.id;
+                        const cx = 400 + p.x * 360;
+                        const cy = 260 - p.y * 220;
+                        return (
+                          <g
+                            key={p.id}
+                            className={`vectors-point-group${active ? " is-selected" : ""}`}
+                            tabIndex={0}
+                            role="button"
+                            aria-label={`${p.title}，${p.domain}`}
+                            onClick={() => setSelectedId(p.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setSelectedId(p.id);
+                              }
+                            }}
+                          >
+                            <title>{p.domain} · {p.title}</title>
+                            {active && <circle className="vectors-point-halo" cx={cx} cy={cy} r={13} />}
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={active ? 7.5 : 4.8}
+                              className="vectors-point"
+                              style={{ fill: colorFor(p.domain, domainNames) }}
+                            />
+                            {active && (
+                              <text
+                                className="vectors-point-label"
+                                x={cx > 600 ? cx - 14 : cx + 14}
+                                y={cy + 4}
+                                textAnchor={cx > 600 ? "end" : "start"}
+                              >
+                                {p.title.length > 18 ? `${p.title.slice(0, 17)}…` : p.title}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
                   </svg>
                 </div>
               </>
@@ -259,7 +279,7 @@ export default function Vectors() {
                   <p className="section-note">按领域筛选后点击事件查看相关文章。</p>
                 </div>
                 <div className="vectors-point-list" role="listbox" aria-label="事件列表">
-                  {points.map((p) => (
+                  {points.slice(0, visibleCount).map((p) => (
                     <button
                       key={p.id}
                       type="button"
@@ -273,6 +293,15 @@ export default function Vectors() {
                       <small>{p.domain} · {p.cluster_label || "未聚类"}</small>
                     </button>
                   ))}
+                  {points.length > visibleCount && (
+                    <button
+                      type="button"
+                      className="load-more-btn"
+                      onClick={() => setVisibleCount((n) => n + 80)}
+                    >
+                      显示更多事件（剩余 {points.length - visibleCount} 条）
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -286,7 +315,7 @@ export default function Vectors() {
             </div>
           </section>
 
-          <aside className="vectors-side">
+          <aside className={`vectors-side${selected ? " has-selection" : ""}`}>
             {selected ? (
               <>
                 <span className="eyebrow">当前选中</span>

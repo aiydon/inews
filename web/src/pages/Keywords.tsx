@@ -157,7 +157,7 @@ export default function Keywords() {
                 <div className="section-heading-main">
                   <h2>共现关系</h2>
                 </div>
-                <p className="section-note">显示关联度最高的 15 个派生词；全部词条可通过搜索或选择框查看。连线表示同一事件中的共现关系，颜色仅用于区分领域。</p>
+                <p className="section-note">桌面显示关联度最高的 12 个派生词，移动端使用上方选择框与联想列表浏览全部词条。连线表示同一事件中的共现关系，颜色仅用于区分领域。</p>
               </div>
               <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
             </section>

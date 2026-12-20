@@ -18,7 +18,6 @@ import {
   Link,
   Loading,
   PageHeader,
-  SectionTitle,
   StoryCard,
 } from "../components";
 import { fmtFullDate, fmtTimeOnly, timeAgo } from "../ui";
@@ -216,18 +215,6 @@ function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
   return (
     <article className="news-item hot-item">
       <div className="news-item-main">
-        <div className="news-meta">
-          <span className="status-badge status-hot status-badge-sm">
-            <i aria-hidden="true" />
-            热榜
-          </span>
-          <span className="news-category">{item.platform_name}</span>
-          <span className="meta-sep" aria-hidden="true">·</span>
-          <time title={`最近上榜时间:${fmtFullDate(entry.published_at)}`}>
-            {timeAgo(entry.published_at)}上榜
-          </time>
-          {item.times_seen > 1 && <span className="news-aux">连续上榜 {item.times_seen} 次</span>}
-        </div>
         <a className="news-title" href={entry.url} target="_blank" rel="noreferrer">
           {entry.title}
         </a>
@@ -237,6 +224,14 @@ function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
           {item.rank > 0 && <span>第 {item.rank} 位</span>}
           {heat && <span>热度 {heat}</span>}
           <span className="news-aux">外部链接</span>
+          <span className="news-foot-aux">
+            <span className="status-badge status-hot status-badge-sm">热榜</span>
+            <span className="news-category">{item.platform_name}</span>
+            <time title={`最近上榜时间：${fmtFullDate(entry.published_at)}`}>
+              {timeAgo(entry.published_at)}上榜
+            </time>
+            {item.times_seen > 1 && <span className="news-aux">连续上榜 {item.times_seen} 次</span>}
+          </span>
         </div>
       </div>
     </article>
@@ -438,16 +433,17 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const statusName = STATUSES.find((s) => s.key === filters.status)?.label || "全部";
   const windowName = WINDOWS.find((w) => w.key === filters.window)?.label || filters.window;
   const sortName = SORTS.find((s) => s.key === filters.sort)?.label || filters.sort;
-  const resultTitle = filters.q.trim()
-    ? `“${filters.q.trim()}”的搜索结果`
-    : filters.category || "新闻列表";
 
   return (
     <div className="feed-page" onClickCapture={handleStoryClickCapture}>
       <PageHeader
         title="信息流"
-        actions={
-          <label className="header-search">
+        dek="聚合多源报道，按核实状态、时间、分类和信源筛选。"
+      />
+
+      <section className="feed-toolbar-panel" aria-label="信息流筛选与操作" id="feed-events">
+        <div className="feed-toolbar-top">
+          <label className="feed-search">
             <span className="sr-only">搜索标题或摘要</span>
             <input
               className="search"
@@ -462,26 +458,8 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
               aria-label="搜索标题或摘要"
             />
           </label>
-        }
-      />
-
-      <div className="feed-controls">
-        <div className="status-tabs" role="tablist" aria-label="核实状态">
-          {STATUSES.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              role="tab"
-              aria-selected={filters.status === s.key}
-              className={filters.status === s.key ? "is-active" : ""}
-              onClick={() => updateFilters({ status: s.key })}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-        <div className="feed-toolbar">
           <select
+            className="desktop-filter"
             value={filters.window}
             onChange={(e) => updateFilters({ window: e.target.value })}
             aria-label="时间范围"
@@ -491,6 +469,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             ))}
           </select>
           <select
+            className="desktop-filter"
             value={filters.category}
             onChange={(e) => updateFilters({ category: e.target.value })}
             aria-label="分类"
@@ -499,6 +478,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           <select
+            className="desktop-filter"
             value={filters.sort}
             onChange={(e) => updateFilters({ sort: e.target.value })}
             aria-label="排序方式"
@@ -514,8 +494,34 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             aria-expanded={advancedOpen}
             aria-controls="advanced-filters"
           >
-            更多筛选{advancedCount > 0 ? ` · ${advancedCount}` : ""}
+            {advancedOpen ? "收起筛选" : "筛选"}{advancedCount > 0 ? ` ${advancedCount}` : ""}
           </button>
+        </div>
+
+        <div className="feed-status-row">
+          <div className="status-tabs" role="tablist" aria-label="核实状态">
+            {STATUSES.map((st) => (
+              <button
+                key={st.key}
+                type="button"
+                role="tab"
+                aria-selected={filters.status === st.key}
+                className={filters.status === st.key ? "is-active" : ""}
+                onClick={() => updateFilters({ status: st.key })}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+          <div className="feed-summary">
+            <span><b>{data?.total ?? 0}</b> 条结果</span>
+            {updatedAt && (
+              <span className="updated-at">{fmtTimeOnly(new Date(updatedAt).toISOString())} 更新</span>
+            )}
+            <button type="button" className="btn-quiet" onClick={() => reload()}>
+              刷新
+            </button>
+          </div>
         </div>
 
         {advancedOpen && (
@@ -605,6 +611,13 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
                 aria-label="最低可信度"
               />
             </label>
+            <div className="advanced-actions">
+              {hasActiveFilters && (
+                <button type="button" className="btn-quiet" onClick={clearAllFilters}>
+                  清除全部筛选
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -660,27 +673,7 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             </button>
           </div>
         )}
-      </div>
-
-      <div className="feed-result-head" id="feed-events">
-        <SectionTitle
-          k={`${data?.total ?? 0} 条`}
-          aside={
-            <div className="feed-result-actions">
-              {updatedAt && (
-                <span className="updated-at">
-                  {fmtTimeOnly(new Date(updatedAt).toISOString())} 更新
-                </span>
-              )}
-              <button type="button" className="btn-quiet" onClick={() => reload()}>
-                刷新
-              </button>
-            </div>
-          }
-        >
-          {resultTitle}
-        </SectionTitle>
-      </div>
+      </section>
 
       {error && <ErrorState title="暂时无法读取信息流" message="请检查网络连接后重试。" onRetry={reload} />}
       {!data && !error && <Loading label="正在读取信息流" />}
@@ -698,10 +691,11 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         />
       )}
       <div className="news-list">
-        {data?.items.map((entry) =>
+        {data?.items.map((entry, index) =>
           entry.kind === "story" ? (
             <StoryCard
               key={`story-${entry.story.id}`}
+              priority={index < 4}
               story={{
                 ...entry.story,
                 media_count: entry.story.media_count ?? entry.media_count,

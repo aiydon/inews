@@ -15,10 +15,10 @@ const VIEW_W = 900;
 const VIEW_H = 560;
 const CENTER_X = 450;
 const CENTER_Y = 280;
-const RING_RADII = [116, 188, 244];
+const RING_RADII = [122, 204, 258];
 const SINGLE_RADII = [176, 142];
 const CHILD_LABEL_MAX = 11;
-const MAX_CHILDREN = 15;
+const MAX_CHILDREN = 12;
 
 type RootNode = KeywordGraphNode & {
   color: string;
@@ -53,15 +53,9 @@ function truncate(term: string, max: number) {
 function ringPlan(count: number): { count: number; radius: number }[] {
   if (count <= 0) return [];
   if (count <= 7) return [{ count, radius: count <= 3 ? SINGLE_RADII[1] : SINGLE_RADII[0] }];
-  if (count <= 15) {
-    return [
-      { count: 6, radius: RING_RADII[0] },
-      { count: count - 6, radius: RING_RADII[1] },
-    ];
-  }
   return [
     { count: 6, radius: RING_RADII[0] },
-    { count: 9, radius: RING_RADII[1] },
+    { count: Math.min(6, count - 6), radius: RING_RADII[1] },
   ];
 }
 
@@ -212,7 +206,6 @@ export default function KeywordGraph({
               key={term}
               type="button"
               className={`kwg-legend-item ${active ? "on" : ""}`}
-              style={active ? { borderColor: color } : undefined}
               onClick={() => onSelect(term)}
               aria-pressed={active}
             >
@@ -242,7 +235,7 @@ export default function KeywordGraph({
             r={Math.max(...RING_RADII) + 18}
             fill={activeColor}
           />
-          {[...RING_RADII, 230].map((radius) => (
+          {RING_RADII.slice(0, 2).map((radius) => (
             <circle
               key={radius}
               className="kwg-orbit"

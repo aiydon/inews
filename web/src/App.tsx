@@ -125,6 +125,35 @@ function ThemeToggle({
   );
 }
 
+
+function NavIcon({ name }: { name: string }) {
+  const common = {
+    width: 17, height: 17, viewBox: "0 0 24 24", fill: "none",
+    stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const, "aria-hidden": true,
+  };
+  switch (name) {
+    case "overview":
+      return <svg {...common}><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>;
+    case "feed":
+      return <svg {...common}><path d="M4 6h16M4 12h16M4 18h11" /><circle cx="20" cy="18" r="1.5" /></svg>;
+    case "digest":
+      return <svg {...common}><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2V4Z" /><path d="M8 8h7M8 12h7M8 16h4" /></svg>;
+    case "keywords":
+      return <svg {...common}><circle cx="6" cy="12" r="2.2" /><circle cx="18" cy="6" r="2.2" /><circle cx="18" cy="18" r="2.2" /><path d="M8.1 11.2 15.9 7M8.1 12.8l7.8 4.2" /></svg>;
+    case "vectors":
+      return <svg {...common}><circle cx="6" cy="8" r="1.8" /><circle cx="12" cy="16" r="1.8" /><circle cx="18" cy="7" r="1.8" /><circle cx="19" cy="17" r="1.4" /><path d="M7.7 8.8 10.3 14M13.7 14.6l3.8-5.8" /></svg>;
+    case "sources":
+      return <svg {...common}><circle cx="12" cy="12" r="2" /><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8" /></svg>;
+    case "cost":
+      return <svg {...common}><path d="M4 19V5M4 19h16" /><path d="m7 15 4-4 3 2 4-6" /></svg>;
+    case "agent":
+      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>;
+    default:
+      return null;
+  }
+}
+
 function SideNav({
   active,
   variant,
@@ -152,7 +181,8 @@ function SideNav({
                 onClick={onPick}
                 aria-current={isCurrent ? "page" : undefined}
               >
-                {n.label}
+                <NavIcon name={n.key} />
+                <span>{n.label}</span>
               </Link>
             );
           })}
@@ -277,13 +307,17 @@ export default function App() {
             <button
               ref={menuButtonRef}
               type="button"
-              className="menu-btn"
+              className="menu-btn icon-btn"
               onClick={() => setMenu((m) => !m)}
               aria-label={menu ? "关闭导航菜单" : "打开导航菜单"}
               aria-expanded={menu}
               aria-controls="mobile-nav"
             >
-              <span aria-hidden="true">{menu ? "×" : "☰"}</span>
+              {menu ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+              )}
             </button>
           </div>
         </header>

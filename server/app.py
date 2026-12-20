@@ -79,6 +79,12 @@ async def _request_id(request: Request, call_next):
     rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
     response = await call_next(request)
     response.headers["x-request-id"] = rid
+    path = request.url.path
+    if path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=0, must-revalidate")
+    elif not path.startswith("/api/") and path != "/favicon.svg":
+        # SPA shell must always reference the latest built assets after a deploy.
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 
@@ -134,6 +140,7 @@ def _story(r) -> dict[str, Any]:
     d = dict(r)
     d["keywords"] = _j(d.pop("keywords_json", "[]"), [])
     d["source_names"] = [x for x in (d.get("source_names") or "").split("|") if x]
+    d["publisher_names"] = [x for x in (d.get("publisher_names") or "").split("|") if x]
     d["claim_count"] = d.get("claim_count") or 0
     d["supported_count"] = d.get("supported_count") or 0
     d["repo_count"] = d.get("repo_count") or 0

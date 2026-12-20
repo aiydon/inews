@@ -40,6 +40,7 @@ export type Story = {
   wash_detail: string;
   keywords: string[];
   source_names: string[];
+  publisher_names?: string[];
   first_seen: string;
   first_published_at: string;
   updated_at: string;
@@ -447,6 +448,7 @@ export type DigestStory = {
   url: string;
   primary_url: string;
   source_names: string[];
+  publisher_names?: string[];
   keywords: string[];
   claims: string[];
   media?: Media[];

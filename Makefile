@@ -66,6 +66,7 @@ typecheck:
 	bun run typecheck
 
 test:
+	bun test web/tests/ui.test.ts
 	uv run pytest -q
 
 date-preview:

@@ -200,20 +200,52 @@ export default function Agent() {
     <div className="page agent-page">
       <PageHeader
         title="Agent API"
-        dek="将接入地址与提示词交给任意 Agent，即可检索新闻、读取证据、生成简报与视频选题。"
+        dek="把接入地址和提示词交给任意 Agent，即可检索新闻、核对证据并生成简报或视频选题。"
       />
 
-      <section className="agent-connection" aria-label="接入信息">
-        <div className="agent-endpoint">
-          <span className="detail-label">接入地址</span>
+      <section className="agent-hero" aria-label="快速接入">
+        <div className="agent-hero-main">
+          <h2>让 Agent 完成新闻检索与事实核查</h2>
+          <ul className="agent-capabilities">
+            <li><b>新闻检索与日报</b><span>按北京时间、领域、核实状态分页读取候选与简报。</span></li>
+            <li><b>证据核查</b><span>读取原始来源、逐字引文、独立验证来源与冲突记录。</span></li>
+            <li><b>选题与视频脚本</b><span>筛选含本地媒体、代码仓库或存在争议的事件。</span></li>
+          </ul>
+          <div className="agent-hero-actions">
+            <button type="button" className="btn-primary" onClick={copyPrompt} disabled={!prompt}>
+              {copied ? "提示词已复制" : "复制完整提示词"}
+            </button>
+            <button type="button" className="btn-quiet" onClick={selectAllPrompt} disabled={!prompt}>
+              全选正文
+            </button>
+            <a className="btn-quiet" href={resolveUrl(promptUrl)} target="_blank" rel="noreferrer">
+              打开纯文本提示词 ↗
+            </a>
+          </div>
+          <div className={`copy-status ${feedback.kind}`} role="status" aria-live="polite">
+            {feedback.text || "剪贴板不可用时可使用“全选正文”手动复制，复制内容始终是原始纯文本。"}
+          </div>
+        </div>
+        <aside className="agent-endpoint-card" aria-label="API 服务地址">
+          <span className="detail-label">API Base URL</span>
           <code>{baseUrl}</code>
           <button
             type="button"
             className="btn-quiet"
             onClick={() => copyText(baseUrl, "接入地址已复制", "复制失败，请手动选择地址复制。")}
           >
-            复制地址
+            复制接入地址
           </button>
+          <p>全部接口只读，不会触发付费核查或修改数据。</p>
+        </aside>
+      </section>
+
+      <section className="agent-docs" aria-label="接口契约与文档">
+        <div className="section-heading">
+          <div className="section-heading-main">
+            <h2>接口契约与文档</h2>
+          </div>
+          <p className="section-note">网页文档与机器可读契约分开提供。</p>
         </div>
         <dl className="agent-meta-grid">
           <div>
@@ -221,25 +253,29 @@ export default function Agent() {
             <dd>{contractVersion}</dd>
           </div>
           <div>
-            <dt>API 文档</dt>
-            <dd><a href={resolveUrl(docsUrl)} target="_blank" rel="noreferrer">打开 Swagger 文档 ↗</a></dd>
+            <dt>网页 API 文档</dt>
+            <dd><a href={resolveUrl(docsUrl)} target="_blank" rel="noreferrer">Swagger 文档 ↗</a></dd>
           </div>
           <div>
-            <dt>OpenAPI</dt>
-            <dd><a href={resolveUrl(openapiUrl)} target="_blank" rel="noreferrer">读取 JSON 契约 ↗</a></dd>
+            <dt>机器可读契约</dt>
+            <dd><a href={resolveUrl(openapiUrl)} target="_blank" rel="noreferrer">OpenAPI JSON ↗</a></dd>
           </div>
           <div>
             <dt>纯文本提示词</dt>
-            <dd><a href={resolveUrl(promptUrl)} target="_blank" rel="noreferrer">打开 /api/agent/prompt ↗</a></dd>
+            <dd><a href={resolveUrl(promptUrl)} target="_blank" rel="noreferrer">/api/agent/prompt ↗</a></dd>
           </div>
         </dl>
       </section>
 
       <section className="agent-quickstart" aria-label="快速开始">
-        <h2>快速开始</h2>
+        <div className="section-heading">
+          <div className="section-heading-main">
+            <h2>快速开始</h2>
+          </div>
+        </div>
         <ol>
-          <li>复制下方完整提示词，作为 Agent 的系统指令或工作说明。</li>
-          <li>让 Agent 以接入地址作为 API Base URL，按用户目标自行选择接口。</li>
+          <li>复制完整提示词，作为 Agent 的系统指令或工作说明。</li>
+          <li>让 Agent 以 API Base URL 作为接口根地址，按用户目标自行选择接口。</li>
           <li>分页读取时携带第一页返回的 <code>snapshot_version</code>；返回 409 时从第一页重新读取。</li>
           <li>列表使用 <code>view=list</code> 降低上下文消耗，确定选题后再读取事件详情与媒体。</li>
         </ol>
@@ -249,7 +285,7 @@ export default function Agent() {
         <div className="section-toolbar">
           <div>
             <h2>完整提示词</h2>
-            <p>下面为可读排版预览；复制时保留原始纯文本。</p>
+            <p>以下为可读排版预览；复制时保留原始纯文本。</p>
           </div>
           <div className="section-actions">
             <button type="button" className="btn-primary" onClick={copyPrompt} disabled={!prompt}>
@@ -260,9 +296,6 @@ export default function Agent() {
             </button>
           </div>
         </div>
-        <div className={`copy-status ${feedback.kind}`} role="status" aria-live="polite">
-          {feedback.text || "在 HTTP 非安全上下文中无法访问剪贴板时，可使用“全选正文”手动复制。"}
-        </div>
         {error && <div className="inline-error" role="alert">{error}</div>}
         {!prompt && !error && <Loading label="正在读取提示词" />}
         {prompt && <PromptReader text={prompt} />}
@@ -271,8 +304,9 @@ export default function Agent() {
       <section className="agent-examples" aria-label="常见查询示例">
         <div className="section-heading">
           <div className="section-heading-main">
-            <h2>常见查询</h2>
+            <h2>按任务查询示例</h2>
           </div>
+          <p className="section-note">请求地址可直接复制，配合上方接入地址使用。</p>
         </div>
         <div className="agent-example-list">
           {examples.map((ex) => {

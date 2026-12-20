@@ -15,6 +15,7 @@ import {
   defaultDigestDate,
   fmtFullDate,
   formatIssueDate,
+  formatSourceSummary,
   isTodayBeijing,
   shiftIsoDate,
   statusLabel,
@@ -169,12 +170,7 @@ const DigestCard = memo(function DigestCard({
   const visibleClaims = compact ? [] : claims.slice(0, 3);
   const hiddenClaims = compact ? 0 : Math.max(0, claims.length - visibleClaims.length);
   const dateText = timeAgo(story.published_at);
-  const sourceLabel =
-    sourceNames.length <= 2 && sourceCount <= 2
-      ? sourceNames.join("、")
-      : `${sourceNames.slice(0, 2).join("、")}${
-          sourceNames.length > 2 || sourceCount > 2 ? ` 等 ${sourceCount} 个报道渠道` : ""
-        }`;
+  const sourceLabel = formatSourceSummary(story.publisher_names, sourceNames, sourceCount);
 
   return (
     <article className={`digest-item${compact ? " is-compact" : ""}`}>
@@ -182,13 +178,6 @@ const DigestCard = memo(function DigestCard({
         {String(rank).padStart(2, "0")}
       </div>
       <div className="digest-item-body">
-        <div className="news-meta digest-item-meta">
-          <StatusBadge status={story.status || "unverified"} small />
-          <VerificationKind kind={story.verification_kind} />
-          {story.category && <span className="news-category">{story.category}</span>}
-          <span className="meta-sep" aria-hidden="true">·</span>
-          <time title={fmtFullDate(story.published_at)}>{dateText}</time>
-        </div>
         {!url ? (
           <span className="digest-title">{title}</span>
         ) : external ? (
@@ -204,7 +193,7 @@ const DigestCard = memo(function DigestCard({
 
         {visibleClaims.length > 0 && (
           <div className="digest-evidence">
-            <span className="digest-evidence-label">核心依据</span>
+            <span className="digest-evidence-label">关键事实</span>
             <ul className="digest-claims">
               {visibleClaims.map((claim, idx) => (
                 <li key={idx}>{claim}</li>
@@ -212,7 +201,7 @@ const DigestCard = memo(function DigestCard({
             </ul>
             {hiddenClaims > 0 && (
               <details className="digest-more-claims">
-                <summary>另有 {hiddenClaims} 条依据</summary>
+                <summary>另有 {hiddenClaims} 条关键事实</summary>
                 <ul className="digest-claims">
                   {claims.slice(3).map((claim, idx) => (
                     <li key={idx}>{claim}</li>
@@ -238,7 +227,7 @@ const DigestCard = memo(function DigestCard({
         )}
 
         <div className="digest-item-foot">
-          <span className="digest-sources">{sourceLabel || "来源待确认"}</span>
+          <span className="digest-sources">{sourceLabel}</span>
           {url && (
             <span className="digest-links">
               {external ? (
@@ -246,16 +235,21 @@ const DigestCard = memo(function DigestCard({
                   打开来源 ↗
                 </a>
               ) : (
-                <Link to={url}>查看证据与原文 ↗</Link>
+                <Link to={url}>查看证据与原文 →</Link>
               )}
             </span>
           )}
+          <div className="news-meta digest-item-meta">
+            <StatusBadge status={story.status || "unverified"} small />
+            <VerificationKind kind={story.verification_kind} />
+            {story.category && <span className="news-category">{story.category}</span>}
+            <time title={fmtFullDate(story.published_at)}>{dateText}</time>
+          </div>
         </div>
       </div>
     </article>
   );
 });
-
 export default function Digest() {
   const [period, setPeriod] = useState<"daily" | "weekly">(initialPeriodForDate);
   const [date, setDate] = useState(() => initialDate(initialPeriodForDate()));
@@ -383,7 +377,6 @@ export default function Digest() {
     <div className="digest-page">
       <header className="digest-masthead">
         <div>
-          <span className="eyebrow">inews 简报</span>
           <h1>{period === "weekly" ? "每周简报" : "每日简报"}</h1>
         </div>
         <div className="segmented" role="tablist" aria-label="简报刊期">
@@ -459,34 +452,13 @@ export default function Digest() {
         </div>
       </div>
 
-      {ready && (
-        <p className="digest-summary-line">
-          {fmtCount(ready.story_count)} 条事件 · {fmtCount(ready.eligible_count)} 条候选 ·{" "}
-          {sections.length} 个领域
-          {ready.start_date && ready.end_date ? ` · ${ready.start_date} 至 ${ready.end_date}` : ""}
-        </p>
-      )}
-
-      <div className="digest-toolbar">
-        {sections.length > 0 && (
-          <div className="topic-tabs" role="tablist" aria-label="简报领域">
-            {sections.map((section) => {
-              const label = sectionDomain(section);
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeDomain === label}
-                  className={activeDomain === label ? "is-active" : ""}
-                  onClick={() => setDomain(label)}
-                >
-                  {label}
-                  <span>{fmtCount(section.stories.length)}</span>
-                </button>
-              );
-            })}
-          </div>
+      <div className="digest-subbar">
+        {ready ? (
+          <p className="digest-summary-line">
+            {fmtCount(ready.story_count)} 条事件 · {sections.length} 个领域 · 北京时间自然日
+          </p>
+        ) : (
+          <span className="digest-summary-line">正在整理简报</span>
         )}
         <div className="digest-toolbar-right">
           <div className="segmented segmented-sm" role="group" aria-label="阅读模式">
@@ -529,6 +501,27 @@ export default function Digest() {
         </div>
       </div>
 
+      {sections.length > 0 && (
+        <div className="topic-tabs digest-topic-tabs" role="tablist" aria-label="简报领域">
+          {sections.map((section) => {
+            const label = sectionDomain(section);
+            return (
+              <button
+                key={label}
+                type="button"
+                role="tab"
+                aria-selected={activeDomain === label}
+                className={activeDomain === label ? "is-active" : ""}
+                onClick={() => setDomain(label)}
+              >
+                {label}
+                <span>{fmtCount(section.stories.length)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {error && (
         <ErrorState title="暂时无法生成简报" message="请稍后重试。" onRetry={reload} />
       )}
@@ -543,10 +536,6 @@ export default function Digest() {
             const label = sectionDomain(section);
             return (
               <section key={label} className="digest-section">
-                <div className="digest-section-head">
-                  <h2>{label}</h2>
-                  <span>{fmtCount(section.stories.length)} 条</span>
-                </div>
                 <div className="digest-list">
                   {section.stories.map((story, index) => (
                     <DigestCard

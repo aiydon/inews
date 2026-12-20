@@ -286,19 +286,6 @@ export default function Sources() {
             ? `${items.length} 个信源，${okCount} 个最近采集成功，覆盖 ${countriesCount} 个信源所在地区。`
             : "采集渠道、出版机构、证据资格与质量维度。"
         }
-        actions={
-          <label className="header-search">
-            <span className="sr-only">搜索信源</span>
-            <input
-              className="search"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索名称、出版机构或域名"
-              aria-label="搜索信源"
-            />
-          </label>
-        }
       />
 
       {err && <ErrorState title="暂时无法读取信源" message="请稍后重试。" onRetry={load} />}
@@ -306,8 +293,43 @@ export default function Sources() {
 
       {items && (
         <>
-          <div className="source-filters">
-            <div className="topic-tabs" role="tablist" aria-label="按领域筛选信源">
+          <section className="source-filters" aria-label="信源筛选与搜索">
+            <div className="source-toolbar-top">
+              <label className="source-search">
+                <span className="sr-only">搜索信源</span>
+                <input
+                  className="search"
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜索名称、出版机构或域名"
+                  aria-label="搜索信源"
+                />
+              </label>
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as SortKey)}
+                aria-label="信源排序"
+              >
+                {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
+                  <option key={key} value={key}>{SORT_LABEL[key]}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={`filter-more${moreOpen ? " is-open" : ""}`}
+                onClick={() => setMoreOpen((v) => !v)}
+                aria-expanded={moreOpen}
+              >
+                {moreOpen ? "收起筛选" : "筛选"}{advancedCount > 0 ? ` ${advancedCount}` : ""}
+              </button>
+              {hasFilters && (
+                <button type="button" className="btn-quiet" onClick={clearFilters}>
+                  清除筛选
+                </button>
+              )}
+            </div>
+            <div className="topic-tabs source-topic-tabs" role="tablist" aria-label="按领域筛选信源">
               <button
                 type="button"
                 role="tab"
@@ -330,31 +352,10 @@ export default function Sources() {
                 </button>
               ))}
             </div>
-            <div className="source-toolbar">
-              <select
-                value={sort}
-                onChange={(e) => setSort(e.target.value as SortKey)}
-                aria-label="信源排序"
-              >
-                {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
-                  <option key={key} value={key}>{SORT_LABEL[key]}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className={`filter-more${moreOpen ? " is-open" : ""}`}
-                onClick={() => setMoreOpen((v) => !v)}
-                aria-expanded={moreOpen}
-              >
-                更多筛选{advancedCount > 0 ? ` · ${advancedCount}` : ""}
-              </button>
-              {hasFilters && (
-                <button type="button" className="btn-quiet" onClick={clearFilters}>
-                  清除筛选
-                </button>
-              )}
-            </div>
-          </div>
+            <p className="source-result-line" aria-live="polite">
+              显示 {filtered.length} / {items.length} 个信源
+            </p>
+          </section>
 
           {moreOpen && (
             <div className="source-advanced">
@@ -406,10 +407,6 @@ export default function Sources() {
             </div>
           )}
 
-          <p className="source-result-line" aria-live="polite">
-            显示 {filtered.length} / {items.length} 个信源
-          </p>
-
           {filtered.length === 0 ? (
             <Empty
               title="没有匹配的信源"
@@ -444,32 +441,34 @@ export default function Sources() {
                       <span className="source-main-cell">
                         <span className="source-name">{s.name}</span>
                         <span className="source-sub">
-                          {s.publisher || domainOf(s)}
+                          {s.publisher && s.publisher.trim() !== s.name.trim()
+                            ? s.publisher.trim()
+                            : domainOf(s)}
                           {!!s.is_primary && " · 一手来源"}
                         </span>
                         <span className="source-sub-mobile">
                           {(s.items_30d ?? 0)} 条 / 30 天 · {lastSuccess ? timeAgo(lastSuccess) : latest ? timeAgo(latest) : "尚未采集"}
                         </span>
                       </span>
-                      <span className="source-topic-cell">
+                      <span className="source-topic-cell" data-label="领域与类型">
                         <b>{s.topic || "其他"}</b>
                         <span>{ROLE_LABEL[s.channel_role || ""] || KIND_LABEL[s.kind] || s.kind}</span>
                       </span>
-                      <span className="source-region-cell">
+                      <span className="source-region-cell" data-label="所在地区">
                         <b>{s.country_name || s.country || "未知"}</b>
                         <span>{(s.lang || "").toUpperCase() || "—"}</span>
                       </span>
-                      <span className="source-state-cell">
+                      <span className="source-state-cell" data-label="采集状态">
                         <span className={`state-dot state-${tone}`} aria-hidden="true" />
                         <span>{collectionLabel(s)}</span>
                       </span>
-                      <span className="source-recent-cell">
+                      <span className="source-recent-cell" data-label="近期内容">
                         <b>{s.items_30d ?? 0} 条 / 30 天</b>
                         <span title={lastSuccess ? fmtFullDate(lastSuccess) : undefined}>
                           {lastSuccess ? timeAgo(lastSuccess) : latest ? timeAgo(latest) : "尚未采集"}
                         </span>
                       </span>
-                      <span className="source-quality-cell">
+                      <span className="source-quality-cell" data-label="综合质量">
                         <b>{s.quality_score != null ? Math.round(s.quality_score) : "—"}</b>
                         <span>{s.quality_grade ? `${s.quality_grade} · ${s.quality_label || "观察"}` : "样本不足"}</span>
                       </span>
@@ -477,8 +476,14 @@ export default function Sources() {
                     <div className="source-detail">
                       <div className="source-detail-grid">
                         <div>
-                          <span className="detail-label">出版机构</span>
-                          <p>{s.publisher || "未标注"}{s.publisher_key && s.publisher_key !== s.publisher ? `（${s.publisher_key}）` : ""}</p>
+                          <span className="detail-label">
+                            {s.publisher && s.publisher !== s.name ? "出版机构" : "出版机构标识"}
+                          </span>
+                          <p>
+                            {s.publisher && s.publisher !== s.name
+                              ? `${s.publisher}${s.publisher_key && s.publisher_key !== s.publisher ? `（${s.publisher_key}）` : ""}`
+                              : s.publisher_key || "未单独标注"}
+                          </p>
                         </div>
                         <div>
                           <span className="detail-label">主页 / 入口</span>

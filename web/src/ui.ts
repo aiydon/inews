@@ -37,6 +37,24 @@ export const ROLE_LABEL: Record<string, string> = {
   hot_signal: "热榜信号",
 };
 
+
+export function formatSourceSummary(
+  publishers: string[] | undefined,
+  channels: string[] | undefined,
+  channelCount = 0,
+): string {
+  const cleanP = (publishers || []).map((x) => x.trim()).filter(Boolean);
+  if (cleanP.length) {
+    if (cleanP.length <= 2) return cleanP.join("、");
+    return `${cleanP.slice(0, 2).join("、")} 等 ${cleanP.length} 家出版机构`;
+  }
+  const cleanC = (channels || []).map((x) => x.trim()).filter(Boolean);
+  if (!cleanC.length) return "来源待确认";
+  const total = Math.max(channelCount, cleanC.length);
+  if (cleanC.length <= 2 && total <= 2) return cleanC.join("、");
+  return `${cleanC.slice(0, 2).join("、")} 等 ${total} 个报道渠道`;
+}
+
 export function statusLabel(status: string | null | undefined): string {
   if (!status) return "等待核查";
   return STATUS_LABEL[status] || status;

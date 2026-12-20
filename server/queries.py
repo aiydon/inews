@@ -40,6 +40,17 @@ def source_names_sql(alias: str = "s") -> str:
       ORDER BY ip DESC, w DESC, latest DESC, src.name))"""
 
 
+def publisher_names_sql(alias: str = "s") -> str:
+    """Ordered meaningful publisher names, preferring original publishers over channel names."""
+    return f"""(SELECT group_concat(p,'|') FROM (
+      SELECT COALESCE(NULLIF(i.publisher,''), src.name) p,
+             MAX(src.is_primary) ip, MAX(src.weight) w
+      FROM items i JOIN sources src ON src.key=i.source_key
+      WHERE i.story_id={alias}.id
+      GROUP BY p
+      ORDER BY ip DESC, w DESC, p))"""
+
+
 def source_keys_sql(alias: str = "s") -> str:
     return f"""(SELECT group_concat(sk,'|') FROM (
       SELECT DISTINCT i.source_key sk FROM items i
@@ -60,6 +71,7 @@ SELECT s.*,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id) claim_count,
   (SELECT COUNT(*) FROM claims c WHERE c.story_id=s.id AND c.status='supported') supported_count,
   (SELECT COUNT(*) FROM repo_checks rc WHERE rc.story_id=s.id) repo_count,
-  {source_names_sql("s")} source_names
+  {source_names_sql("s")} source_names,
+  {publisher_names_sql("s")} publisher_names
 FROM stories s
 """

@@ -84,13 +84,12 @@ function ClaimRow({ c, idx, defaultOpen }: { c: Claim; idx: number; defaultOpen:
   ) && !c.evidence.some(
     (e) => e.quote_ok && e.supports && e.evidence_scope === "independent_media",
   );
-  const evidence = c.evidence
-    .slice()
-    .sort(
-      (a, b) =>
-        Number(a.supports) - Number(b.supports) ||
-        Number(b.quote_ok) - Number(a.quote_ok),
-    );
+  const evidence = c.evidence.slice();
+  const evidenceGroups = [
+    { key: "supporting", label: "支持证据", items: evidence.filter((e) => e.quote_ok && e.supports) },
+    { key: "opposing", label: "反对证据", items: evidence.filter((e) => e.quote_ok && !e.supports) },
+    { key: "uncertain", label: "尚无法确认的引文", items: evidence.filter((e) => !e.quote_ok) },
+  ].filter((g) => g.items.length > 0);
   return (
     <section className={`claim claim-${c.status}`}>
       <button
@@ -117,58 +116,71 @@ function ClaimRow({ c, idx, defaultOpen }: { c: Claim; idx: number; defaultOpen:
         </span>
       </button>
       {open && (
-        <div className="evidence-list">
+        <div className="evidence-groups">
           {evidence.length === 0 && (
             <p className="evidence-empty">模型没有找到可定位的原文引文，该声明按未见支持计。</p>
           )}
-          {evidence.map((e) => {
-            const originalHref = e.original_url || "";
-            const channelHref = e.source_url || "";
-            const hasBoth = Boolean(originalHref && channelHref && originalHref !== channelHref);
-            const mainHref = originalHref || channelHref;
-            const scope = e.evidence_scope || "";
-            const isOfficial = scope === "official_announcement";
-            const quoteDate = e.item_published_at || "";
-            return (
-              <article key={e.id} className={`evidence-item${e.quote_ok ? "" : " is-ungrounded"}${e.supports ? "" : " is-against"}`}>
-                <blockquote className="evidence-quote">“{e.quote}”</blockquote>
-                <div className="evidence-meta">
-                  <span className="evidence-source">{e.source_name || "来源待确认"}</span>
-                  <span className={`evidence-scope${isOfficial ? " is-official" : ""}`}>
-                    {evidenceScopeLabel(scope)}
-                  </span>
-                  {e.publisher && e.publisher !== e.source_name && (
-                    <span>出版机构：{e.publisher}</span>
-                  )}
-                  {quoteDate && (
-                    <time title={fmtFullDate(quoteDate)}>{fmtDate(quoteDate)}</time>
-                  )}
-                  {mainHref && (
-                    <a href={mainHref} target="_blank" rel="noreferrer">
-                      {originalHref ? `原文 ${hostOf(originalHref)} ↗` : `来源 ${hostOf(channelHref)} ↗`}
-                    </a>
-                  )}
-                  {hasBoth && (
-                    <a href={channelHref} target="_blank" rel="noreferrer">
-                      采集页面 ↗
-                    </a>
-                  )}
-                </div>
-                <div className="evidence-flags">
-                  {e.quote_ok ? (
-                    <span className="evidence-ok">引文已核对</span>
-                  ) : (
-                    <span className="evidence-warn">引文未逐字命中，已降权</span>
-                  )}
-                  <span className={e.supports ? "evidence-supports" : "evidence-contradicts"}>
-                    {e.supports ? "支持该声明" : "与该声明冲突"}
-                  </span>
-                  {e.known === false && <span>来源身份未知</span>}
-                </div>
-                {e.note && <p className="evidence-note">{e.note}</p>}
-              </article>
-            );
-          })}
+          {evidenceGroups.map((group) => (
+            <section key={group.key} className={`evidence-group evidence-group-${group.key}`}>
+              <h4 className="evidence-group-title">
+                {group.label}
+                <span>{group.items.length}</span>
+              </h4>
+              <div className="evidence-list">
+                {group.items.map((e) => {
+                  const originalHref = e.original_url || "";
+                  const channelHref = e.source_url || "";
+                  const hasBoth = Boolean(originalHref && channelHref && originalHref !== channelHref);
+                  const mainHref = originalHref || channelHref;
+                  const scope = e.evidence_scope || "";
+                  const isOfficial = scope === "official_announcement";
+                  const quoteDate = e.item_published_at || "";
+                  return (
+                    <article
+                      key={e.id}
+                      className={`evidence-item evidence-${group.key}${e.quote_ok ? "" : " is-ungrounded"}${e.supports ? "" : " is-against"}`}
+                    >
+                      <blockquote className="evidence-quote">“{e.quote}”</blockquote>
+                      <div className="evidence-meta">
+                        <span className="evidence-source">{e.source_name || "来源待确认"}</span>
+                        <span className={`evidence-scope${isOfficial ? " is-official" : ""}`}>
+                          {evidenceScopeLabel(scope)}
+                        </span>
+                        {e.publisher && e.publisher !== e.source_name && (
+                          <span>出版机构：{e.publisher}</span>
+                        )}
+                        {quoteDate && (
+                          <time title={fmtFullDate(quoteDate)}>{fmtDate(quoteDate)}</time>
+                        )}
+                        {mainHref && (
+                          <a href={mainHref} target="_blank" rel="noreferrer">
+                            {originalHref ? `原文 ${hostOf(originalHref)} ↗` : `来源 ${hostOf(channelHref)} ↗`}
+                          </a>
+                        )}
+                        {hasBoth && (
+                          <a href={channelHref} target="_blank" rel="noreferrer">
+                            采集页面 ↗
+                          </a>
+                        )}
+                      </div>
+                      <div className="evidence-flags">
+                        {e.quote_ok ? (
+                          <span className="evidence-ok">引文已核对</span>
+                        ) : (
+                          <span className="evidence-warn">引文未逐字命中，已降权</span>
+                        )}
+                        <span className={e.supports ? "evidence-supports" : "evidence-contradicts"}>
+                          {e.supports ? "支持该声明" : "与该声明冲突"}
+                        </span>
+                        {e.known === false && <span>来源身份未知</span>}
+                      </div>
+                      {e.note && <p className="evidence-note">{e.note}</p>}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
     </section>
@@ -282,12 +294,13 @@ export default function Story({ id }: { id: number }) {
         {storySummary(s) && <p className="story-dek">{storySummary(s)}</p>}
 
         <div className="story-source-line">
-          <span className="story-sources" title={uniquePublishers.join("、")}>
-            {uniquePublishers.length > 0
-              ? `${uniquePublishers.slice(0, 3).join("、")}${
-                  uniquePublishers.length > 3 ? ` 等 ${uniquePublishers.length} 家出版机构` : ""
-                }`
-              : uniqueSources.slice(0, 3).join("、")}
+          <span className="story-sources" title={uniquePublishers.join("、") || uniqueSources.join("、")}>
+            {(uniquePublishers.length ? uniquePublishers : uniqueSources).slice(0, 2).join("、")}
+            {(uniquePublishers.length || uniqueSources.length) > 2 && (
+              <span className="source-count">
+                等 {uniquePublishers.length || uniqueSources.length} 家出版机构
+              </span>
+            )}
           </span>
           <span>{channelCount} 个采集渠道</span>
           <span title="满足逐字引文核对、实际支持且原文与出版机构不重复的独立来源数；官方自述不视为独立验证">

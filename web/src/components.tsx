@@ -5,6 +5,7 @@ import {
   STATUS_LABEL,
   evidenceScopeLabel,
   fmtFullDate,
+  formatSourceSummary,
   timeAgo,
   verificationKindLabel,
 } from "./ui";
@@ -46,7 +47,6 @@ export function StatusBadge({
   const label = STATUS_LABEL[status] || status || "等待核查";
   return (
     <span className={`status-badge status-${status}${small ? " status-badge-sm" : ""}`}>
-      <i aria-hidden="true" />
       {label}
     </span>
   );
@@ -121,11 +121,13 @@ export function StoryCover({
   alt,
   className,
   priority = false,
+  onError,
 }: {
   url: string;
   alt: string;
   className?: string;
   priority?: boolean;
+  onError?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -139,22 +141,17 @@ export function StoryCover({
         alt={alt}
         loading={priority ? "eager" : "lazy"}
         decoding={priority ? "sync" : "async"}
-        onError={() => setFailed(true)}
+        onError={() => {
+          setFailed(true);
+          onError?.();
+        }}
       />
     </span>
   );
 }
 
-function sourceSummary(names: string[], channelCount: number): string {
-  const clean = names.filter(Boolean);
-  if (!clean.length) return "来源待确认";
-  const total = Math.max(channelCount, clean.length);
-  if (clean.length <= 2 && total <= 2) return clean.join("、");
-  const shown = clean.slice(0, 2).join("、");
-  return `${shown} 等 ${total} 个报道渠道`;
-}
 
-export function StoryCard({ story }: { story: Story }) {
+export function StoryCard({ story, priority = false }: { story: Story; priority?: boolean }) {
   const [read, setRead] = useState(false);
   useEffect(() => {
     setRead(readSet().has(story.id));
@@ -168,19 +165,14 @@ export function StoryCard({ story }: { story: Story }) {
   const videoCount = story.video_count ?? 0;
   const date = story.first_published_at || story.first_seen;
   const independent = story.independent_source_count;
+  const sourceLabel = formatSourceSummary(
+    story.publisher_names,
+    story.source_names,
+    story.source_count,
+  );
   return (
     <article className={`news-item${read ? " is-read" : ""} status-row-${story.status}`}>
       <div className="news-item-main">
-        <div className="news-meta">
-          <StatusBadge status={story.status} small />
-          <VerificationKind kind={story.verification_kind} />
-          <span className="news-category">{story.category}</span>
-          <span className="meta-sep" aria-hidden="true">·</span>
-          <time dateTime={date || undefined} title={fmtFullDate(date)}>
-            {timeAgo(date)}
-          </time>
-          <WashFlag risk={story.wash_risk} detail={story.wash_detail} />
-        </div>
         <Link
           to={`/story/${story.id}`}
           className="news-title"
@@ -193,7 +185,12 @@ export function StoryCard({ story }: { story: Story }) {
         </Link>
         {storySummary(story) && <p className="news-summary">{storySummary(story)}</p>}
         <div className="news-foot">
-          <span className="news-sources">{sourceSummary(story.source_names, story.source_count)}</span>
+          <span
+            className="news-sources"
+            title={(story.publisher_names?.length ? story.publisher_names : story.source_names).join("、")}
+          >
+            {sourceLabel}
+          </span>
           {typeof independent === "number" && independent > 0 && (
             <span
               className="news-independent"
@@ -202,10 +199,10 @@ export function StoryCard({ story }: { story: Story }) {
               {independent} 个独立来源
             </span>
           )}
-          {story.repo_count > 0 && <span className="news-aux">含代码仓库核查</span>}
+          {story.repo_count > 0 && <span className="news-aux">含仓库核查</span>}
           {mediaCount > 0 && (
             <span className="news-aux">
-              {videoCount > 0 ? `${Math.max(0, mediaCount - videoCount)} 张图片 · ${videoCount} 个视频` : `${mediaCount} 张图片`}
+              {videoCount > 0 ? `${Math.max(0, mediaCount - videoCount)} 图 · ${videoCount} 视频` : `${mediaCount} 张图片`}
             </span>
           )}
           {translated && (
@@ -217,6 +214,15 @@ export function StoryCard({ story }: { story: Story }) {
               原文对照
             </Link>
           )}
+          <span className="news-foot-aux">
+            <StatusBadge status={story.status} small />
+            <VerificationKind kind={story.verification_kind} />
+            <span className="news-category">{story.category}</span>
+            <time dateTime={date || undefined} title={fmtFullDate(date)}>
+              {timeAgo(date)}
+            </time>
+            <WashFlag risk={story.wash_risk} detail={story.wash_detail} />
+          </span>
         </div>
       </div>
       {cover && (
@@ -224,7 +230,7 @@ export function StoryCard({ story }: { story: Story }) {
           url={cover}
           alt={`${storyTitle(story)} 配图`}
           className="news-thumb"
-          priority={false}
+          priority={priority}
         />
       )}
     </article>
@@ -239,35 +245,6 @@ export function ConfidenceBar({ value }: { value: number }) {
         style={{ width: `${Math.max(3, Math.min(100, value))}%` }}
       />
     </div>
-  );
-}
-
-export function Sparkline({
-  data,
-  height = 60,
-}: {
-  data: { day: string; cost: number }[];
-  height?: number;
-}) {
-  const w = 560;
-  const h = height;
-  if (!data.length) return <div className="spark-empty">暂无调用数据</div>;
-  const max = Math.max(...data.map((d) => d.cost), 0.0001);
-  const step = data.length > 1 ? w / (data.length - 1) : w;
-  const pts =
-    data.length === 1
-      ? [[0, h - (data[0].cost / max) * (h - 8) - 4], [w, h - (data[0].cost / max) * (h - 8) - 4]]
-      : data.map((d, i) => [i * step, h - (d.cost / max) * (h - 8) - 4]);
-  const path = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
-  const area = `${path} L${w},${h} L0,${h} Z`;
-  return (
-    <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img">
-      <path d={area} fill="currentColor" opacity="0.08" />
-      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.6" />
-      {pts.map((p, i) => (
-        <circle key={i} cx={p[0]} cy={p[1]} r={i === pts.length - 1 ? 3 : 1.5} fill="currentColor" />
-      ))}
-    </svg>
   );
 }
 
