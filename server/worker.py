@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import signal
 from datetime import UTC, datetime, timedelta
 
@@ -19,6 +20,14 @@ def _should_run(conn) -> bool:
 
 async def main() -> None:
     db.init_db()
+    lock_path = config.RUN_DIR / "worker.lock"
+    lock_file = lock_path.open("w")
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("[worker] another worker is already running; exiting", flush=True)
+        lock_file.close()
+        return
     stop = asyncio.Event()
 
     def _stop(*_a) -> None:
@@ -49,6 +58,11 @@ async def main() -> None:
         except TimeoutError:
             pass
     print("[worker] stopped", flush=True)
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        lock_file.close()
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":

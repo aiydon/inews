@@ -4,10 +4,11 @@ import re
 from collections import Counter
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as day_cls
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import dates, db, event_dedupe, queries, ranking, subjects
+from . import dates, db, event_dedupe, queries, ranking, source_registry, subjects
 from . import media as media_mod
 
 PERIODS = {
@@ -42,13 +43,7 @@ STRICT_AI_CATEGORIES = {"模型发布", "开源项目"}
 # Dedicated first-party AI product/research blogs. Broad technology desks and
 # aggregators are excluded; their items still pass when the title/summary
 # explicitly carries a core AI term.
-AI_OFFICIAL_SOURCES = {
-    "openai", "anthropic_news", "google_ai", "deepmind", "msr", "apple_ml",
-    "nvidia_blog", "aws_ml", "huggingface", "kimi_blog", "minimax_blog",
-    "deepseek_updates", "qwen_blog", "seed_blog", "runway_dev",
-    "cursor_changelog", "gemini_api_changelog", "zcode_changelog",
-    "siliconflow_updates",
-}
+AI_OFFICIAL_SOURCES = source_registry.AI_OFFICIAL_SOURCES
 # A political leader/summit story that mentions AI in passing belongs in the
 # politics/edge pool, not the default AI brief, unless it comes from a dedicated
 # AI first-party source or a strict AI category.
@@ -102,7 +97,8 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
         except ValueError as exc:
             raise ValueError("date must be YYYY-MM-DD") from exc
     else:
-        anchor = datetime.now(TZ).date()
+        today = datetime.now(TZ).date()
+        anchor = today - timedelta(days=1) if period == "daily" else today
     if period == "daily":
         start_day = anchor
         end_day = anchor + timedelta(days=1)
@@ -127,15 +123,20 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
     }
 
 
+@lru_cache(maxsize=64)
+def _compiled_terms(terms: tuple[str, ...]) -> tuple[re.Pattern[str] | None, re.Pattern[str] | None]:
+    ascii_terms = [t.casefold() for t in terms if t.isascii()]
+    cjk_terms = sorted((t.casefold() for t in terms if not t.isascii()), key=len, reverse=True)
+    pat = re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(x) for x in ascii_terms) + r")(?![a-z0-9])") if ascii_terms else None
+    cjk_pat = re.compile("|".join(re.escape(x) for x in cjk_terms)) if cjk_terms else None
+    return pat, cjk_pat
+
+
 def _has_term(text: str, terms: tuple[str, ...]) -> bool:
-    for term in terms:
-        needle = term.casefold()
-        if needle.isascii():
-            if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", text):
-                return True
-        elif needle in text:
-            return True
-    return False
+    pat, cjk = _compiled_terms(terms)
+    if pat is not None and pat.search(text):
+        return True
+    return bool(cjk is not None and cjk.search(text))
 
 
 def _domain_for(
@@ -294,13 +295,15 @@ def build_digest(
                      importance DESC, {story_rel} DESC""",
             (start_iso, end_iso),
         ).fetchall()
-        eligible = conn.execute(
-            f"""SELECT COUNT(*) FROM stories s
-            WHERE {story_rel}>=?
-              AND {story_rel}<?
-              AND (s.status IN {queries.TRUSTED_SQL} OR s.category='开源项目') AND {queries.HIDE_PURE_ARXIV}""",
-            (start_iso, end_iso),
-        ).fetchone()[0]
+        now_utc = datetime.now(UTC)
+        today_bj = dates.today_shanghai(now_utc)
+        if win["anchor"] == today_bj:
+            future_limit = min(
+                datetime.fromisoformat(end_iso.replace("Z", "+00:00")),
+                now_utc + timedelta(hours=2),
+            ).isoformat(timespec="seconds")
+            rows = [r for r in rows if str(r["reliable_at"] or "") <= future_limit]
+        eligible = len(rows)
 
         term_domains = _keyword_domains(
             conn.execute("SELECT term,parent FROM keywords").fetchall()
@@ -386,13 +389,6 @@ def build_digest(
         selected: list[dict[str, Any]] = []
         for info in ordered_infos:
             r = info["row"]
-            claims = [
-                str(c["text"]) for c in conn.execute(
-                    """SELECT text FROM claims WHERE story_id=? AND status='supported'
-                       ORDER BY importance DESC, id""",
-                    (r["id"],),
-                )
-            ]
             selected.append({
                 "id": r["id"],
                 "title": info["title"],
@@ -413,21 +409,40 @@ def build_digest(
                 "subject_org_key": info.get("subject_org_key", ""),
                 "product_key": info.get("product_key", ""),
                 "keywords": [str(k) for k in info["keywords"][:8]],
-                "claims": claims,
-                "media": media_mod.story_media(conn, int(r["id"]), max_items=0),
+                "claims": [],
+                "media": [],
             })
-        hot_rows = conn.execute(
-            """SELECT h.* FROM hot_items h
-               JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
-                 ON h.platform=m.platform AND h.last_seen=m.ls
-               WHERE h.last_seen>=? AND h.last_seen<? AND h.rank<=8
-               ORDER BY CASE h.platform
-                   WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
-                   WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
-                   WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.id
-               LIMIT 160""",
-            (start_iso, end_iso),
-        ).fetchall()
+        if win["anchor"] >= today_bj:
+            hot_rows = conn.execute(
+                """SELECT h.* FROM hot_items h
+                   JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
+                     ON h.platform=m.platform AND h.last_seen=m.ls
+                   WHERE h.last_seen>=? AND h.last_seen<? AND h.rank<=8
+                   ORDER BY CASE h.platform
+                       WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
+                       WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
+                       WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.id
+                   LIMIT 160""",
+                (start_iso, end_iso),
+            ).fetchall()
+        else:
+            if period == "daily":
+                date_args: tuple[Any, ...] = (win["anchor"].isoformat(),)
+                date_where = "snapshot_date=?"
+            else:
+                date_args = (win["start_day"].isoformat(), win["end_day"].isoformat())
+                date_where = "snapshot_date>=? AND snapshot_date<?"
+            hot_rows = conn.execute(
+                f"""SELECT h.rowid id,h.* FROM hot_snapshots h
+                    WHERE {date_where} AND h.rank<=8
+                    ORDER BY h.snapshot_date DESC, CASE h.platform
+                        WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
+                        WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
+                        WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.rowid
+                    LIMIT 160""",
+                date_args,
+            ).fetchall()
+            hot_rows = [dict(r) | {"last_seen": r["captured_at"]} for r in hot_rows]
         hot_term_domains = term_domains
         hot_by_platform: dict[str, int] = {}
         hot_entries: list[dict[str, Any]] = []
@@ -443,7 +458,9 @@ def build_digest(
                 if hot_rel["relevance"] != "core":
                     continue
             hot_entries.append({
-                "id": 1_000_000_000 + int(h["id"]),
+                "id": f"hot:{platform}:{int(h['id'])}",
+                "story_id": None,
+                "hot_id": int(h["id"]),
                 "title": title,
                 "summary": f"{h['platform_name']} 第 {h['rank']} 位",
                 "topic": domain,
@@ -468,6 +485,51 @@ def build_digest(
             })
         selected.extend(hot_entries)
         selected = event_dedupe.dedupe_digest_items(selected)
+        final_ids: list[int] = []
+        for item in selected:
+            raw_sid = item.get("id")
+            sid = int(raw_sid) if isinstance(raw_sid, int) else 0
+            if 0 <= sid < 1_000_000_000:
+                final_ids.append(sid)
+            for rid in item.get("related_ids") or []:
+                if isinstance(rid, int) and 0 <= rid < 1_000_000_000:
+                    final_ids.append(rid)
+        final_ids = sorted(set(final_ids))
+        claims_by_story: dict[int, list[str]] = {}
+        for start in range(0, len(final_ids), 400):
+            chunk = final_ids[start:start + 400]
+            marks = ",".join("?" for _ in chunk)
+            for c in conn.execute(
+                f"""SELECT story_id,text FROM claims
+                    WHERE story_id IN ({marks}) AND status='supported'
+                    ORDER BY story_id,importance DESC,id""",
+                tuple(chunk),
+            ):
+                claims_by_story.setdefault(int(c["story_id"]), []).append(str(c["text"]))
+        for item in selected:
+            raw_sid = item.get("id")
+            sid = int(raw_sid) if isinstance(raw_sid, int) else 0
+            if 0 <= sid < 1_000_000_000:
+                related = [int(x) for x in (item.get("related_ids") or []) if isinstance(x, int) and x < 1_000_000_000]
+                item["claims"] = [
+                    text for k in [sid, *related] for text in claims_by_story.get(k, [])
+                ]
+        media_by_story = media_mod.for_stories_bulk(conn, final_ids, max_items=0)
+        for item in selected:
+            raw_sid = item.get("id")
+            sid = int(raw_sid) if isinstance(raw_sid, int) else 0
+            if 0 <= sid < 1_000_000_000:
+                related = [int(x) for x in (item.get("related_ids") or []) if isinstance(x, int) and x < 1_000_000_000]
+                media_items: list[dict[str, Any]] = []
+                seen_media: set[int] = set()
+                for k in [sid, *related]:
+                    for m in media_by_story.get(k, []):
+                        mid = int(m.get("id") or 0)
+                        if mid in seen_media:
+                            continue
+                        seen_media.add(mid)
+                        media_items.append(m)
+                item["media"] = media_items
         media_mod.attach_media_summaries(conn, selected)
     finally:
         conn.close()

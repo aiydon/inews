@@ -18,7 +18,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 - `/` 总览：全球覆盖、已核实、词云、趋势四个标签，默认显示地图与多国报道。
 - 词云：按 1 小时 / 6 小时 / 24 小时 / 7 天统计可见事件的标题、摘要和标签，使用 `jieba` 分词与仓库内置停用词表，点击热词可筛选信息流。
 - `/feed` 信息流：统一展示新闻事件、GitHub 开源项目和可持续追踪的多平台热榜条目；新闻与热榜使用一致卡片与 API 字段（含媒体摘要，封面图缓存地址相对 API Base URL 解析）；GitHub 项目以 README 摘要作为正文摘要；支持状态、时间、分类、关键词、国家、重要度/可信度阈值筛选。
-- `/digest` 简报：按每日 / 每周与指定日期区间汇总，合并为 AI、科技、财经、政治、社会、文化 6 个领域（科学与数学并入科技，经济并入财经，军事并入政治，区域并入社会；开源项目与热榜按语义归入对应领域）；每个事件带最多 12 项媒体的 `media` 数组与摘要字段；支持领域标签切换，页面只展示简报内容。
+- `/digest` 简报：默认按前一天（Asia/Shanghai）汇总，可切换每日 / 每周、日期、领域和完整/紧凑阅读；不再按条数截断，完整事件带全部本地 `media`、claims、来源和 `rank_score`；支持分享、复制 Markdown/链接。
 - `/agent` 提示词：统一列出全部数据接口和输出规范，由 agent 自行决定数据范围与输出形式。
 - `/keywords` 关键词：只读知识图谱，11 个领域向下派生，每个领域和词条支持一步、多步、实时联想；点击节点或联想词进入信息流筛选。
 - `/story/<id>` 详情：声明、代码仓库、聚合来源分标签查看；含最多 24 项图片/视频媒体轮播；左侧全局导航固定，侧栏显示下一轮时间。
@@ -26,6 +26,8 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 - `make run-once`：前台跑一轮采集 + 核查，便于调试。
 - `make logs`：跟踪 API / worker 日志。
 - `make check`：TypeScript 类型检查 + Python 编译检查。
+- `make test`：离线 Python 回归测试（当前 81 项）。
+- `/docs`、`/openapi.json`：在线 OpenAPI 契约；`/api/agent/meta` 返回 Base URL、契约版本、文档与示例。
 - 依赖管理：Python 用 **uv**（`pyproject.toml` / `uv.lock`），前端用 **bun**（`package.json` / `bun.lock`）。
 
 ## 它解决什么
@@ -79,9 +81,9 @@ flowchart LR
 
 | 区域 | 来源 |
 | --- | --- |
-| 美国 · 官方/研究 | OpenAI、Anthropic Newsroom / Research、Google、Google Research、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、Hugging Face Daily Papers / Trending Models、Meta Newsroom Technology、Together AI Blog、MIT News AI、GitHub（热门项目 / Blog / Changelog / Releases：vLLM、PyTorch）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS、PyTorch Foundation / Hugging Face 官方 YouTube、Runway Dev Changelog、Cursor Changelog、Google Gemini API 发布记录、Hugging Face Transformers Releases、Ollama Releases、vLLM / PyTorch / TensorFlow / LangChain 工程博客 |
+| 美国 · 官方/研究 | OpenAI、OpenAI Codex Releases、Anthropic Newsroom / Research、Google、Google Research、Google DeepMind、Microsoft Research、Apple ML Research、NVIDIA、AWS、Hugging Face（hf-mirror）、Hugging Face Daily Papers / Trending Models、Meta Newsroom Technology、Together AI Blog、MIT News AI、BAIR Berkeley AI Research、AI Snake Oil、ElevenLabs Blog、NASA News、GitHub（热门项目 / Blog / Changelog / Releases：vLLM、PyTorch）、arXiv（cs.AI API + cs / math / stat RSS）、OpenAI / Google DeepMind / Anthropic / Microsoft Research / NVIDIA 官方 YouTube 视频 RSS、PyTorch Foundation / Hugging Face 官方 YouTube、Runway Dev Changelog、Cursor Changelog、Google Gemini API 发布记录、Hugging Face Transformers Releases、Ollama Releases、vLLM / PyTorch / TensorFlow / LangChain 工程博客 |
 | 美国 · 媒体 | The Verge AI、MIT Technology Review、Ars Technica、WIRED、CNBC、TechCrunch、IEEE Spectrum、ScienceDaily、Science、Science News、Quanta、Scientific American、Techmeme、Hacker News、Fortune、ZDNET、Android Authority、MacRumors、The Hollywood Reporter |
-| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、字节跳动 Seed 博客、智谱 ZCode 更新记录、硅基流动更新公告、科学空间 · 苏剑林、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
+| 中国 · 一手 | Kimi（月之暗面）研究博客、MiniMax 研究博客、DeepSeek Change Log、Qwen 研究博客、字节跳动 Seed 博客、智谱 ZCode 更新记录、硅基流动更新公告、科学空间 · 苏剑林、国家统计局最新发布、南方科技大学新闻网 / 数学系新闻动态（HTML 索引，无 RSS） |
 | 中国 · 媒体 | 量子位、新智元、IT之家、雷锋网、InfoQ 中文、钛媒体、爱范儿、智东西、AIHOT（精选 RSS / 全部动态 API / 热点榜 API）、中国新闻网（国内/国际/财经/文化/社会）、知乎热榜、澎湃新闻、36氪、观察者网（RSSHub 公共实例，失败自动切换镜像）、Sixth Tone |
 | 中国 · 地区关注 | 地区观察 RSS：山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春 |
 | 欧洲 | Google DeepMind、Mistral AI News、Nature、Sifted、Tech.eu、The Decoder、France 24、BBC Technology、The Register、Heise AI、Der Spiegel Netzwelt |
@@ -102,7 +104,7 @@ flowchart LR
 
 补充测试（2026-12-15）：AIHOT RSS 要求 gzip 响应，httpx 默认协商 gzip 后可直接读取 50 条，但 RSS 只包含编辑精选，未入选的公开动态不会出现在 RSS。已补充调用 AIHOT 官方开放接口 `GET /api/v1/items?mode=all&window=24h&limit=100&by=published` 同步全部动态，以及 `GET /api/v1/hot-topics` 同步热点榜（User-Agent `aihot-api/2.0.0`，控制调用频率，不做网页抓取）。旧域名会自动 301 到新域名。多平台热榜改为优先使用公开 JSON 接口：百度 board API、今日头条 hot-board、B站 hotword、抖音 hot search、网易 hot news flow、掘金 article rank；知乎复用已接入的 RSSHub 热榜源；微博公开接口返回 403、RSSHub 路由不稳定，暂不纳入。实现位于 `server/hotlist.py`，每轮刷新后缓存到 `meta.hotlists_json`，通过 `/api/hotlists` 提供给总览「热点榜」。知乎官方 `/rss` 当前返回空内容，热榜通过 RSSHub 公共实例 `/zhihu/hot/total` 接入并配置 3 个镜像自动切换（公共实例可能偶尔失败）。GitHub Blog / Changelog 使用官方 RSS，热门项目继续走 GitHub Search API；arXiv 新增 `rss.arxiv.org/rss/cs|math|stat` RSS。地方关注使用 Google News RSS 检索山东/济南、北京、上海、广东/广州/深圳、湖北/武汉/吉林/长春（7 天窗口）；澎湃、36氪、观察者网使用 RSSHub 公共实例镜像。军事补充观察者网、The War Zone、Defense News。南方科技大学官网与新闻网、数学系主页均未发现 RSS/Atom（`/feed/` 404、`?feed=rss2` 返回 HTML），改用新闻网与数学系新闻动态 HTML 索引采集。Xinhua / People 的旧 RSS 通道内容停留在 2025 年或缺少发布时间，未接入；Guardian、BBC 在本机网络超时，也未接入。Hugging Face 官方 feed 直连被重置，仍使用 `hf-mirror.com/blog/feed.xml`；ModelScope 首页可直连但没有稳定的 RSS/API，Artificial Analysis 在本机 HTTP 下超时，暂均未接入。2026-12-16 按媒体质量淘汰 Phys.org AI、NPR 政治、NPR 商业、NPR 文化、Variety 五个低质量或纯文本源，新增 Fortune、France 24、ZDNET、Android Authority、MacRumors、The Hollywood Reporter、Sixth Tone 七个高图源；信源 API 同时返回可用媒体数、视频数、拒绝数和媒体评分。
 
-信源质量分级：`/api/sources` 按时效、30 日更新频率、权威性和可用性计算 0-100 分，分为 A 优质 / B 稳定 / C 观察 / D 低质，同时返回媒体总数、可用媒体数、视频数、拒绝数、平均图片质量分和媒体分级；质量分基于 Pillow/ffprobe 校验后的分辨率与规范，低清图片、图标/追踪像素/logo、短视频等被拒绝项不计入可用媒体。本轮删除长期停更的环球时报（1 条）；南方科技大学数学系新闻因官方相关但低频评为 C 观察保留。HTML 索引源现在从标题上下文和文章页提取真实发布日期，南科大数学系国自然基金新闻已回填为 2026-08-28。
+信源质量分级（2026-12-20 重构）：`/api/sources` 使用五维评分：采集健康度（成功率/延迟/停更/429）、内容质量（正文/日期/低信息密度）、信息增量（独立事件/原创率/重复率）、领域价值（AI 核心率或其他领域贡献）和资源成本；不再用当前权重作为评分输入。来源记录还包含出版机构、渠道角色、证据范围、内容类型、注册状态、复核时间、最近成功/延迟/HTTP 状态/条件请求缓存头；媒体质量统计仍单独返回。旧公式仅保留在按日期归档的调研记录中。新增 6 个 2026-12-20 试采通过来源的详情、完整 124 行多维审计 JSON 和调整依据见 [docs/PRELAUNCH_REFACTOR_2026-12-20.md](docs/PRELAUNCH_REFACTOR_2026-12-20.md) 与 [docs/SOURCE_AUDIT_2026-12-20.json](docs/SOURCE_AUDIT_2026-12-20.json)。
 
 ## 选择性出站代理
 
@@ -163,7 +165,9 @@ OUTBOUND_PROXY_TIMEOUT_SEC=30
 
 ```
 server/
-  app.py          FastAPI + SPA 静态服务
+  app.py          FastAPI + SPA 静态服务、统一错误/响应模型
+  api_models.py   契约版本、统一错误包和核心接口模型
+  source_registry.py 结构化信源注册、角色/证据范围/调度策略
   worker.py       后台循环（默认 30 分钟）
   pipeline.py     单轮：采集 → 聚类 → 核查 → 仓库 → 翻译 → 入库
   media.py        媒体提取 / 下载缓存 / story 聚合
@@ -180,7 +184,8 @@ server/
   resources/      内置停用词表 `stopwords.txt`（随仓库提供，不依赖外部路径）
   repo_verify.py  GitHub 元数据、浅克隆、pi agent
   llm.py          DeepSeek API / pi 子进程、成本记账、预算闸
-  db.py           SQLite schema、关键词与信源种子
+  db.py           SQLite schema、关键词与信源种子、迁移与快照触发器
+  source_audit.py 五维信源审计、建议权重与只读命令
   geo.py          世界地图国家坐标
 web/src/          React 前端（bun build；总览 / 信息流 / 详情 / 关键词 / 信源 / 成本）
 data/             SQLite、日志、仓库缓存（gitignored）
@@ -189,11 +194,15 @@ scripts/          start / stop / status
 
 ## API
 
-当前精简为 17 个只读 JSON 接口，不再保留重复别名、冗余热榜/列表和远端存储接口：
+当前精简为 19 个只读 JSON 接口，不再保留重复别名、冗余热榜/列表和远端存储接口：
+
+- 公共调试入口：`/docs`、`/redoc`、`/openapi.json`。所有错误统一为 `{detail,error:{code,message,field,retryable,request_id}}`。
+- 候选接口支持 `publisher`、`subject`、`product` 过滤；分页可携带 `snapshot_version`，过期返回 409。
 
 - `GET /api/feed` 统一信息流（事件 + GitHub 项目 + 热榜；支持 `status category keyword country q window sort min_importance min_confidence limit offset`；列表只带媒体摘要）。
-- `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库、完整本地 `media` 与核验状态）。
-- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周简报。**不再按条数截断**：AI 只保留核心事件，主题内按 `rank_score`（重要度、来源权重、机构/来源多样性、GitHub/Hugging Face 优先位）排序；返回该窗口全部符合条件事件、全部支持 claims 和每个事件的完整本地媒体。
+  - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库、完整本地 `media` 与核验状态；`detail_url`/`url` 明确区分 API 与网页入口）。
+  - `GET /api/stories/batch?ids=...&view=list|full` 批量读取最多 20 个事件；`view=list` 为轻量字段，不返回完整 claims/media。
+- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周简报。省略 `date` 时日报默认 Asia/Shanghai 前一自然日；**不再按条数截断**：AI 只保留核心事件，主题内按 `rank_score`（重要度、来源权重、机构/来源多样性、GitHub/Hugging Face 优先位）排序；返回该窗口全部符合条件事件、全部支持 claims 和每个事件的完整本地媒体；历史热榜读取每日快照。
 - `GET /api/digest/candidates` 完整选题候选池（分页、去重/公告分组、快照版本、统计；`mode=date_review` 获取日期待查，不再另设端点）。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md)。
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算、热榜摘要）。
 - `GET /api/sources` 信源状态、质量分和媒体统计。
@@ -206,8 +215,8 @@ scripts/          start / stop / status
 - `GET /api/vectors/map?domain=&limit=800` 事件语义地图、聚类和领域分布。
 - `GET /api/vectors/related/{story_id}?limit=10&same_domain=false` 语义相关文章。
 - `GET /api/vectors/search?q=...&domain=&limit=10` 本地向量语义检索。
-- `GET /api/agent/prompt` 下游模型提示词。
-- `GET /api/health` 服务、预算、本地媒体和向量索引状态。
+- `GET /api/agent/prompt` 下游模型提示词；`GET /api/agent/meta` 返回 Base URL、契约版本、文档与示例。
+- `GET /api/health` 服务、预算、本地媒体和向量索引状态；`/docs` 与 `/openapi.json` 提供统一契约。
 - 媒体通过本地 `GET /media/<local_path>` 提供。
 
 存储全部在本地：SQLite 保存事件、条目、证据、日期、媒体索引和向量；`data/media` 保存图片视频原始字节。向量由本地配置的私有 embedding 服务生成，仅用于领域正交化、聚类、地图和语义检索，不再使用远端知识库存储。详见 [docs/VECTORS.md](docs/VECTORS.md)。AI 简报核心相关性规则见 [docs/AI_DAILY_QUALITY.md](docs/AI_DAILY_QUALITY.md)。
@@ -216,9 +225,9 @@ scripts/          start / stop / status
 
 - 付费墙/反爬站点可能只拿到标题与摘要；这类来源无法提供正文引文，会被降权。
 - 日期的可信度与核实状态分开计算。无可信发布日期的事件不进入候选默认主榜，按首次发现日进入日期待查列表；当前生产快照仅对 8 条 Kimi 旧记录运行了只读预览，未执行批量日期改写。`make date-preview` 可复现预览，`uv run python -m server.date_audit apply` 与 `rollback --run <id>` 可回滚。
-- `make test` 运行离线回归测试；覆盖北京时间日界、跨年、延迟入库、缺失和仅更新时间、回退日期冲突、独立来源与同公司跨渠道、非支持引文、跨状态同标题冲突、更新日志多锚点/修订/重放/跨源转载、同厂商独立事件、稳定排序、空结果、状态隔离、主体/出版机构/供应商集中度、核心与边缘相关性、轻量列表、日期/身份审计回滚、选择性出站代理路由（direct / proxy / auto、无代理回退与网络错误重试）、新增信源解析，以及 embedding 客户端、领域正交化、聚类、地图、相关文章和本地语义搜索。
+- `make test` 运行离线回归测试（当前 81 项）；覆盖提示词占位符、OpenAPI/错误包、快照 409、批量详情、日期 Python/SQL 一致性、未来日期与部分日期、来源注册/独立调度/退避、五维来源审计、预印本自述降级、历史热榜快照、RSS 304/429，以及此前全部证据独立性、冲突、更新日志、去重、向量和媒体用例。
 - 历史 verified 的独立来源复核结果当前为 219 条中 71 条建议状态变化；优先复查集 64 条（同源 53、独立 6、无法判定 5）。这些是当前快照的只读诊断，不直接批量改写历史状态。
-- 信源试采、预算影响、迁移与回滚步骤、下游调用示例和七天快照对照见 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)。
+- 信源试采、预算影响、迁移与回滚步骤、下游调用示例和七天快照对照见 [docs/ROUND2_DELIVERY.md](docs/ROUND2_DELIVERY.md)；上线前重构、性能前后对比、信源/权重调整、Breaking changes 和回滚见 [docs/PRELAUNCH_REFACTOR_2026-12-20.md](docs/PRELAUNCH_REFACTOR_2026-12-20.md)。
 - 本地向量由 `make embed` 增量生成，`make vectors-status` 查看索引状态，`make vectors-rebuild` 重建领域正交向量、聚类和语义地图；私有 embedding 地址只配置在本地 `.env` 的 `EMBED_BASE_URL`，不写入对外文档或提交到仓库。详见 [docs/VECTORS.md](docs/VECTORS.md)。
 - 「已核实」是规则下的机器判定，不是终审；所有引文都可回看原文链接。
 - 默认监听 `0.0.0.0` 供校园网访问；API 为只读且无鉴权，请勿做公网端口转发。如需公网部署，请在前面加反向代理与访问控制。

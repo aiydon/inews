@@ -1,9 +1,14 @@
 import { useState } from "react";
-import { Budget, Run, fmtDate, money, num, useApi } from "../api";
+import { Budget, BudgetLimits, BudgetStatus, Run, fmtDate, money, num, useApi } from "../api";
 import { Link, Loading, SectionTitle, Sparkline } from "../components";
 
 type CostData = {
   budget: Budget;
+  today_cost?: number;
+  cycle_cost_avg?: number;
+  cost_per_verified?: number;
+  budget_limits?: Partial<BudgetLimits>;
+  budget_status?: Partial<BudgetStatus>;
   by_purpose: { purpose: string; calls: number; input: number; output: number; cost: number }[];
   daily: { day: string; cost: number; calls: number; tokens: number }[];
   engines: { engine: string; calls: number; cost: number }[];
@@ -43,6 +48,23 @@ export default function Cost() {
   if (error) return <div className="banner error">{error}</div>;
   if (!data) return <Loading label="读取成本账本" />;
   const b = data.budget;
+  const todayCost = data.today_cost ?? b.today_cost ?? b.today;
+  const cycleCostAvg = data.cycle_cost_avg ?? b.cycle_cost_avg;
+  const costPerVerified = data.cost_per_verified ?? b.cost_per_verified;
+  const limits = data.budget_limits ?? b.budget_limits;
+  const budgetState = data.budget_status ?? b.budget_status;
+  const budgetLabel = budgetState?.stopped
+    ? "已停止"
+    : budgetState?.daily_reached
+      ? "日预算已达"
+      : budgetState?.cycle_reached
+        ? "周期预算已达"
+        : "正常";
+  const budgetClass = budgetState?.stopped
+    ? "halt"
+    : budgetState?.daily_reached || budgetState?.cycle_reached
+      ? "warn"
+      : "ok";
   const tabs: { key: CostTab; label: string; meta: string }[] = [
     { key: "overview", label: "概览", meta: "费用趋势" },
     { key: "purpose", label: "用途", meta: `${data.by_purpose.length} 类` },
@@ -67,13 +89,41 @@ export default function Cost() {
             {b.spent.toFixed(2)}
           </div>
           <div className="big-sub">
-            累计 {b.calls} 次调用 · 今日 {money(b.today)}
+            累计 {b.calls} 次调用 · 今日 {money(todayCost)}
+          </div>
+          <div className={`budget-state budget-state-${budgetClass}`} role="status">
+            <span className="mono k">预算状态</span>
+            <b>{budgetLabel}</b>
+            {budgetState?.remaining_cny !== undefined && (
+              <span>剩余 {money(budgetState.remaining_cny)}</span>
+            )}
+            {limits && (
+              <span className="budget-limits">
+                上限：总 {money(limits.stop_cny)} · 日 {money(limits.daily_cny)} · 轮{" "}
+                {money(limits.cycle_cny)}
+              </span>
+            )}
           </div>
         </div>
         <div className="budget-facts">
           <div>
             <span>今日花费</span>
-            <b>{money(b.today)}</b>
+            <b>{money(todayCost)}</b>
+          </div>
+          <div>
+            <span>每轮平均成本</span>
+            <b>{money(cycleCostAvg)}</b>
+          </div>
+          <div>
+            <span>单个已核实事件成本</span>
+            <b>{money(costPerVerified)}</b>
+          </div>
+          <div>
+            <span>预算状态</span>
+            <b className={`budget-fact-state budget-fact-${budgetClass}`}>{budgetLabel}</b>
+            {budgetState?.remaining_cny !== undefined && (
+              <span className="budget-fact-note">剩余 {money(budgetState.remaining_cny)}</span>
+            )}
           </div>
           <div>
             <span>模型调用</span>
@@ -95,6 +145,13 @@ export default function Cost() {
             <span>每百万 tokens 单价</span>
             <b>
               输入 ¥{b.prices.input} 输出 ¥{b.prices.output}
+            </b>
+          </div>
+          <div>
+            <span>预算上限</span>
+            <b>
+              总 {money(limits?.stop_cny)} · 日 {money(limits?.daily_cny)} · 轮{" "}
+              {money(limits?.cycle_cny)}
             </b>
           </div>
         </div>

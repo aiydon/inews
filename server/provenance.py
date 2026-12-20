@@ -82,6 +82,12 @@ SOURCE_PUBLISHER: dict[str, str] = {
     "ollama_releases": "ollama",
     "transformers_releases": "huggingface",
     "tencent_cloud_updates": "tencent",
+ "stats_cn": "stats_cn",
+ "nasa": "nasa",
+ "bair": "uc_berkeley",
+ "ai_snake_oil": "aisnakeoil",
+ "openai_codex": "openai",
+ "elevenlabs": "elevenlabs",
 }
 
 DOMAIN_PUBLISHER: list[tuple[str, str]] = [

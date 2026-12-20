@@ -1077,6 +1077,46 @@ def story_media(conn, story_id: int, max_items: int = 24) -> list[dict[str, Any]
     return for_story(conn, story_id, max_items=max_items)
 
 
+def for_stories_bulk(conn, story_ids: list[int] | set[int], max_items: int = 0) -> dict[int, list[dict[str, Any]]]:
+    ids = sorted({int(sid) for sid in story_ids if isinstance(sid, int) and 0 <= sid < 1_000_000_000})
+    out: dict[int, list[dict[str, Any]]] = {sid: [] for sid in ids}
+    if not ids:
+        return out
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        marks = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""SELECT i.story_id, m.id, m.url, m.canonical_url, m.kind, m.mime, m.width, m.height,
+                       m.duration, m.quality_score, m.bytes, m.local_path, m.status,
+                       im.alt, im.caption, im.source_url, im.position, im.item_id source_item_id,
+                       i.url source_channel_url, i.original_url source_original_url, i.source_key source_key,
+                       src.name source_name
+                FROM media m
+                JOIN item_media im ON im.media_id=m.id
+                JOIN items i ON i.id=im.item_id
+                LEFT JOIN sources src ON src.key=i.source_key
+                WHERE i.story_id IN ({marks}) AND m.status='cached' AND COALESCE(m.local_path,'')!=''
+                ORDER BY i.story_id,
+                         CASE m.kind WHEN 'video' THEN 0 WHEN 'embed' THEN 1 WHEN 'image' THEN 2 ELSE 3 END,
+                         CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1 WHEN 'embed' THEN 2 ELSE 3 END,
+                         COALESCE(src.is_primary, 0) DESC, COALESCE(src.weight, 0) DESC,
+                         COALESCE(m.quality_score, 0) DESC, im.position, m.id""",
+            tuple(chunk),
+        ).fetchall()
+        seen: set[tuple[int, int]] = set()
+        for r in rows:
+            sid = int(r["story_id"])
+            mid = int(r["id"])
+            if (sid, mid) in seen:
+                continue
+            seen.add((sid, mid))
+            if max_items and len(out[sid]) >= max_items:
+                continue
+            d = dict(r)
+            out[sid].append(serialize_media(d))
+    return out
+
+
 def media_summaries(conn, story_ids: list[int] | set[int]) -> dict[int, dict[str, Any]]:
     """Return media summaries for story ids, with zero defaults for every requested id."""
     ids = sorted({int(sid) for sid in story_ids if isinstance(sid, int) and sid >= 0})

@@ -7,7 +7,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from . import config
+from . import config, source_registry
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -39,12 +39,47 @@ CREATE TABLE IF NOT EXISTS sources (
   topic TEXT DEFAULT 'AI',
   max_items INTEGER DEFAULT 0,
   proxy_mode TEXT NOT NULL DEFAULT 'direct',
+  publisher TEXT DEFAULT '',
+  publisher_key TEXT DEFAULT '',
+  channel_role TEXT DEFAULT 'independent_media',
+  content_types TEXT DEFAULT 'article',
+  evidence_scope TEXT DEFAULT 'independent_media',
+  topics TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  review_reason TEXT DEFAULT '',
+  reviewed_at TEXT DEFAULT '',
+  fetch_interval_min INTEGER NOT NULL DEFAULT 30,
+  next_run_at TEXT DEFAULT '',
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  last_success_at TEXT DEFAULT '',
+  last_http_status INTEGER NOT NULL DEFAULT 0,
+  etag TEXT DEFAULT '',
+  last_modified TEXT DEFAULT '',
+  avg_latency_ms REAL DEFAULT 0,
+  last_items_count INTEGER NOT NULL DEFAULT 0,
   last_run_at TEXT,
   last_status TEXT,
   last_error TEXT,
   item_count INTEGER NOT NULL DEFAULT 0
 );
-
+CREATE TABLE IF NOT EXISTS source_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_key TEXT NOT NULL,
+  run_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ok',
+  http_status INTEGER NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  items INTEGER NOT NULL DEFAULT 0,
+  new_items INTEGER NOT NULL DEFAULT 0,
+  error_kind TEXT DEFAULT '',
+  error TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_source_runs_key_ts ON source_runs(source_key, run_at);
+CREATE TABLE IF NOT EXISTS snapshot_state (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  version INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO snapshot_state(id, version) VALUES(1, 0);
 CREATE TABLE IF NOT EXISTS items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source_key TEXT NOT NULL,
@@ -303,6 +338,58 @@ CREATE TABLE IF NOT EXISTS hot_items (
 );
 CREATE INDEX IF NOT EXISTS idx_hot_items_platform ON hot_items(platform, rank);
 CREATE INDEX IF NOT EXISTS idx_hot_items_last ON hot_items(last_seen);
+CREATE TABLE IF NOT EXISTS hot_snapshots (
+    platform TEXT NOT NULL,
+    platform_name TEXT DEFAULT '',
+    title TEXT NOT NULL,
+    url TEXT DEFAULT '',
+    heat TEXT DEFAULT '',
+    source TEXT DEFAULT '',
+    rank INTEGER NOT NULL DEFAULT 0,
+    snapshot_date TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    PRIMARY KEY(platform, title, url, snapshot_date)
+);
+CREATE INDEX IF NOT EXISTS idx_hot_snapshots_date ON hot_snapshots(snapshot_date, platform, rank);
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_stories_ins AFTER INSERT ON stories BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_stories_upd AFTER UPDATE OF title,title_zh,summary,summary_zh,category,status,confidence,heat,source_count,item_count,primary_url,keywords_json,fingerprint,first_seen,first_published_at,updated_at,verified_at,independent_source_count,verification_reason,verification_kind ON stories BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_stories_del AFTER DELETE ON stories BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_items_ins AFTER INSERT ON items BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_items_upd AFTER UPDATE OF story_id,source_key,title,published_at,fetched_at,date_status,date_source,original_url,publisher_key,origin_key ON items BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_items_del AFTER DELETE ON items BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_claims_ins AFTER INSERT ON claims BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_claims_upd AFTER UPDATE OF status,confidence,support_count,source_count,independent_support_count ON claims BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_claims_del AFTER DELETE ON claims BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_evidence_ins AFTER INSERT ON evidence BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_evidence_del AFTER DELETE ON evidence BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_media_upd AFTER UPDATE OF status,local_path,width,height,url ON media BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_snapshot_sources_cfg AFTER UPDATE OF weight,is_primary,enabled,topic,name ON sources BEGIN
+  UPDATE snapshot_state SET version=version+1 WHERE id=1;
+END;
 """
 
 IMPORTANCE_SQL = """ROUND(MIN(100.0, (
@@ -330,6 +417,7 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(config.DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 
@@ -586,19 +674,19 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "aihot", "name": "AIHOT · 精选", "kind": "rss",
         "url": "https://aihot.news/feed.xml",
-        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.85,
+        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.52,
         "max_items": 50,
     },
     {
         "key": "aihot_all", "name": "AIHOT · 全部动态", "kind": "aihot_items",
         "url": "https://aihot.news/api/v1/items?mode=all&window=24h&limit=100&by=published",
-        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.68,
+        "home": "https://aihot.news", "lang": "zh", "is_primary": 0, "weight": 0.46,
         "max_items": 100,
     },
     {
         "key": "aihot_hot", "name": "AIHOT · 热点榜", "kind": "aihot_hot",
         "url": "https://aihot.news/api/v1/hot-topics",
-        "home": "https://aihot.news/hot", "lang": "zh", "is_primary": 0, "weight": 0.65,
+        "home": "https://aihot.news/hot", "lang": "zh", "is_primary": 0, "weight": 0.30,
         "max_items": 10,
     },
     {
@@ -701,7 +789,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     },
     {
         "key": "hn", "name": "Hacker News", "kind": "hackernews", "url": "",
-        "home": "https://news.ycombinator.com", "lang": "en", "is_primary": 0, "weight": 0.65,
+        "home": "https://news.ycombinator.com", "lang": "en", "is_primary": 0, "weight": 0.50,
     },
     {
         "key": "arxiv", "name": "arXiv cs.AI", "kind": "arxiv", "url": "",
@@ -930,13 +1018,13 @@ SEED_SOURCES: list[dict[str, Any]] = [
         "key": "techmeme", "name": "Techmeme", "kind": "rss",
         "url": "https://www.techmeme.com/feed.xml",
         "home": "https://www.techmeme.com/", "lang": "en", "is_primary": 0,
-        "weight": 0.55, "topic": "科技", "max_items": 15,
+        "weight": 0.45, "topic": "科技", "max_items": 15,
     },
     {
         "key": "zhihu_rss_hot", "name": "知乎热榜", "kind": "rss",
         "url": "https://rsshub.rssforever.com/zhihu/hot/total",
         "home": "https://www.zhihu.com/hot", "lang": "zh", "is_primary": 0,
-        "weight": 0.55, "topic": "其他", "max_items": 20,
+        "weight": 0.22, "topic": "其他", "max_items": 20,
     },
     {
         "key": "github_blog", "name": "GitHub Blog", "kind": "rss",
@@ -1206,10 +1294,48 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "weight": 0.68, "topic": "AI", "max_items": 40, "filter": 1, "proxy_mode": "proxy",
  },
  {
- "key": "sciam", "name": "Scientific American", "kind": "rss",
- "url": "https://www.scientificamerican.com/platform/syndication/rss/",
- "home": "https://www.scientificamerican.com/", "lang": "en", "is_primary": 0,
- "weight": 0.72, "topic": "科学", "max_items": 50,
+    "key": "sciam", "name": "Scientific American", "kind": "rss",
+    "url": "https://www.scientificamerican.com/platform/syndication/rss/",
+    "home": "https://www.scientificamerican.com/", "lang": "en", "is_primary": 0,
+    "weight": 0.72, "topic": "科学", "max_items": 50,
+ },
+ {
+    "key": "stats_cn", "name": "国家统计局 · 最新发布", "kind": "rss",
+    "url": "https://www.stats.gov.cn/sj/zxfb/rss.xml",
+    "home": "https://www.stats.gov.cn/sj/zxfb/", "lang": "zh", "is_primary": 1,
+    "weight": 0.92, "topic": "财经", "subtopics": ["社会", "经济"], "max_items": 80,
+    "proxy_mode": "direct",
+ },
+ {
+    "key": "nasa", "name": "NASA News", "kind": "rss",
+    "url": "https://www.nasa.gov/feed/", "home": "https://www.nasa.gov/news/",
+    "lang": "en", "is_primary": 1, "weight": 0.90, "topic": "科学",
+    "subtopics": ["科技"], "max_items": 30, "proxy_mode": "direct",
+ },
+ {
+    "key": "bair", "name": "BAIR · Berkeley AI Research", "kind": "rss",
+    "url": "https://bair.berkeley.edu/blog/feed.xml",
+    "home": "https://bair.berkeley.edu/blog/", "lang": "en", "is_primary": 1,
+    "weight": 0.86, "topic": "AI", "max_items": 20, "evidence_scope": "research_blog",
+    "proxy_mode": "direct",
+ },
+ {
+    "key": "ai_snake_oil", "name": "AI Snake Oil", "kind": "rss",
+    "url": "https://www.aisnakeoil.com/feed", "home": "https://www.aisnakeoil.com/",
+    "lang": "en", "is_primary": 0, "weight": 0.80, "topic": "AI", "max_items": 20,
+    "proxy_mode": "direct",
+ },
+ {
+    "key": "openai_codex", "name": "OpenAI Codex Releases", "kind": "github_releases",
+    "url": "https://api.github.com/repos/openai/codex/releases?per_page=20",
+    "home": "https://github.com/openai/codex/releases", "lang": "en", "is_primary": 0,
+    "weight": 0.78, "topic": "AI", "max_items": 10, "proxy_mode": "direct",
+ },
+ {
+    "key": "elevenlabs", "name": "ElevenLabs Blog", "kind": "rss",
+    "url": "https://elevenlabs.io/blog/rss.xml", "home": "https://elevenlabs.io/blog",
+    "lang": "en", "is_primary": 1, "weight": 0.76, "topic": "AI", "max_items": 20,
+    "proxy_mode": "direct",
  },
 ]
 
@@ -1255,7 +1381,8 @@ SOURCE_COUNTRY = {
     "latent_space_rss": "US", "gh_vllm": "US", "gh_pytorch": "US",
     "bbc_tech": "GB", "register_home": "GB", "heise_ai": "DE",
     "itmedia_aiplus": "JP", "etnews_ai": "KR", "economictimes_tech": "IN",
-    "sciam": "US",
+    "sciam": "US", "stats_cn": "CN", "nasa": "US", "bair": "US",
+    "ai_snake_oil": "US", "openai_codex": "US", "elevenlabs": "US",
 }
 
 
@@ -1388,6 +1515,37 @@ def seed(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE sources ADD COLUMN proxy_mode TEXT NOT NULL DEFAULT 'direct'"
         )
+    for col, ddl in (
+        ("publisher", "TEXT DEFAULT ''"),
+        ("publisher_key", "TEXT DEFAULT ''"),
+        ("channel_role", "TEXT DEFAULT 'independent_media'"),
+        ("content_types", "TEXT DEFAULT 'article'"),
+        ("evidence_scope", "TEXT DEFAULT 'independent_media'"),
+        ("topics", "TEXT DEFAULT ''"),
+        ("status", "TEXT NOT NULL DEFAULT 'active'"),
+        ("review_reason", "TEXT DEFAULT ''"),
+        ("reviewed_at", "TEXT DEFAULT ''"),
+        ("fetch_interval_min", "INTEGER NOT NULL DEFAULT 30"),
+        ("next_run_at", "TEXT DEFAULT ''"),
+        ("consecutive_failures", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_success_at", "TEXT DEFAULT ''"),
+        ("last_http_status", "INTEGER NOT NULL DEFAULT 0"),
+        ("etag", "TEXT DEFAULT ''"),
+        ("last_modified", "TEXT DEFAULT ''"),
+        ("avg_latency_ms", "REAL DEFAULT 0"),
+        ("last_items_count", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE sources ADD COLUMN {col} {ddl}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_items_source_pub ON items(source_key, published_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stories_status_time ON stories(status, first_published_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_claims_story ON claims(story_id)"
+    )
     icols = {r[1] for r in conn.execute("PRAGMA table_info(items)")}
     if "media_checked_at" not in icols:
         conn.execute("ALTER TABLE items ADD COLUMN media_checked_at TEXT")
@@ -1520,28 +1678,62 @@ def seed(conn: sqlite3.Connection) -> None:
         ("xinhua_politics",), ("xinhua_economy",), ("xinhua_culture",),
         ("xinhua_tech",), ("zhipu_research",),
     ])
-    _purge_retired_sources(conn)
-    for s in SEED_SOURCES:
+    if meta_get(conn, "retired_sources_purged_2026_12_20", "") != "1":
+        _purge_retired_sources(conn)
+        meta_set(conn, "retired_sources_purged_2026_12_20", "1")
+    registry_changed = meta_get(conn, "source_registry_version", "") != source_registry.REGISTRY_VERSION
+    specs = source_registry.registry_specs(SEED_SOURCES, SOURCE_COUNTRY)
+    existing_keys = {r[0] for r in conn.execute("SELECT key FROM sources")}
+    for s in specs:
         topic = s.get("topic", "AI")
         max_items = int(s.get("max_items", 0) or 0)
-        proxy_mode = str(s.get("proxy_mode", "direct") or "direct").strip().lower()
+        proxy_mode = source_registry.normalize_proxy_mode(s.get("proxy_mode")) if hasattr(source_registry, "normalize_proxy_mode") else str(s.get("proxy_mode", "direct") or "direct").strip().lower()
         if proxy_mode not in ("direct", "proxy", "auto"):
             proxy_mode = "direct"
-        conn.execute(
-            """INSERT OR IGNORE INTO sources
-               (key,name,kind,url,home,lang,is_primary,country,weight,enabled,topic,max_items,proxy_mode)
-               VALUES (:key,:name,:kind,:url,:home,:lang,:is_primary,:country,:weight,:enabled,
-                       :topic,:max_items,:proxy_mode)""",
-            {**s, "enabled": s.get("enabled", 1), "country": SOURCE_COUNTRY.get(s["key"], ""),
-             "topic": topic, "max_items": max_items, "proxy_mode": proxy_mode},
-        )
-        conn.execute(
-            """UPDATE sources SET name=?,kind=?,url=?,home=?,lang=?,is_primary=?,country=?,weight=?,
-               topic=?,max_items=?,proxy_mode=? WHERE key=?""",
-            (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
-             SOURCE_COUNTRY.get(s["key"], ""), s["weight"], topic, max_items, proxy_mode,
-             s["key"]),
-        )
+        if s["key"] not in existing_keys:
+            conn.execute(
+                """INSERT INTO sources
+                   (key,name,kind,url,home,lang,is_primary,country,weight,enabled,topic,max_items,proxy_mode,
+                    publisher,publisher_key,channel_role,content_types,evidence_scope,topics,status,
+                    review_reason,reviewed_at,fetch_interval_min)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (s["key"], s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
+                 s["country"], s["weight"], s.get("enabled", 1), topic, max_items, proxy_mode,
+                 s.get("publisher", ""), s.get("publisher_key", ""), s.get("channel_role", ""),
+                 s.get("content_types", ""), s.get("evidence_scope", ""), s.get("topics", topic),
+                 s.get("status", "active"), s.get("review_reason", ""), s.get("reviewed_at", ""),
+                 int(s.get("fetch_interval_min") or 30)),
+            )
+            continue
+        if registry_changed:
+            # One-time metadata/config migration. Subsequent startups preserve
+            # manual weight, status and proxy adjustments.
+            conn.execute(
+                """UPDATE sources SET name=?,kind=?,url=?,home=?,lang=?,is_primary=?,country=?,weight=?,
+                   topic=?,max_items=?,proxy_mode=?,publisher=?,publisher_key=?,channel_role=?,
+                   content_types=?,evidence_scope=?,topics=?,status=?,review_reason=?,reviewed_at=?,
+                   fetch_interval_min=? WHERE key=?""",
+                (s["name"], s["kind"], s["url"], s["home"], s["lang"], s["is_primary"],
+                 s["country"], s["weight"], topic, max_items, proxy_mode,
+                 s.get("publisher", ""), s.get("publisher_key", ""), s.get("channel_role", ""),
+                 s.get("content_types", ""), s.get("evidence_scope", ""), s.get("topics", topic),
+                 s.get("status", "active"), s.get("review_reason", ""), s.get("reviewed_at", ""),
+                 int(s.get("fetch_interval_min") or 30), s["key"]),
+            )
+        else:
+            conn.execute(
+                """UPDATE sources SET publisher=COALESCE(NULLIF(publisher,''),?),
+                   publisher_key=COALESCE(NULLIF(publisher_key,''),?),
+                   channel_role=COALESCE(NULLIF(channel_role,''),?),
+                   content_types=COALESCE(NULLIF(content_types,''),?),
+                   evidence_scope=COALESCE(NULLIF(evidence_scope,''),?),
+                   topics=COALESCE(NULLIF(topics,''),?) WHERE key=?""",
+                (s.get("publisher", ""), s.get("publisher_key", ""), s.get("channel_role", ""),
+                 s.get("content_types", ""), s.get("evidence_scope", ""), s.get("topics", topic),
+                 s["key"]),
+            )
+    if registry_changed:
+        meta_set(conn, "source_registry_version", source_registry.REGISTRY_VERSION)
     conn.execute(
         "UPDATE media SET status='pending', error='' WHERE status IN ('embed','remote')"
     )
@@ -1562,19 +1754,16 @@ def meta_set(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def snapshot_version(conn: sqlite3.Connection) -> str:
-    """Deterministic data version: stable across read-only requests, changes on writes."""
-    parts: list[str] = []
-    for sql in (
-        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(updated_at),'') FROM stories",
-        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(fetched_at),'') FROM items",
-        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(checked_at),'') FROM claims",
-        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(created_at),'') FROM evidence",
-        "SELECT COUNT(*)||':'||COALESCE(MAX(id),0)||':'||COALESCE(MAX(updated_at),'') FROM media",
-    ):
-        row = conn.execute(sql).fetchone()
-        parts.append(str(row[0]) if row and row[0] is not None else "")
-    digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
-    return f"dv-{digest}"
+    """Monotonic data version maintained by SQLite triggers in one snapshot."""
+    row = conn.execute("SELECT version FROM snapshot_state WHERE id=1").fetchone()
+    if row is not None:
+        return f"v{int(row[0])}"
+    return "v0"
+
+
+def bump_snapshot(conn: sqlite3.Connection) -> None:
+    """Explicit bump for schema/seed/manual migrations."""
+    conn.execute("UPDATE snapshot_state SET version=version+1 WHERE id=1")
 
 
 def total_cost(conn: sqlite3.Connection) -> float:

@@ -5,7 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import cluster, db, digest, ingest, llm, provenance
+from . import cluster, db, digest, ingest, llm, provenance, source_registry
 
 SYSTEM = """你是「inews」的事实核查编辑。你的唯一信息来源是用户提供的 source 列表。
 硬性规则：
@@ -44,40 +44,7 @@ def _norm(s: str) -> str:
 # Official first-party blogs and release notes can verify their own announcement
 # without a second outlet. Bare repositories and papers are excluded: they prove
 # the artifact exists, not that a news claim is true.
-SOLO_OFFICIAL_KEYS = frozenset({
-    "openai",
-    "anthropic_news",
-    "anthropic_research",
-    "google_ai",
-    "google_research",
-    "tensorflow_blog",
-    "deepmind",
-    "mistral_news",
-    "meta_newsroom_tech",
-    "together_blog",
-    "vllm_blog",
-    "gh_vllm",
-    "pytorch_blog",
-    "youtube_pytorch",
-    "gh_pytorch",
-    "youtube_huggingface",
-    "langchain_blog",
-    "kimi_blog",
-    "minimax_blog",
-    "deepseek_updates",
-    "nvidia_blog",
-    "aws_ml",
-    "huggingface",
-    "sustech_news",
-    "sustech_math",
-    "runway_dev",
-    "cursor_changelog",
-    "seed_blog",
-    "gemini_api_changelog",
-    "zcode_changelog",
-    "siliconflow_updates",
-    "kexue",
-})
+SOLO_OFFICIAL_KEYS = source_registry.OFFICIAL_SOURCE_KEYS
 
 
 def quote_grounded(quote: str, text: str) -> bool:
@@ -87,8 +54,8 @@ def quote_grounded(quote: str, text: str) -> bool:
     if q in t:
         return True
     # Tolerate elisions and quote-mark differences, require 85% of quote in contiguous text.
-    q2 = re.sub(r"[“”\"'‘’《》「」『』…·—\-]", "", q)
-    t2 = re.sub(r"[“”\"'‘’《》「」『』…·—\-]", "", t)
+    q2 = re.sub(r"[“”\"'‘’《》「」『』…]", "", q)
+    t2 = re.sub(r"[“”\"'‘’《》「」『』…]", "", t)
     return len(q2) >= 6 and q2 in t2
 
 
@@ -453,16 +420,37 @@ def _assess_claim_evidence(conn, claim_id: int) -> dict[str, Any]:
     independent_support = provenance.independent_origins(supporting)
     independent_contradiction = provenance.independent_origins(contradicting)
     channel_keys = sorted({e["channel_key"] for e in supporting if e["channel_key"]})
-    official_support = [e for e in independent_support if e["is_primary"]]
-    non_official_support = [e for e in independent_support if not e["is_primary"]]
+    official_support = [
+        e for e in independent_support
+        if e["is_primary"] and source_registry.evidence_scope(
+            str(e.get("channel_key") or ""), "", 1
+        ) == "official_announcement"
+    ]
+    non_official_support = [e for e in independent_support if e not in official_support]
     indep_n = len(independent_support)
     contra_n = len(independent_contradiction)
+    claim_row = conn.execute("SELECT text FROM claims WHERE id=?", (claim_id,)).fetchone()
+    claim_text = str(claim_row["text"] if claim_row else "")
+    scopes = {
+        source_registry.evidence_scope(str(e.get("channel_key") or ""), "", int(e.get("is_primary") or 0))
+        for e in independent_support
+    }
+    self_claim = bool(re.search(
+        r"(证明|解决|突破|第一|领先|提升|降低|优于|超过|\d+%|\d+\s*倍|"
+        r"prove|solves?|outperform|state-of-the-art|breakthrough|faster|\b\d+x\b)",
+        claim_text, re.I,
+    )) and not re.search(r"(发布|开源|公开|available|release|publish|open.?source)", claim_text, re.I)
+    self_claimed_artifact = bool(independent_support) and scopes.issubset({"preprint", "repository"})
+    conflict = contra_n >= 1 and indep_n >= 1
     if contra_n >= 2:
         status, confidence = "contradicted", 75
         reason = f"contradicted: {contra_n} independent origins explicitly dispute this claim"
     elif indep_n >= 2:
         status, confidence = "supported", 88 if official_support else 78
         reason = f"supported: {indep_n} independent supporting origins"
+    elif indep_n == 1 and official_support and self_claimed_artifact and self_claim:
+        status, confidence = "partly", 52
+        reason = "partly: author or repository self-claim about results/performance requires independent verification"
     elif indep_n == 1 and official_support:
         status, confidence = "supported", 82
         reason = "supported: single first-party official statement; official self-report"
@@ -488,7 +476,8 @@ def _assess_claim_evidence(conn, claim_id: int) -> dict[str, Any]:
         "official_count": len(official_support),
         "non_official_count": len(non_official_support),
         "official_only": bool(official_support and not non_official_support),
-        "reason": reason,
+        "conflict": conflict,
+        "reason": reason + ("; direct conflicting evidence requires review" if conflict else ""),
     }
 
 
@@ -534,10 +523,10 @@ def evaluate_story(conn, sid: int) -> dict[str, Any]:
     partly_rows = [c for c in assessments if c["status"] == "partly"]
     qualified_w = supported_w + sum(c["importance"] for c in partly_rows)
     qualified_ratio = qualified_w / total_w
-    disputed = any(c["status"] == "contradicted" for c in assessments)
+    disputed = any(c["status"] == "contradicted" or c.get("conflict") for c in assessments)
     ratio = supported_w / total_w
     qualified_rows = [*supported_rows, *partly_rows]
-    max_independent = max((c["independent_support_count"] for c in qualified_rows), default=0)
+    max_independent = max((c["independent_support_count"] for c in assessments), default=0)
     grounded_ev = sum(c["support_count"] for c in assessments)
     supporting_channels = {
         str(origin.get("channel_key") or "")

@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import logging
 import os
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (
     agent_prompt,
+    api_models,
     candidates,
     config,
     dates,
@@ -26,7 +31,93 @@ from . import (
 )
 from . import media as media_mod
 
-app = FastAPI(title="inews", docs_url=None, redoc_url=None)
+log = logging.getLogger("inews.api")
+app = FastAPI(
+    title="inews", version=api_models.CONTRACT_VERSION,
+    docs_url="/docs", redoc_url="/redoc", openapi_url="/openapi.json",
+)
+
+
+class ApiError(Exception):
+    def __init__(
+        self, status_code: int, code: str, message: str,
+        *, field: str | None = None, retryable: bool = False,
+        headers: dict[str, str] | None = None,
+    ):
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.field = field
+        self.retryable = retryable
+        self.headers = headers or {}
+        super().__init__(message)
+
+
+def _error_json(
+    status: int, code: str, message: str, *, field: str | None = None,
+    retryable: bool = False, request_id: str = "", headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={
+            "detail": message,
+            "error": {
+                "code": code,
+                "message": message,
+                "field": field,
+                "retryable": retryable,
+                "request_id": request_id,
+            },
+        },
+        headers=headers or {},
+    )
+
+
+@app.middleware("http")
+async def _request_id(request: Request, call_next):
+    rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    response = await call_next(request)
+    response.headers["x-request-id"] = rid
+    return response
+
+
+@app.exception_handler(ApiError)
+async def _api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+    return _error_json(
+        exc.status_code, exc.code, exc.message, field=exc.field,
+        retryable=exc.retryable, request_id=request.headers.get("x-request-id", ""),
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = exc.errors()
+    first = errors[0] if errors else {}
+    field = ".".join(str(x) for x in first.get("loc", [])[1:]) or None
+    return _error_json(
+        422, "invalid_parameter", str(first.get("msg") or "invalid request"),
+        field=field, request_id=request.headers.get("x-request-id", ""),
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    code = "not_found" if exc.status_code == 404 else "http_error"
+    return _error_json(
+        exc.status_code, code, str(exc.detail),
+        request_id=request.headers.get("x-request-id", ""),
+        headers=getattr(exc, "headers", None),
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    log.exception("unhandled api error path=%s", request.url.path)
+    return _error_json(
+        500, "internal_error", "internal server error",
+        request_id=request.headers.get("x-request-id", ""),
+    )
 
 
 @app.on_event("startup")
@@ -45,6 +136,13 @@ def _story(r) -> dict[str, Any]:
     d["claim_count"] = d.get("claim_count") or 0
     d["supported_count"] = d.get("supported_count") or 0
     d["repo_count"] = d.get("repo_count") or 0
+    sid = d.get("id")
+    if isinstance(sid, int):
+        d["kind"] = "story"
+        d["story_id"] = sid
+        d["event_id"] = sid
+        d["url"] = f"/story/{sid}"
+        d["detail_url"] = f"/api/stories/{sid}"
     d.update(media_mod.EMPTY_MEDIA_SUMMARY)
     return d
 
@@ -158,13 +256,28 @@ def _budget(conn) -> dict[str, Any]:
         "SELECT COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o,"
         "COALESCE(SUM(cache_read),0) c FROM llm_calls"
     ).fetchone()
+    limits = {
+        "stop": config.BUDGET_STOP_CNY,
+        "daily": config.BUDGET_DAILY_CNY,
+        "cycle": config.BUDGET_CYCLE_CNY,
+    }
+    if spent >= limits["stop"]:
+        status = "stop_reached"
+    elif limits["daily"] > 0 and float(today_cost) >= limits["daily"]:
+        status = "daily_limit"
+    else:
+        status = "ok"
     return {
         "spent": round(spent, 4),
-        "today": round(today_cost, 4), "calls": n,
+        "today": round(today_cost, 4), "today_cost": round(today_cost, 4), "calls": n,
         "input_tokens": tokens["i"], "output_tokens": tokens["o"], "cache_read": tokens["c"],
         "prices": {"input": config.PRICE_INPUT, "output": config.PRICE_OUTPUT,
                    "cache_read": config.PRICE_CACHE_READ},
         "model": config.LLM_MODEL,
+        "limits": limits,
+        "budget_limits": limits,
+        "remaining": round(max(0.0, limits["stop"] - spent), 4),
+        "budget_status": status,
     }
 
 
@@ -200,6 +313,23 @@ def _worker_live() -> bool:
         return False
 
 
+FEED_WINDOWS = {"all", "today", "3d", "week"}
+FEED_SORTS = {"recent", "verified", "importance", "heat", "disputed"}
+
+
+def _validate_feed_filters(status, window, sort, category) -> None:
+    if window not in FEED_WINDOWS:
+        raise ApiError(422, "invalid_window", "window must be all, today, 3d or week", field="window")
+    if sort not in FEED_SORTS:
+        raise ApiError(422, "invalid_sort", "sort must be recent, verified, importance, heat or disputed", field="sort")
+    if status:
+        values = [x.strip().lower() for x in str(status).split(",") if x.strip()]
+        allowed = set(config.STORY_STATUSES) | {"all"}
+        unknown = [x for x in values if x not in allowed]
+        if unknown:
+            raise ApiError(422, "invalid_status", f"unsupported status: {','.join(unknown)}", field="status")
+
+
 def _stories(
     status: str | None = None,
     category: str | None = None,
@@ -213,11 +343,13 @@ def _stories(
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
+    _validate_feed_filters(status, window, sort, category)
     where, args = ["1=1"], []
     if status:
-        sts = [s for s in status.split(",") if s]
-        where.append(f"s.status IN ({','.join('?' for _ in sts)})")
-        args += sts
+        sts = [s.strip().lower() for s in str(status).split(",") if s.strip()]
+        if "all" not in sts:
+            where.append(f"s.status IN ({','.join('?' for _ in sts)})")
+            args += sts
     if category:
         where.append("s.category=?")
         args.append(category)
@@ -274,7 +406,7 @@ def _stories(
         conn.close()
 
 
-@app.get("/api/feed")
+@app.get("/api/feed", response_model=api_models.FeedResponse)
 def feed(
     status: str | None = None,
     category: str | None = None,
@@ -288,7 +420,14 @@ def feed(
     limit: int = Query(40, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
+    _validate_feed_filters(status, window, sort, category)
     hot_only = category == "热榜"
+    if hot_only and (status or min_confidence > 0 or min_importance > 0 or country):
+        raise ApiError(
+            422, "invalid_filter_combination",
+            "category=热榜 cannot be combined with status, country or score thresholds",
+            field="category",
+        )
     hot_allowed = (
         not status
         and min_confidence == 0
@@ -339,7 +478,10 @@ def feed(
     for item in hot_items:
         hot_entries.append({
             "kind": "hot",
-            "id": item.get("id"),
+            "id": f"hot:{item.get('platform')}:{item.get('id')}",
+            "hot_id": item.get("id"),
+            "story_id": None,
+            "detail_url": None,
             "title": item.get("title") or "",
             "summary": item.get("source") or "",
             "category": "热榜",
@@ -427,7 +569,7 @@ def feed(
     }
 
 
-@app.get("/api/digest")
+@app.get("/api/digest", response_model=api_models.DigestResponse)
 def digest_view(
     period: str = "daily",
     date: str | None = None,
@@ -435,10 +577,10 @@ def digest_view(
     try:
         return digest.build_digest(period, date)
     except ValueError as e:
-        raise HTTPException(400, str(e)) from None
+        raise ApiError(422, "invalid_parameter", str(e), field="period") from None
 
 
-@app.get("/api/digest/candidates")
+@app.get("/api/digest/candidates", response_model=api_models.CandidateResponse)
 def digest_candidates_view(
     date: str | None = None,
     topic: str | None = None,
@@ -450,15 +592,27 @@ def digest_candidates_view(
     relevance: str | None = None,
     view: str | None = "full",
     light: int = 0,
+    snapshot_version: str | None = Query(None, description="snapshot version returned by the first page"),
+    publisher: str | None = None,
+    subject: str | None = None,
+    product: str | None = None,
 ) -> dict[str, Any]:
     try:
         return candidates.build_candidates(
             date=date, topic=topic, status=status, sort=sort,
             limit=limit, offset=offset, mode=mode, relevance=relevance,
-            view="list" if light else view,
+            view="list" if light else view, snapshot_version=snapshot_version,
+            publisher=publisher, subject=subject, product=product,
         )
+    except candidates.SnapshotMismatch as exc:
+        raise ApiError(
+            409, "snapshot_version_mismatch",
+            f"snapshot changed: expected {exc.expected}, current {exc.actual}; restart pagination from offset=0",
+            field="snapshot_version", retryable=True,
+            headers={"x-current-snapshot": exc.actual},
+        ) from None
     except ValueError as e:
-        raise HTTPException(400, str(e)) from None
+        raise ApiError(422, "invalid_parameter", str(e)) from None
 
 
 @app.get("/api/agent/prompt")
@@ -469,7 +623,119 @@ def agent_prompt_view(request: Request) -> PlainTextResponse:
     )
 
 
-@app.get("/api/stories/{sid}")
+@app.get("/api/agent/meta", response_model=api_models.AgentMetaResponse)
+def agent_meta_view(request: Request) -> dict[str, Any]:
+    origin = str(request.base_url).rstrip("/")
+    return {
+        "base_url": origin,
+        "contract_version": api_models.CONTRACT_VERSION,
+        "docs_url": f"{origin}/docs",
+        "openapi_url": f"{origin}/openapi.json",
+        "prompt_url": f"{origin}/api/agent/prompt",
+        "examples": [
+            {
+                "title": "昨日 AI 核心候选（轻量分页）",
+                "request": f"GET {origin}/api/digest/candidates?date=2026-12-18&topic=AI&status=verified,mostly&sort=diverse&view=list&limit=50&offset=0",
+            },
+            {
+                "title": "事件详情与完整证据/媒体",
+                "request": f"GET {origin}/api/stories/40",
+            },
+            {
+                "title": "批量读取选中事件",
+                "request": f"GET {origin}/api/stories/batch?ids=40,41&view=list",
+            },
+            {
+                "title": "精简简报",
+                "request": f"GET {origin}/api/digest?period=daily&date=2026-12-18",
+            },
+            {
+                "title": "语义相关",
+                "request": f"GET {origin}/api/vectors/related/40?limit=5&same_domain=true",
+            },
+        ],
+    }
+
+
+@app.get("/api/stories/batch", response_model=api_models.StoryBatchResponse)
+def stories_batch(
+    ids: str = Query(..., description="comma-separated story ids, max 20"),
+    view: str = Query("full", pattern="^(list|full)$"),
+) -> dict[str, Any]:
+    parsed: list[int] = []
+    for raw in str(ids).split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if not raw.isdigit():
+            raise ApiError(422, "invalid_ids", "ids must be comma-separated integers", field="ids")
+        parsed.append(int(raw))
+    parsed = list(dict.fromkeys(parsed))[:20]
+    stories: list[dict[str, Any]] = []
+    missing: list[int] = []
+    if not parsed:
+        conn = db.connect()
+        try:
+            version = db.snapshot_version(conn)
+        finally:
+            conn.close()
+        return {"stories": [], "missing": [], "snapshot_version": version}
+    if view == "list":
+        conn = db.connect()
+        try:
+            conn.execute("BEGIN")
+            version = db.snapshot_version(conn)
+            marks = ",".join("?" for _ in parsed)
+            rows = conn.execute(LIST_SQL + f" WHERE s.id IN ({marks})", tuple(parsed)).fetchall()
+            found = {int(r["id"]) for r in rows}
+            missing = [sid for sid in parsed if sid not in found]
+            payloads = [_story(r) for r in rows]
+            media_mod.attach_media_summaries(conn, payloads)
+            for item in payloads:
+                stories.append({
+                    "kind": "story",
+                    "id": item.get("id"),
+                    "story_id": item.get("story_id") or item.get("id"),
+                    "event_id": item.get("event_id") or item.get("id"),
+                    "detail_url": item.get("detail_url") or f"/api/stories/{item.get('id')}",
+                    "title": item.get("title_zh") or item.get("title") or "",
+                    "summary": item.get("summary_zh") or item.get("summary") or "",
+                    "short_summary": str(item.get("summary_zh") or item.get("summary") or "")[:180],
+                    "status": item.get("status"),
+                    "confidence": item.get("confidence"),
+                    "importance": item.get("importance"),
+                    "category": item.get("category"),
+                    "published_at": item.get("first_published_at") or item.get("first_seen"),
+                    "primary_url": item.get("primary_url"),
+                    "url": f"/story/{item.get('id')}",
+                    "media_count": item.get("media_count", 0),
+                    "video_count": item.get("video_count", 0),
+                    "cover_url": item.get("cover_url", ""),
+                    "cover_kind": item.get("cover_kind", ""),
+                })
+            return {"stories": stories, "missing": missing, "snapshot_version": version}
+        finally:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            conn.close()
+    conn = db.connect()
+    try:
+        version = db.snapshot_version(conn)
+    finally:
+        conn.close()
+    for sid in parsed:
+        try:
+            payload = story_detail(sid)
+        except StarletteHTTPException:
+            missing.append(sid)
+            continue
+        stories.append(payload)
+    return {"stories": stories, "missing": missing, "snapshot_version": version}
+
+
+@app.get("/api/stories/{sid}", response_model=api_models.StoryDetailResponse)
 def story_detail(sid: int) -> dict[str, Any]:
     conn = db.connect()
     try:
@@ -592,7 +858,7 @@ def audit_view(
     return evidence_audit.review_verified()
 
 
-@app.get("/api/cost")
+@app.get("/api/cost", response_model=api_models.CostResponse)
 def cost() -> dict[str, Any]:
     conn = db.connect()
     try:
@@ -613,12 +879,29 @@ def cost() -> dict[str, Any]:
             d = dict(r)
             d.pop("detail_json", None)
             runs.append(d)
-        return {"budget": _budget(conn), "by_purpose": by_purpose, "daily": daily,
-                "engines": engine, "calls": calls, "runs": runs,
-                "stories": [dict(x) for x in conn.execute(
-                    """SELECT s.id,s.title,s.status,s.cost_cny,
-                       (SELECT COUNT(*) FROM llm_calls l WHERE l.story_id=s.id) calls
-                       FROM stories s WHERE s.cost_cny>0 ORDER BY s.cost_cny DESC LIMIT 20""")]}
+        budget = _budget(conn)
+        verified_count = int(conn.execute(
+            "SELECT COUNT(*) FROM stories WHERE status IN ('verified','mostly')"
+        ).fetchone()[0] or 0)
+        recent_run_costs = [
+            float(r[0] or 0) for r in conn.execute(
+                "SELECT cost_cny FROM runs WHERE status='ok' ORDER BY id DESC LIMIT 20"
+            )
+        ]
+        return {
+            "budget": budget,
+            "today_cost": budget["today_cost"],
+            "cycle_avg_cost": round(sum(recent_run_costs) / len(recent_run_costs), 6) if recent_run_costs else 0.0,
+            "cost_per_verified": round(float(budget["spent"]) / verified_count, 4) if verified_count else 0.0,
+            "budget_limits": budget["budget_limits"],
+            "budget_status": budget["budget_status"],
+            "by_purpose": by_purpose, "daily": daily,
+            "engines": engine, "calls": calls, "runs": runs,
+            "stories": [dict(x) for x in conn.execute(
+                """SELECT s.id,s.title,s.status,s.cost_cny,
+                   (SELECT COUNT(*) FROM llm_calls l WHERE l.story_id=s.id) calls
+                   FROM stories s WHERE s.cost_cny>0 ORDER BY s.cost_cny DESC LIMIT 20""")],
+        }
     finally:
         conn.close()
 
@@ -803,21 +1086,9 @@ def vectors_search(
 def sources() -> list[dict[str, Any]]:
     conn = db.connect()
     try:
-        now = datetime.now(UTC)
-        cutoff30 = (now - timedelta(days=30)).isoformat(timespec="seconds")
-        cutoff7 = (now - timedelta(days=7)).isoformat(timespec="seconds")
-        rows = conn.execute(
-            """SELECT s.*,
-                      (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key) items,
-                      (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key AND i.published_at>=?) items_30d,
-                      (SELECT COUNT(*) FROM items i WHERE i.source_key=s.key AND i.published_at>=?) items_7d,
-                      (SELECT COUNT(DISTINCT substr(i.published_at,1,10)) FROM items i
-                       WHERE i.source_key=s.key AND i.published_at>=?) active_days_30d,
-                      (SELECT MAX(i.published_at) FROM items i WHERE i.source_key=s.key) latest_published
-               FROM sources s ORDER BY s.is_primary DESC, s.weight DESC, s.name""",
-            (cutoff30, cutoff7, cutoff30),
-        ).fetchall()
-        media_stats = {}
+        report = source_audit.source_directory(conn, days=30)
+        out = report["sources"]
+        media_stats: dict[str, dict[str, Any]] = {}
         for m in conn.execute(
             """SELECT i.source_key,
                       COUNT(DISTINCT im.media_id) media_total,
@@ -837,20 +1108,36 @@ def sources() -> list[dict[str, Any]]:
                JOIN media m ON m.id=im.media_id
                GROUP BY i.source_key"""
         ):
-            media_stats[m["source_key"]] = dict(m)
-        out = []
-        for r in rows:
-            d = dict(r)
-            d.update(media_stats.get(d["key"], {}))
+            media_stats[str(m["source_key"])] = dict(m)
+        now = datetime.now(UTC)
+        for d in out:
+            d["key"] = d["source_key"]
+            d["item_count"] = d.get("items", 0)
             d["country_name"] = geo.COUNTRIES.get(d.get("country", ""), {}).get("name", d.get("country", ""))
-            d.update(_source_quality(d, now))
-            out.append(d)
+            media = media_stats.get(d["source_key"], {})
+            d.update(media)
+            m_total = int(media.get("media_total") or 0)
+            m_usable = int(media.get("media_usable") or 0)
+            m_avg = float(media.get("media_avg_quality") or 0)
+            m_videos = int(media.get("media_videos") or 0)
+            if m_total:
+                d["media_score"] = round(min(100.0, (m_usable / m_total) * 55 + min(m_avg, 100) * 0.35 + min(m_videos, 5) * 2), 1)
+            else:
+                d["media_score"] = 0.0
+            latest = d.get("last_published")
+            d["age_days"] = None
+            if latest:
+                try:
+                    dt = datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+                    d["age_days"] = round(max(0.0, (now - dt).total_seconds() / 86400), 1)
+                except ValueError:
+                    pass
         return out
     finally:
         conn.close()
 
 
-@app.get("/api/health")
+@app.get("/api/health", response_model=api_models.HealthResponse)
 def health() -> dict[str, Any]:
     conn = db.connect()
     try:
@@ -858,6 +1145,7 @@ def health() -> dict[str, Any]:
             "ok": True,
             "time": db.now(),
             "worker_live": _worker_live(),
+            "contract_version": api_models.CONTRACT_VERSION,
             "budget": _budget(conn),
             "vectors": vectors.status_summary(conn),
         }

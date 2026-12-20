@@ -17,7 +17,7 @@ import trafilatura
 from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
-from . import config, dates, db, net, provenance
+from . import config, dates, db, net, provenance, source_registry
 from . import media as media_mod
 
 EN_TERMS = [
@@ -30,11 +30,7 @@ ZH_TERMS = [
     "深度学习", "神经网络", "生成式", "英伟达", "开源模型", "大语言模型", "推理模型",
 ]
 
-FILTER_SOURCES = {
-    "ithome", "cnbc_tech", "leiphone", "infoq", "techcrunch_ai", "sifted", "techeu",
-    "techinasia", "aimindia", "tmtpost", "ifanr", "nature", "science",
-    "meta_newsroom_tech", "langchain_blog", "register_home", "economictimes_tech",
-}
+FILTER_SOURCES = source_registry.FILTER_SOURCES
 
 # Official / first-hand sites without a usable feed. Each entry is a path fragment
 # that identifies an article link on the index page (source -> patterns).
@@ -172,6 +168,8 @@ def iso(dt: datetime | None) -> str:
 def parse_date(v: Any) -> str:
     if v is None or (isinstance(v, str) and not v.strip()):
         return ""
+    if isinstance(v, str) and dates.date_precision(v) in {"month", "year"}:
+        return ""
     try:
         if isinstance(v, datetime):
             return iso(v)
@@ -187,6 +185,48 @@ def parse_date(v: Any) -> str:
 
 def source_rows(conn) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute("SELECT * FROM sources WHERE enabled=1 ORDER BY key")]
+
+
+def due_source_rows(conn, now: str | None = None) -> list[dict[str, Any]]:
+    stamp = now or db.now()
+    return [dict(r) for r in conn.execute(
+        """SELECT * FROM sources
+           WHERE enabled=1 AND status NOT IN ('paused','retired')
+             AND (COALESCE(next_run_at,'')='' OR datetime(next_run_at)<=datetime(?))
+           ORDER BY key""",
+        (stamp,),
+    )]
+
+
+class SourceFetchError(RuntimeError):
+    def __init__(self, message: str, *, kind: str = "fetch_error", status_code: int = 0,
+                 retry_after: int = 0):
+        super().__init__(message)
+        self.kind = kind
+        self.status_code = int(status_code or 0)
+        self.retry_after = int(retry_after or 0)
+
+
+def _error_kind(exc: Exception) -> tuple[str, int, int]:
+    if isinstance(exc, SourceFetchError):
+        return exc.kind, exc.status_code, exc.retry_after
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout", 0, 0
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = int(exc.response.status_code)
+        retry = source_registry.retry_after_seconds(exc.response.headers.get("Retry-After"))
+        if status == 429:
+            return "rate_limited", status, retry
+        if status in {401, 403}:
+            return "access_denied", status, retry
+        if 400 <= status < 500:
+            return "http_4xx", status, retry
+        return "http_5xx", status, retry
+    if isinstance(exc, httpx.TransportError):
+        return "network", 0, 0
+    if isinstance(exc, ValueError):
+        return "parse_error", 0, 0
+    return type(exc).__name__[:40], 0, 0
 
 
 def proxy_mode_for_item(conn, item: dict[str, Any]) -> str:
@@ -437,16 +477,34 @@ def _feed_entries(xml: bytes, source: dict[str, Any]) -> list[dict[str, Any]]:
 async def fetch_rss(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
     urls = list(dict.fromkeys([source["url"], *RSS_MIRRORS.get(source["key"], ())]))
     last_error: Exception | None = None
+    base_headers = {"User-Agent": config.USER_AGENT}
+    if source.get("etag"):
+        base_headers["If-None-Match"] = str(source["etag"])
+    if source.get("last_modified"):
+        base_headers["If-Modified-Since"] = str(source["last_modified"])
     for attempt in range(3):
         for url in urls:
             try:
-                r = await client.get(
-                    url, headers={"User-Agent": config.USER_AGENT}, follow_redirects=True
-                )
+                r = await client.get(url, headers=base_headers, follow_redirects=True)
+                source["_http_status"] = int(r.status_code)
+                if r.status_code == 304:
+                    return []
+                if r.status_code == 429:
+                    retry = source_registry.retry_after_seconds(r.headers.get("Retry-After"))
+                    raise SourceFetchError(
+                        "HTTP 429 rate limited", kind="rate_limited",
+                        status_code=429, retry_after=retry,
+                    )
                 r.raise_for_status()
+                if r.headers.get("etag"):
+                    source["_etag"] = r.headers.get("etag")
+                if r.headers.get("last-modified"):
+                    source["_last_modified"] = r.headers.get("last-modified")
                 rows = _feed_entries(r.content, source)
                 if rows or len(urls) == 1:
                     return rows
+            except SourceFetchError:
+                raise
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as e:
                 last_error = e
         if attempt < 2:
@@ -1311,12 +1369,17 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
 
 # ---------------- orchestration ----------------
 
-async def ingest_all() -> dict[str, Any]:
+async def ingest_all(due_only: bool = True, force_all: bool = False) -> dict[str, Any]:
     conn = db.connect()
-    sources = source_rows(conn)
+    all_sources = source_rows(conn)
+    sources = all_sources if (force_all or not due_only) else due_source_rows(conn)
     conn.close()
-    stats: dict[str, Any] = {"fetched": 0, "new_items": 0, "sources": {}, "errors": []}
-    sem = asyncio.Semaphore(6)
+    stats: dict[str, Any] = {
+        "fetched": 0, "new_items": 0, "sources": {}, "errors": [],
+        "skipped_not_due": max(0, len(all_sources) - len(sources)),
+    }
+    sem = asyncio.Semaphore(8)
+    host_sems: dict[str, asyncio.Semaphore] = {}
     headers = {"User-Agent": config.USER_AGENT}
     load_topic_terms()
     proxy_url = net.resolve_proxy_url()
@@ -1354,73 +1417,117 @@ async def ingest_all() -> dict[str, Any]:
             started = time.monotonic()
             conn = db.connect()
             try:
-                async with sem:
-                    kind = source["kind"]
+                kind = source["kind"]
+                host = urlparse(str(source.get("url") or "")).netloc.lower()
+                host_sem = host_sems.setdefault(host, asyncio.Semaphore(2))
+                async with host_sem:
+                    async with sem:
 
-                    async def fetch(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-                        if kind == "rss":
-                            return await fetch_rss(client, source)
-                        if kind == "html_links":
-                            known = {
-                                r["url"] for r in conn.execute(
-                                    "SELECT url FROM items WHERE source_key=?",
-                                    (source["key"],),
-                                )
-                            }
-                            return await fetch_html_links(client, source, known)
-                        if kind == "markdown_updates":
-                            return await fetch_markdown_updates(client, source)
-                        if kind == "hackernews":
-                            return await fetch_hn(client)
-                        if kind == "arxiv":
-                            return await fetch_arxiv(client)
-                        if kind == "github":
-                            return await fetch_github(client)
-                        if kind == "aihot_items":
-                            return await fetch_aihot_items(client, source)
-                        if kind == "aihot_hot":
-                            return await fetch_aihot_hot(client, source)
-                        if kind == "gemini_changelog":
-                            return await fetch_gemini_changelog(client, source)
-                        if kind == "zcode_changelog":
-                            return await fetch_zcode_changelog(client, source)
-                        if kind == "siliconflow_updates":
-                            return await fetch_siliconflow_updates(client, source)
-                        if kind == "github_releases":
-                            return await fetch_github_releases(client, source)
-                        if kind == "hf_daily_papers":
-                            return await fetch_hf_daily_papers(client, source)
-                        if kind == "hf_models":
-                            return await fetch_hf_models(client, source)
-                        return []
+                        async def fetch(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+                            if kind == "rss":
+                                return await fetch_rss(client, source)
+                            if kind == "html_links":
+                                known = {
+                                    r["url"] for r in conn.execute(
+                                        "SELECT url FROM items WHERE source_key=?",
+                                        (source["key"],),
+                                    )
+                                }
+                                return await fetch_html_links(client, source, known)
+                            if kind == "markdown_updates":
+                                return await fetch_markdown_updates(client, source)
+                            if kind == "hackernews":
+                                return await fetch_hn(client)
+                            if kind == "arxiv":
+                                return await fetch_arxiv(client)
+                            if kind == "github":
+                                return await fetch_github(client)
+                            if kind == "aihot_items":
+                                return await fetch_aihot_items(client, source)
+                            if kind == "aihot_hot":
+                                return await fetch_aihot_hot(client, source)
+                            if kind == "gemini_changelog":
+                                return await fetch_gemini_changelog(client, source)
+                            if kind == "zcode_changelog":
+                                return await fetch_zcode_changelog(client, source)
+                            if kind == "siliconflow_updates":
+                                return await fetch_siliconflow_updates(client, source)
+                            if kind == "github_releases":
+                                return await fetch_github_releases(client, source)
+                            if kind == "hf_daily_papers":
+                                return await fetch_hf_daily_papers(client, source)
+                            if kind == "hf_models":
+                                return await fetch_hf_models(client, source)
+                            return []
 
-                    rows = await fetch_with_mode(source, fetch)
+                        rows = await fetch_with_mode(source, fetch)
                 new = 0
                 refresh = kind in {"aihot_items", "aihot_hot"}
                 for row in rows:
                     if store_item(conn, source=source, refresh=refresh, **row):
                         new += 1
+                finished = db.now()
+                latency_ms = int((time.monotonic() - started) * 1000)
+                old_avg = float(source.get("avg_latency_ms") or 0)
+                avg_latency = round(latency_ms if old_avg <= 0 else old_avg * 0.7 + latency_ms * 0.3, 1)
+                interval = int(source.get("fetch_interval_min") or source_registry.default_interval_min(source["key"], kind))
+                next_run = source_registry.schedule_next_run(
+                    status="ok", interval_min=interval, failures=0,
+                )
+                http_status = int(source.get("_http_status") or 200)
+                etag = str(source.get("_etag") or source.get("etag") or "")
+                last_modified = str(source.get("_last_modified") or source.get("last_modified") or "")
                 conn.execute(
                     """UPDATE sources SET last_run_at=?, last_status='ok', last_error='',
-                       item_count=(SELECT COUNT(*) FROM items WHERE source_key=?) WHERE key=?""",
-                    (db.now(), source["key"], source["key"]),
+                       item_count=(SELECT COUNT(*) FROM items WHERE source_key=?),
+                       last_success_at=?, last_http_status=?, etag=?, last_modified=?,
+                       consecutive_failures=0, avg_latency_ms=?, last_items_count=?,
+                       next_run_at=? WHERE key=?""",
+                    (finished, source["key"], finished, http_status, etag, last_modified,
+                     avg_latency, len(rows), next_run, source["key"]),
+                )
+                conn.execute(
+                    """INSERT INTO source_runs(source_key,run_at,status,http_status,latency_ms,items,new_items,error_kind,error)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (source["key"], finished, "ok", http_status, latency_ms, len(rows), new, "", ""),
                 )
                 conn.commit()
                 stats["fetched"] += len(rows)
                 stats["new_items"] += new
-                stats["sources"][source["key"]] = {"items": len(rows), "new": new,
-                                                   "ms": int((time.monotonic() - started) * 1000)}
+                stats["sources"][source["key"]] = {
+                    "items": len(rows), "new": new, "ms": latency_ms,
+                    "http_status": http_status, "next_run_at": next_run,
+                }
             except Exception as e:
                 conn.rollback()
+                finished = db.now()
+                latency_ms = int((time.monotonic() - started) * 1000)
+                err_kind, http_status, retry_after = _error_kind(e)
+                failures = int(source.get("consecutive_failures") or 0) + 1
+                interval = int(source.get("fetch_interval_min") or source_registry.default_interval_min(
+                    source["key"], kind
+                ))
+                next_run = source_registry.schedule_next_run(
+                    status="error", interval_min=interval, failures=failures,
+                    retry_after=retry_after,
+                )
+                err_text = f"{type(e).__name__}: {e}"[:400]
                 conn.execute(
-                    "UPDATE sources SET last_run_at=?, last_status='error', last_error=? WHERE key=?",
-                    (db.now(), f"{type(e).__name__}: {e}"[:400], source["key"]),
+                    """UPDATE sources SET last_run_at=?, last_status='error', last_error=?,
+                       consecutive_failures=?, next_run_at=?, last_http_status=? WHERE key=?""",
+                    (finished, err_text, failures, next_run, http_status, source["key"]),
+                )
+                conn.execute(
+                    """INSERT INTO source_runs(source_key,run_at,status,http_status,latency_ms,items,new_items,error_kind,error)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (source["key"], finished, "error", http_status, latency_ms, 0, 0, err_kind, err_text),
                 )
                 conn.commit()
-                stats["sources"][source["key"]] = {"error": str(e)[:300]}
-                stats["errors"].append(
-                    f"{source['key']}: {type(e).__name__}: {str(e)[:180]}"
-                )
+                stats["sources"][source["key"]] = {
+                    "error": str(e)[:300], "error_kind": err_kind, "failures": failures,
+                    "next_run_at": next_run, "ms": latency_ms,
+                }
+                stats["errors"].append(f"{source['key']}: {err_kind}: {str(e)[:180]}")
             finally:
                 conn.close()
 

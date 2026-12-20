@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 from . import cluster, dates
@@ -29,6 +30,7 @@ MONTH_WORDS = {
 }
 
 
+@lru_cache(maxsize=8192)
 def rare_terms(text: str) -> set[str]:
     """Terms distinctive enough to identify an event across short rephrasings."""
     title = str(text or "")
@@ -49,10 +51,12 @@ def rare_terms(text: str) -> set[str]:
     return out
 
 
+@lru_cache(maxsize=8192)
 def _normalize_title(text: str) -> str:
     return re.sub(r"[\W_]+", "", str(text or "").casefold())
 
 
+@lru_cache(maxsize=8192)
 def _number_signature(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"\d+(?:\.\d+)*", str(text or "")))
 
@@ -110,13 +114,19 @@ def dedupe_digest_items(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
     """Collapse duplicate stories and hot-list echoes in one topic."""
     rank = {"verified": 0, "mostly": 1, "disputed": 2, "unverified": 3, "hot": 9}
 
+    def numeric_id(value: Any) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
     def priority(item: dict[str, Any]) -> tuple[Any, ...]:
         return (
             rank.get(str(item.get("status") or ""), 8),
             0 if not item.get("external") else 1,
             -int(item.get("source_count") or 0),
             -float(item.get("importance") or 0),
-            int(item.get("id") or 0),
+            numeric_id(item.get("id")),
         )
 
     items = list(items)
@@ -133,22 +143,69 @@ def dedupe_digest_items(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
         if ra != rb:
             parent[rb] = ra
 
-    for i in range(len(items)):
-        for j in range(i + 1, len(items)):
-            if same_event(
-                str(items[i].get("title") or ""),
-                str(items[i].get("topic") or ""),
-                str(items[i].get("published_at") or ""),
-                str(items[j].get("title") or ""),
-                str(items[j].get("topic") or ""),
-                str(items[j].get("published_at") or ""),
-                allow_hot=bool(items[i].get("external") or items[j].get("external")),
-                subject_a=str(items[i].get("subject_org_key") or ""),
-                subject_b=str(items[j].get("subject_org_key") or ""),
-                product_a=str(items[i].get("product_key") or ""),
-                product_b=str(items[j].get("product_key") or ""),
-            ):
-                union(i, j)
+    features: list[dict[str, Any]] = []
+    rare_index: dict[tuple[str, str], list[int]] = {}
+    subject_index: dict[tuple[str, str, str], list[int]] = {}
+    title_index: dict[tuple[str, str], list[int]] = {}
+    for idx, item in enumerate(items):
+        title = str(item.get("title") or "")
+        domain = str(item.get("topic") or "")
+        stamp = dates.canonical_iso(str(item.get("published_at") or ""))
+        dt = None
+        if stamp:
+            try:
+                dt = datetime.fromisoformat(stamp).astimezone(UTC)
+            except ValueError:
+                dt = None
+        rare = rare_terms(title)
+        tokens = cluster.tokens(title) if title else {}
+        subject = str(item.get("subject_org_key") or "")
+        product = str(item.get("product_key") or "")
+        features.append({
+            "title": title, "domain": domain, "stamp": stamp, "dt": dt,
+            "norm": _normalize_title(title), "rare": rare,
+            "numbers": _number_signature(title), "tokens": tokens,
+            "subject": subject, "product": product,
+            "external": bool(item.get("external")),
+        })
+        if features[-1]["norm"]:
+            title_index.setdefault((domain, features[-1]["norm"]), []).append(idx)
+        for term in rare:
+            rare_index.setdefault((domain, term), []).append(idx)
+        if subject and product:
+            subject_index.setdefault((domain, subject, product), []).append(idx)
+
+    def comparable(i: int, j: int) -> bool:
+        fa, fb = features[i], features[j]
+        if fa["domain"] != fb["domain"]:
+            return False
+        if fa["dt"] and fb["dt"] and abs((fa["dt"] - fb["dt"]).total_seconds()) > 72 * 3600:
+            return False
+        if fa["norm"] and fa["norm"] == fb["norm"]:
+            return True
+        shared_rare = fa["rare"] & fb["rare"]
+        numbers_a, numbers_b = fa["numbers"], fb["numbers"]
+        if numbers_a and numbers_b and numbers_a != numbers_b and not shared_rare:
+            return False
+        similarity = cluster.jaccard(fa["tokens"], fb["tokens"])
+        same_subject = bool(fa["subject"] and fb["subject"] and fa["subject"] == fb["subject"])
+        same_product = bool(fa["product"] and fb["product"] and fa["product"] == fb["product"])
+        if shared_rare and (fa["external"] or fb["external"] or same_subject or similarity >= 0.18):
+            return True
+        return bool(same_subject and same_product and similarity >= 0.32)
+
+    seen_pairs: set[tuple[int, int]] = set()
+    for bucket in [*title_index.values(), *rare_index.values(), *subject_index.values()]:
+        if len(bucket) < 2:
+            continue
+        for pos, i in enumerate(bucket):
+            for j in bucket[pos + 1:]:
+                pair = (i, j) if i < j else (j, i)
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                if find(pair[0]) != find(pair[1]) and comparable(pair[0], pair[1]):
+                    union(pair[0], pair[1])
     groups: dict[int, list[int]] = {}
     for idx in range(len(items)):
         groups.setdefault(find(idx), []).append(idx)
@@ -162,12 +219,12 @@ def dedupe_digest_items(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
         members = [items[i] for i in groups[root]]
         primary = min(members, key=priority)
         related = list(primary.get("related_ids") or [])
-        primary_id = int(primary.get("id") or 0)
+        primary_id = primary.get("id")
         for other in members:
-            other_id = int(other.get("id") or 0)
-            if other is not primary and other_id and other_id != primary_id:
+            other_id = other.get("id")
+            if other is not primary and other_id not in (None, "", 0) and other_id != primary_id:
                 related.append(other_id)
         if related:
-            primary["related_ids"] = sorted(set(related))
+            primary["related_ids"] = sorted(set(related), key=str)
         kept.append(primary)
     return kept

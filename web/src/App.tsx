@@ -1,15 +1,28 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Bootstrap, money, nextRunText, useApi } from "./api";
-import { Link } from "./components";
-import Agent from "./pages/Agent";
-import Digest from "./pages/Digest";
-import Feed from "./pages/Feed";
-import Overview from "./pages/Overview";
-import Story from "./pages/Story";
-import Cost from "./pages/Cost";
-import Keywords from "./pages/Keywords";
-import Sources from "./pages/Sources";
-import Vectors from "./pages/Vectors";
+import { Link, Loading } from "./components";
+
+const Overview = lazy(() => import("./pages/Overview"));
+const Feed = lazy(() => import("./pages/Feed"));
+const Digest = lazy(() => import("./pages/Digest"));
+const Agent = lazy(() => import("./pages/Agent"));
+const Story = lazy(() => import("./pages/Story"));
+const Keywords = lazy(() => import("./pages/Keywords"));
+const Vectors = lazy(() => import("./pages/Vectors"));
+const Sources = lazy(() => import("./pages/Sources"));
+const Cost = lazy(() => import("./pages/Cost"));
+
+const KNOWN_PAGES: Record<string, true> = {
+  overview: true,
+  feed: true,
+  digest: true,
+  agent: true,
+  story: true,
+  keywords: true,
+  vectors: true,
+  sources: true,
+  cost: true,
+};
 
 function usePath() {
   const [path, setPath] = useState(window.location.pathname);
@@ -62,6 +75,7 @@ function ThemeToggle({
       className={className || "theme-toggle"}
       onClick={onToggle}
       aria-label={dark ? "切换到浅色模式" : "切换到深色模式"}
+      aria-pressed={dark}
       title={dark ? "浅色模式" : "深色模式"}
     >
       <ThemeIcon theme={theme} />
@@ -90,18 +104,26 @@ function SideNav({
   onPick?: () => void;
 }) {
   return (
-    <nav className={variant === "mobile" ? "mobile-nav-links" : "side-nav"}>
-      {NAV.map((n) => (
-        <Link
-          key={n.key}
-          to={n.to}
-          className={`side-link ${active === n.key ? "active" : ""}`}
-          onClick={onPick}
-        >
-          <span>{n.label}</span>
-          <i className="side-mark" />
-        </Link>
-      ))}
+    <nav
+      className={variant === "mobile" ? "mobile-nav-links" : "side-nav"}
+      aria-label={variant === "mobile" ? "移动导航" : "主导航"}
+    >
+      {NAV.map((n) => {
+        const isCurrent = active === n.key;
+        return (
+          <Link
+            key={n.key}
+            to={n.to}
+            className={`side-link ${isCurrent ? "active" : ""}`}
+            onClick={onPick}
+            title={isCurrent ? "当前页面" : undefined}
+          >
+            <span>{n.label}</span>
+            {isCurrent && <span className="sr-only">（当前页面）</span>}
+            <i className="side-mark" aria-hidden="true" />
+          </Link>
+        );
+      })}
     </nav>
   );
 }
@@ -119,12 +141,14 @@ export default function App() {
   const active = page === "story" ? "feed" : page;
   const [menu, setMenu] = useState(false);
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const next = nextRunText(b?.last_run ?? null);
   const sourceTotal = (b?.stats.sources_ok ?? 0) + (b?.stats.sources_error ?? 0);
   const sourceHealth = sourceTotal > 0 ? Math.round(((b?.stats.sources_ok ?? 0) / sourceTotal) * 100) : 0;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
     try {
       window.localStorage.setItem("inews-theme", theme);
     } catch {
@@ -134,9 +158,37 @@ export default function App() {
     meta?.setAttribute("content", theme === "dark" ? "#12110d" : "#f4f1e8");
   }, [theme]);
 
+  useEffect(() => {
+    setMenu(false);
+  }, [path]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenu(false);
+      menuButtonRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menu]);
+
+  useEffect(() => {
+    const desktop = window.matchMedia?.("(min-width: 901px)");
+    if (!desktop) return;
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMenu(false);
+    };
+    desktop.addEventListener("change", onChange);
+    return () => desktop.removeEventListener("change", onChange);
+  }, []);
+
   return (
     <div className="app">
-      <aside className="sidebar">
+      <a className="skip-link" href="#main-content">
+        跳到主要内容
+      </a>
+      <aside className="sidebar" aria-label="侧边栏">
         <div className="side-brand-row">
           <Link to="/" className="brand side-brand">
             <span className="brand-cn">inews</span>
@@ -212,12 +264,24 @@ export default function App() {
               onToggle={() => setTheme(theme === "dark" ? "light" : "dark")}
               className="theme-toggle mobile-theme-toggle"
             />
-            <button className="menu-btn" onClick={() => setMenu((m) => !m)} aria-label="菜单">
-              ☰
+            <button
+              ref={menuButtonRef}
+              type="button"
+              className="menu-btn"
+              onClick={() => setMenu((m) => !m)}
+              aria-label={menu ? "关闭导航菜单" : "打开导航菜单"}
+              aria-expanded={menu}
+              aria-controls="mobile-nav"
+            >
+              <span aria-hidden="true">{menu ? "✕" : "☰"}</span>
             </button>
           </div>
         </header>
-        <div className={`mobile-drawer ${menu ? "open" : ""}`}>
+        <div
+          id="mobile-nav"
+          className={`mobile-drawer ${menu ? "open" : ""}`}
+          aria-hidden={!menu}
+        >
           <SideNav active={active} variant="mobile" onPick={() => setMenu(false)} />
           <div className="mobile-runtime">
             <span>下一轮</span>
@@ -226,28 +290,30 @@ export default function App() {
           </div>
         </div>
 
-        <main className="main">
+        <main id="main-content" className="main" tabIndex={-1}>
           {boot.error && (
-            <div className="banner error">
+            <div className="banner error" role="alert">
               无法连接后端：{boot.error}。确认 <code>make start</code> 已运行。
             </div>
           )}
-          {page === "overview" && <Overview boot={b} />}
-          {page === "feed" && <Feed boot={b} />}
-          {page === "digest" && <Digest />}
-          {page === "agent" && <Agent />}
-          {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
-          {page === "keywords" && <Keywords />}
-          {page === "vectors" && <Vectors />}
-          {page === "sources" && <Sources />}
-          {page === "cost" && <Cost />}
-          {!["overview", "feed", "digest", "agent", "story", "keywords", "vectors", "sources", "cost"].includes(page) && (
-            <div className="notfound">
-              <h1>404</h1>
-              <p>此页面不存在。</p>
-              <Link to="/">返回总览</Link>
-            </div>
-          )}
+          <Suspense fallback={<Loading label="载入页面" />}>
+            {page === "overview" && <Overview boot={b} />}
+            {page === "feed" && <Feed boot={b} />}
+            {page === "digest" && <Digest />}
+            {page === "agent" && <Agent />}
+            {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
+            {page === "keywords" && <Keywords />}
+            {page === "vectors" && <Vectors />}
+            {page === "sources" && <Sources />}
+            {page === "cost" && <Cost />}
+            {!Object.hasOwn(KNOWN_PAGES, page) && (
+              <div className="notfound">
+                <h1>404</h1>
+                <p>此页面不存在。</p>
+                <Link to="/">返回总览</Link>
+              </div>
+            )}
+          </Suspense>
         </main>
       </div>
     </div>

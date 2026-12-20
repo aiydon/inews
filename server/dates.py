@@ -81,6 +81,15 @@ def date_precision(value: Any) -> str:
         return ""
     if re.search(r"\d{1,2}:\d{2}", text):
         return "datetime"
+    if re.fullmatch(
+        r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2}",
+        text, re.I,
+    ):
+        return "month"
+    if re.fullmatch(r"20\d{2}[-/.\u5e74]\d{1,2}\u6708?", text):
+        return "month"
+    if re.fullmatch(r"20\d{2}\u5e74?", text):
+        return "year"
     if re.search(r"(20\d{2})[-/.\u5e74]\d{1,2}[-/.\u6708]\d{1,2}", text):
         return "date"
     if re.search(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2}\b", text, re.I):

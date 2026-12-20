@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import config, dates, db, digest, event_dedupe, provenance, ranking, subjects
@@ -11,6 +11,13 @@ from . import media as media_mod
 
 STORY_STATUSES = config.STORY_STATUSES
 STATUS_RANK = config.STATUS_RANK
+
+
+class SnapshotMismatch(Exception):
+    def __init__(self, expected: str, actual: str):
+        self.expected = expected
+        self.actual = actual
+        super().__init__(f"snapshot_version mismatch: expected {expected}, actual {actual}")
 GENERIC_ORG_WORDS = set(db.ROOT_TERMS) | {
     "人工智能", "大模型", "AI", "ai", "模型发布", "产品应用", "研究论文", "开源项目",
     "硬件算力", "公司商业", "政策监管", "政治", "经济", "文化", "观点分析", "其他",
@@ -134,20 +141,28 @@ def _item_public(item: dict[str, Any]) -> dict[str, Any]:
 
 def _window_rows(conn, win: dict[str, Any], mode: str) -> list[dict[str, Any]]:
     rel_item = dates.reliable_date_sql("i")
-    rel_expr = f"(SELECT MIN({rel_item}) FROM items i WHERE i.story_id=s.id)"
-    disc_expr = dates.discovery_date_sql("s")
     if mode == "published":
-        where = f"{rel_expr}>=? AND {rel_expr}<?"
+        where = "t.reliable_at>=? AND t.reliable_at<? AND t.reliable_at<=?"
     else:
-        where = f"{rel_expr} IS NULL AND {disc_expr}>=? AND {disc_expr}<?"
-    sql = f"""SELECT s.*,
-              {rel_expr} AS reliable_at,
-              {disc_expr} AS discovery_at,
-              ({db.IMPORTANCE_SQL}) AS importance
-          FROM stories s
-          WHERE {where}
-          ORDER BY s.id"""
-    return [dict(r) for r in conn.execute(sql, (win["start"], win["end"])).fetchall()]
+        where = "t.reliable_at IS NULL AND t.discovery_at>=? AND t.discovery_at<?"
+    sql = f"""WITH item_times AS (
+              SELECT i.story_id,
+                     MIN({rel_item}) AS reliable_at,
+                     MIN(strftime('%Y-%m-%dT%H:%M:%S+00:00', i.fetched_at)) AS discovery_at
+              FROM items i GROUP BY i.story_id
+            )
+            SELECT s.*, t.reliable_at,
+                   COALESCE(t.discovery_at,
+                            strftime('%Y-%m-%dT%H:%M:%S+00:00', s.first_seen)) AS discovery_at
+            FROM stories s JOIN item_times t ON t.story_id=s.id
+            WHERE {where}
+            ORDER BY s.id"""
+    args: tuple[Any, ...] = (win["start"], win["end"])
+    if mode == "published":
+        args = (*args, win.get("future_limit") or win["end"])
+    else:
+        args = (win["start"], win["end"])
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
 def _fetch_items(conn, story_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
@@ -156,8 +171,14 @@ def _fetch_items(conn, story_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
         chunk = story_ids[start:start + 400]
         marks = ",".join("?" for _ in chunk)
         rows = conn.execute(
-            f"""SELECT i.*, src.name source_name, src.is_primary src_primary,
-                       src.weight src_weight
+            f"""SELECT i.id,i.story_id,i.source_key,i.external_id,i.url,i.canonical_url,
+                       i.title,i.excerpt,i.author,i.published_at,i.fetched_at,i.lang,
+                       i.is_primary,i.relation,i.raw,i.media_checked_at,i.media_attempts,
+                       i.date_status,i.date_source,i.source_updated_at,i.original_url,
+                       i.publisher,i.publisher_key,i.origin_key,i.raw_url,i.request_url,
+                       i.item_key,i.section_anchor,i.date_precision,i.published_at_raw,
+                       i.source_discovered_at, length(COALESCE(i.content,'')) AS content_len,
+                       src.name source_name, src.is_primary src_primary, src.weight src_weight
                 FROM items i LEFT JOIN sources src ON src.key=i.source_key
                 WHERE i.story_id IN ({marks})
                 ORDER BY i.story_id, COALESCE(src.is_primary,0) DESC,
@@ -172,10 +193,34 @@ def _fetch_items(conn, story_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     return out
 
 
+def _importance_value(row: dict[str, Any], items: list[dict[str, Any]], now: datetime) -> float:
+    conf = float(row.get("confidence") or 0) * 0.30
+    source_count = min(int(row.get("source_count") or 0), 8) * 2.5
+    primary = 15 if any(it.get("src_primary") or it.get("is_primary") for it in items) else 0
+    item_count = min(max(int(row.get("item_count") or 0), len(items)), 20) * 0.5
+    status_bonus = {"verified": 15, "mostly": 10, "disputed": 2}.get(str(row.get("status") or ""), 0)
+    stamp = str(row.get("first_published_at") or row.get("first_seen") or "")
+    recency = 0.0
+    if stamp:
+        try:
+            dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            hours = max(0.0, (now - dt).total_seconds() / 3600)
+            recency = 10.0 * max(0.0, min(1.0, 1.0 - hours / 72.0))
+        except ValueError:
+            recency = 0.0
+    value = min(100.0, conf + source_count + primary + item_count + status_bonus + recency)
+    if str(row.get("status") or "") == "disputed":
+        value *= 0.75
+    return round(value, 1)
+
+
 def _story_base(
     row: dict[str, Any],
     items: list[dict[str, Any]],
     term_domains: dict[str, str],
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     keywords = db.json_load(row.get("keywords_json"), [])
     if not isinstance(keywords, list):
@@ -231,6 +276,7 @@ def _story_base(
     org_key = str(profile["subject_org_key"])
     org_label = str(profile["subject_org_label"])
     published_at = story_date["published_at"]
+    importance = _importance_value(row, items, now or datetime.now(UTC))
     return {
         "id": int(row["id"]),
         "title": title,
@@ -243,7 +289,10 @@ def _story_base(
         "is_core": relevance_info["relevance"] == "core",
         "status": str(row.get("status") or "unverified"),
         "confidence": int(row.get("confidence") or 0),
-        "importance": round(float(row.get("importance") or 0), 1),
+        "importance": importance,
+        "independent_source_count": int(row.get("independent_source_count") or 0),
+        "verification_reason": str(row.get("verification_reason") or ""),
+        "verification_kind": str(row.get("verification_kind") or ""),
         "published_at": published_at,
         "published_date": _local_date(published_at),
         "first_seen": story_date["first_seen"],
@@ -418,6 +467,36 @@ def _lineage(conn, story_ids: list[int]) -> dict[int, list[int]]:
     return out
 
 
+def _matches_entity(candidate: dict[str, Any], publisher: str | None, subject: str | None,
+                    product: str | None) -> bool:
+    if publisher:
+        needle = publisher.casefold()
+        hay = " ".join([
+            str(candidate.get("publisher_key") or ""),
+            str(candidate.get("publisher_label") or ""),
+            *(str(x) for x in candidate.get("publisher_keys") or []),
+        ]).casefold()
+        if needle not in hay:
+            return False
+    if subject:
+        needle = subject.casefold()
+        hay = " ".join([
+            str(candidate.get("subject_org_key") or candidate.get("org_key") or ""),
+            str(candidate.get("subject_org_label") or candidate.get("org_label") or ""),
+        ]).casefold()
+        if needle not in hay:
+            return False
+    if product:
+        needle = product.casefold()
+        hay = " ".join([
+            str(candidate.get("product_key") or ""),
+            str(candidate.get("product_label") or ""),
+        ]).casefold()
+        if needle not in hay:
+            return False
+    return True
+
+
 def _load_pool(
     conn,
     win: dict[str, Any],
@@ -425,6 +504,10 @@ def _load_pool(
     topic: str | None,
     term_domains: dict[str, str],
     relevance: str = "all",
+    now: datetime | None = None,
+    publisher: str | None = None,
+    subject: str | None = None,
+    product: str | None = None,
 ) -> dict[str, Any]:
     rows = _window_rows(conn, win, mode)
     items_by_story = _fetch_items(conn, [int(r["id"]) for r in rows])
@@ -433,8 +516,10 @@ def _load_pool(
         items = items_by_story.get(int(row["id"]), [])
         if not items:
             continue
-        candidate = _story_base(row, items, term_domains)
+        candidate = _story_base(row, items, term_domains, now=now)
         if topic is not None and candidate["topic"] != topic:
+            continue
+        if not _matches_entity(candidate, publisher, subject, product):
             continue
         dated_rows.append(candidate)
     if topic == "AI" and relevance in {"core", "edge"}:
@@ -710,7 +795,8 @@ def _claim_gap_state(
     ).fetchone()[0]) if group_ids else 0
     repo_only = bool(source_keys) and all(k == "github" for k in source_keys)
     excerpt_only = bool(items) and all(
-        len(str(it.get("content") or it.get("excerpt") or "")) < 300 for it in items
+        (int(it.get("content_len") or 0) + len(str(it.get("excerpt") or ""))) < 300
+        for it in items
     )
     if qualifying > 0:
         code, label = "has_qualifying_claims", "已有合格引文支持"
@@ -745,6 +831,11 @@ def _public_candidate(
     related = [sid for sid in related if sid != item["id"]]
     conflict = [sid for sid in item.get("conflict_ids", []) if sid != item["id"] and sid not in related]
     d = {k: v for k, v in item.items() if not k.startswith("_")}
+    d["kind"] = "story"
+    d["story_id"] = int(item["id"])
+    d["event_id"] = int(item["id"])
+    d["detail_url"] = f"/api/stories/{int(item['id'])}"
+    d["url"] = f"/story/{int(item['id'])}"
     d["related_ids"] = related
     d["merged_story_ids"] = related
     d["conflict_ids"] = conflict
@@ -788,7 +879,11 @@ def _public_candidate(
 
 def _list_view_candidate(item: dict[str, Any]) -> dict[str, Any]:
     return {
+        "kind": "story",
         "id": item.get("id"),
+        "story_id": item.get("story_id") or item.get("id"),
+        "event_id": item.get("event_id") or item.get("id"),
+        "detail_url": item.get("detail_url") or f"/api/stories/{item.get('id')}",
         "title": item.get("title"),
         "short_summary": str(item.get("summary") or "")[:180],
         "category": item.get("category"),
@@ -829,6 +924,10 @@ def build_candidates(
     relevance: str | None = None,
     view: str | None = "full",
     now: datetime | None = None,
+    snapshot_version: str | None = None,
+    publisher: str | None = None,
+    subject: str | None = None,
+    product: str | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     mode = str(mode or "published").strip().lower()
@@ -843,6 +942,17 @@ def build_candidates(
         raise ValueError("view must be full or list")
     anchor = dates.parse_day(date, default_previous=True, now=now)
     win = dates.day_window(anchor)
+    reference_now = now or datetime.now(UTC)
+    if reference_now.tzinfo is None:
+        reference_now = reference_now.replace(tzinfo=UTC)
+    if anchor == dates.today_shanghai(reference_now):
+        future_limit_dt = min(
+            datetime.fromisoformat(str(win["end"]).replace("Z", "+00:00")),
+            reference_now.astimezone(UTC) + timedelta(hours=2),
+        )
+        win["future_limit"] = future_limit_dt.astimezone(UTC).isoformat(timespec="seconds")
+    else:
+        win["future_limit"] = str(win["end"])
     topic_value = _normalize_topic(topic)
     statuses = _parse_statuses(status)
     status_set = set(statuses)
@@ -856,13 +966,21 @@ def build_candidates(
         relevance_value = "all"
     conn = db.connect()
     try:
+        conn.execute("BEGIN")
+        current_snapshot = db.snapshot_version(conn)
+        if snapshot_version and str(snapshot_version) != current_snapshot:
+            raise SnapshotMismatch(str(snapshot_version), current_snapshot)
         term_domains = digest._keyword_domains(conn.execute("SELECT term,parent FROM keywords").fetchall())
         main_pool = _load_pool(
             conn, win, mode, topic_value, term_domains,
             relevance=relevance_value if mode == "published" and topic_value == "AI" else "all",
+            now=reference_now, publisher=publisher, subject=subject, product=product,
         )
         if mode == "published":
-            review_pool = _load_pool(conn, win, "date_review", topic_value, term_domains, relevance="all")
+            review_pool = _load_pool(
+                conn, win, "date_review", topic_value, term_domains, relevance="all",
+                now=reference_now, publisher=publisher, subject=subject, product=product,
+            )
         else:
             review_pool = main_pool
 
@@ -876,51 +994,108 @@ def build_candidates(
         page_raw = sorted_items[offset: offset + limit]
         page_ids = [x["id"] for x in page_raw]
 
-        relations = _lineage(conn, page_ids + [sid for x in page_raw for sid in x.get("related_ids", [])])
-        group_ids: dict[int, list[int]] = {}
-        for x in page_raw:
-            ids = [x["id"], *x.get("related_ids", [])]
-            for sid in relations.get(x["id"], []):
-                if sid not in ids:
-                    ids.append(sid)
-            group_ids[x["id"]] = ids
-        claims_map = _claims_for(conn, group_ids)
-        items_map = _fetch_items(conn, sorted({sid for ids in group_ids.values() for sid in ids}))
-        item_flat: dict[int, dict[str, Any]] = {}
-        for rows in items_map.values():
-            for row in rows:
-                item_flat[int(row["id"])] = row
-
-        from . import verify
         public_page: list[dict[str, Any]] = []
-        for item in page_raw:
-            source_items = []
-            group_ids_list = group_ids.get(item["id"], [item["id"]])
-            group_items: list[dict[str, Any]] = []
-            source_ids = set(item.get("item_ids", []))
-            for sid in group_ids_list:
-                for row in items_map.get(sid, []):
-                    group_items.append(row)
-                    source_ids.add(int(row["id"]))
-            for iid in sorted(source_ids):
-                raw_item = item_flat.get(iid)
-                if raw_item:
-                    source_items.append(_item_public(raw_item))
-            claim_state = _claim_gap_state(
-                conn, group_ids_list, item.get("source_keys") or [], group_items
-            )
-            assessment = verify.evaluate_story(conn, int(item["id"]))
-            public_page.append(_public_candidate(
-                item,
-                source_items=source_items,
-                claims=claims_map.get(item["id"], []),
-                claim_state=claim_state,
-                assessment=assessment,
-                lineage_ids=relations.get(item["id"], []),
-                mode=mode,
-            ))
+        if view_value == "list":
+            # Lightweight path: no claims/source_items/evaluate_story N+1 work.
+            light_state: dict[int, dict[str, Any]] = {}
+            if page_ids:
+                marks = ",".join("?" for _ in page_ids)
+                for row in conn.execute(
+                    f"""SELECT c.story_id,
+                              COUNT(*) total,
+                              SUM(CASE WHEN c.status='supported' THEN 1 ELSE 0 END) supported,
+                              SUM(CASE WHEN c.status='supported' AND EXISTS (
+                                  SELECT 1 FROM evidence e WHERE e.claim_id=c.id
+                                  AND e.quote_ok=1 AND e.supports=1) THEN 1 ELSE 0 END) qualifying
+                           FROM claims c WHERE c.story_id IN ({marks}) GROUP BY c.story_id""",
+                    tuple(page_ids),
+                ).fetchall():
+                    light_state[int(row["story_id"])] = {
+                        "claims_total": int(row["total"] or 0),
+                        "supported_claims": int(row["supported"] or 0),
+                        "qualifying_claims": int(row["qualifying"] or 0),
+                    }
+            for item in page_raw:
+                st = light_state.get(int(item["id"]), {})
+                qualifying = st.get("qualifying_claims", 0)
+                total_c = st.get("claims_total", 0)
+                repo_only = bool(item.get("source_keys")) and all(
+                    k in {"github", "gh_vllm", "gh_pytorch"} for k in item["source_keys"]
+                )
+                code = (
+                    "has_qualifying_claims" if qualifying
+                    else "repository_self_report" if repo_only
+                    else "not_checked" if total_c == 0
+                    else "no_qualifying_evidence"
+                )
+                claim_state = {
+                    "code": code,
+                    "label": {
+                        "has_qualifying_claims": "已有合格引文支持",
+                        "repository_self_report": "来源仅有仓库自述",
+                        "not_checked": "尚未核查",
+                        "no_qualifying_evidence": "没有合格引文支持",
+                    }[code],
+                    "claims_total": total_c,
+                    "supported_claims": st.get("supported_claims", 0),
+                    "qualifying_claims": qualifying,
+                }
+                assessment = {
+                    "status": item.get("status") or "unverified",
+                    "independent_sources": item.get("independent_source_count") or 0,
+                    "reason": item.get("verification_reason") or "",
+                    "verification_kind": item.get("verification_kind") or "",
+                }
+                public_page.append(_public_candidate(
+                    item, source_items=[], claims=[], claim_state=claim_state,
+                    assessment=assessment, lineage_ids=[], mode=mode,
+                ))
+            media_mod.attach_media_summaries(conn, public_page)
+        else:
+            relations = _lineage(conn, page_ids + [sid for x in page_raw for sid in x.get("related_ids", [])])
+            group_ids: dict[int, list[int]] = {}
+            for x in page_raw:
+                ids = [x["id"], *x.get("related_ids", [])]
+                for sid in relations.get(x["id"], []):
+                    if sid not in ids:
+                        ids.append(sid)
+                group_ids[x["id"]] = ids
+            claims_map = _claims_for(conn, group_ids)
+            items_map = _fetch_items(conn, sorted({sid for ids in group_ids.values() for sid in ids}))
+            item_flat: dict[int, dict[str, Any]] = {}
+            for rows in items_map.values():
+                for row in rows:
+                    item_flat[int(row["id"])] = row
 
-        media_mod.attach_media_summaries(conn, public_page)
+            from . import verify
+            for item in page_raw:
+                source_items = []
+                group_ids_list = group_ids.get(item["id"], [item["id"]])
+                group_items: list[dict[str, Any]] = []
+                source_ids = set(item.get("item_ids", []))
+                for sid in group_ids_list:
+                    for row in items_map.get(sid, []):
+                        group_items.append(row)
+                        source_ids.add(int(row["id"]))
+                for iid in sorted(source_ids):
+                    raw_item = item_flat.get(iid)
+                    if raw_item:
+                        source_items.append(_item_public(raw_item))
+                claim_state = _claim_gap_state(
+                    conn, group_ids_list, item.get("source_keys") or [], group_items
+                )
+                assessment = verify.evaluate_story(conn, int(item["id"]))
+                public_page.append(_public_candidate(
+                    item,
+                    source_items=source_items,
+                    claims=claims_map.get(item["id"], []),
+                    claim_state=claim_state,
+                    assessment=assessment,
+                    lineage_ids=relations.get(item["id"], []),
+                    mode=mode,
+                ))
+
+            media_mod.attach_media_summaries(conn, public_page)
         for item in public_page:
             item["media_summary"] = {
                 "media_count": item.get("media_count", 0),
@@ -950,8 +1125,12 @@ def build_candidates(
         review_deduped = review_pool["deduped"]
         review_filtered = [x for x in review_deduped if x["status"] in status_set]
         review_by_status = Counter(x["status"] for x in review_deduped)
-        snapshot_version = db.snapshot_version(conn)
+        snapshot_version = current_snapshot
     finally:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         conn.close()
 
     diversity = _top12_diversity(sorted_items)
@@ -978,6 +1157,7 @@ def build_candidates(
         "generated_at": db.now(),
         "topic": topic_value,
         "status": statuses,
+        "filters": {"publisher": publisher or "", "subject": subject or "", "product": product or ""},
         "sort": sort_key,
         "total": total,
         "total_before_pagination": total,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import traceback
 
 from . import (
@@ -90,7 +91,14 @@ async def run_cycle() -> dict:
         conn.close()
     llm.start_cycle(cost_before)
 
-    stats: dict = {}
+    stats: dict = {"timings_ms": {}}
+    lap_clock = [time.monotonic()]
+
+    def lap(name: str) -> None:
+        now_m = time.monotonic()
+        stats["timings_ms"][name] = round((now_m - lap_clock[0]) * 1000, 1)
+        lap_clock[0] = now_m
+
     verified_n = 0
     repo_n = 0
     error = ""
@@ -98,12 +106,15 @@ async def run_cycle() -> dict:
     try:
         ingest_stats = await ingest.ingest_all()
         stats["ingest"] = ingest_stats
+        lap("ingest")
         try:
             stats["hotlists"] = await hotlist.refresh()
         except Exception as e:
             stats["hotlists"] = {"error": str(e)[:200]}
+        lap("hotlists")
         cluster_stats = await asyncio.to_thread(cluster.run_clustering)
         stats["cluster"] = cluster_stats
+        lap("cluster")
         try:
             need_media = await asyncio.to_thread(
                 media.select_need_enrich, config.MAX_MEDIA_ENRICH_PER_CYCLE
@@ -127,6 +138,7 @@ async def run_cycle() -> dict:
             stats["media"] = {"enriched": len(need_media), **cache_stats}
         except Exception as e:
             stats["media"] = {"error": str(e)[:200]}
+        lap("media")
         stats["story_merge"] = await asyncio.to_thread(cluster.merge_similar_stories)
         try:
             stats["merge"] = await cluster.merge_with_llm()
@@ -134,6 +146,7 @@ async def run_cycle() -> dict:
             stats["merge"] = {"skipped": "budget"}
         except Exception as e:
             stats["merge"] = {"error": str(e)[:200]}
+        lap("merge")
         await asyncio.to_thread(cluster.run_clustering)
         stats["promote"] = await asyncio.to_thread(verify.promote_verdicts)
 
@@ -141,6 +154,7 @@ async def run_cycle() -> dict:
         stats["verify_candidates"] = len(stories)
         verified_n, vres = await _verify_many(stories)
         stats["verify"] = vres
+        lap("verify")
 
         conn = db.connect()
         try:
@@ -164,6 +178,7 @@ async def run_cycle() -> dict:
             stats["translate"] = {"skipped": "budget"}
         except Exception as e:
             stats["translate"] = {"error": str(e)[:200]}
+        lap("translate")
         if vectors.configured():
             try:
                 stats["vectors"] = await asyncio.to_thread(
@@ -171,6 +186,7 @@ async def run_cycle() -> dict:
                 )
             except Exception as e:
                 stats["vectors"] = {"error": str(e)[:240]}
+        lap("vectors")
     except llm.BudgetExceeded as e:
         status = "budget_stop"
         error = str(e)

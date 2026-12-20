@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 
 ORG_DEFS: list[dict[str, Any]] = [
@@ -66,22 +67,27 @@ VENDOR_PUBLISHERS = {
 TUTORIAL_RE = re.compile(r"教程|指南|入门|如何|案例|实践|解析|how to|tutorial|guide|practice|example", re.I)
 
 
-def _find_alias(text: str, alias: str) -> int:
-    hay = (text or "").casefold()
+@lru_cache(maxsize=2048)
+def _alias_pattern(alias: str) -> re.Pattern[str] | None:
     needle = alias.casefold()
-    if not needle:
-        return -1
-    if needle.isascii():
-        m = re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", hay)
-        return m.start() if m else -1
-    return hay.find(needle)
+    if not needle or not needle.isascii():
+        return None
+    return re.compile(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])")
 
 
+@lru_cache(maxsize=4096)
 def _match_org(text: str) -> tuple[dict[str, Any] | None, str]:
+    hay = (text or "").casefold()
     best: tuple[int, int, dict[str, Any], str] | None = None
     for org in ORG_DEFS:
         for alias in org["aliases"]:
-            pos = _find_alias(text, alias)
+            needle = alias.casefold()
+            pat = _alias_pattern(alias)
+            if pat is not None:
+                m = pat.search(hay)
+                pos = m.start() if m else -1
+            else:
+                pos = hay.find(needle) if needle else -1
             if pos < 0:
                 continue
             cand = (pos, -len(alias), org, alias)
@@ -92,11 +98,19 @@ def _match_org(text: str) -> tuple[dict[str, Any] | None, str]:
     return best[2], best[3]
 
 
+@lru_cache(maxsize=4096)
 def _match_product(text: str) -> tuple[dict[str, Any] | None, str]:
+    hay = (text or "").casefold()
     best: tuple[int, int, dict[str, Any], str] | None = None
     for product in PRODUCT_DEFS:
         for alias in product["aliases"]:
-            pos = _find_alias(text, alias)
+            needle = alias.casefold()
+            pat = _alias_pattern(alias)
+            if pat is not None:
+                m = pat.search(hay)
+                pos = m.start() if m else -1
+            else:
+                pos = hay.find(needle) if needle else -1
             if pos < 0:
                 continue
             cand = (pos, -len(alias), product, alias)

@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import db
+from . import dates, db
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125 Safari/537.36",
@@ -209,11 +209,35 @@ async def refresh() -> dict[str, Any]:
                         now, now,
                     ),
                 )
+        snapshot_date = dates.now_shanghai().date().isoformat()
+        for platform in results:
+            if not (platform.get("items") or []) and platform.get("error"):
+                continue
+            conn.execute(
+                "DELETE FROM hot_snapshots WHERE snapshot_date=? AND platform=?",
+                (snapshot_date, platform["key"]),
+            )
+            for it in platform.get("items") or []:
+                title = str(it.get("title") or "").strip()
+                if not title:
+                    continue
+                conn.execute(
+                    """INSERT OR REPLACE INTO hot_snapshots
+                       (platform,platform_name,title,url,heat,source,rank,snapshot_date,captured_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (
+                        platform["key"], platform.get("name") or platform["key"], title,
+                        str(it.get("url") or ""), str(it.get("heat") or ""),
+                        str(it.get("source") or ""), int(it.get("rank") or 0),
+                        snapshot_date, now,
+                    ),
+                )
         prune_cutoff = (
             datetime.now(UTC) - timedelta(days=30)
         ).isoformat(timespec="seconds")
         conn.execute("DELETE FROM hot_items WHERE last_seen < ?", (prune_cutoff,))
         db.meta_set(conn, "hotlists_json", json.dumps(payload, ensure_ascii=False))
+        conn.commit()
     finally:
         conn.close()
     return {
