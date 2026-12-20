@@ -15,7 +15,18 @@ GENERIC_ACRONYMS = {
 }
 ACRONYM_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,9}(?:[-.][A-Z0-9]+)*(?![A-Za-z0-9])")
 VERSION_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*[-.]\d+(?:\.\d+)+(?![A-Za-z0-9])")
-MODEL_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:K|V|R|GPT|Claude|Gemini|Llama|Qwen|Kimi|Seed|GLM)[-_]?\d+(?:\.\d+)*(?![A-Za-z0-9])", re.I)
+# Generic model/version-ish tokens: Brand 3.5, Brand-4.2, K2.6. Month names are
+# excluded so "Dec 20" is not treated as a model identity.
+MODEL_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:[A-Z][A-Za-z0-9]*\d+(?:\.\d+)*|[A-Z][A-Za-z0-9]*\s+\d+(?:\.\d+)*)"
+    r"(?![A-Za-z0-9])"
+)
+MONTH_WORDS = {
+    "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "october", "november", "december",
+    "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+}
 
 
 def rare_terms(text: str) -> set[str]:
@@ -28,9 +39,13 @@ def rare_terms(text: str) -> set[str]:
     for match in VERSION_RE.findall(title):
         out.add(match.casefold())
     for match in MODEL_TOKEN_RE.findall(title):
-        token = match.casefold()
-        if token not in {"ai", "llm"}:
-            out.add(token)
+        token = re.sub(r"\s+", " ", match).casefold()
+        first = re.match(r"[a-z]+", token)
+        if first and first.group(0) in MONTH_WORDS:
+            continue
+        if token.upper() in GENERIC_ACRONYMS or token in {"ai", "llm"}:
+            continue
+        out.add(token)
     return out
 
 
@@ -82,10 +97,10 @@ def same_event(
     ta = cluster.tokens(str(title_a or ""))
     tb = cluster.tokens(str(title_b or ""))
     similarity = cluster.jaccard(ta, tb)
-    if shared_rare and (allow_hot or similarity >= 0.18):
-        return True
     same_subject = bool(subject_a and subject_b and subject_a == subject_b)
     same_product = bool(product_a and product_b and product_a == product_b)
+    if shared_rare and (allow_hot or same_subject or similarity >= 0.18):
+        return True
     if same_subject and same_product and similarity >= 0.32:
         return True
     return False

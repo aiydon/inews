@@ -1,4 +1,4 @@
-from server import event_dedupe
+from server import event_dedupe, subjects
 
 
 def test_bsd_story_and_hot_echoes_collapse_to_one():
@@ -24,6 +24,40 @@ def test_numbered_distinct_releases_do_not_merge():
         "OpenAI 发布 GPT-6.3 Astra", "AI", "2026-12-20T01:00:00+00:00",
         "OpenAI 发布 GPT-7 新模型", "AI", "2026-12-20T01:00:00+00:00",
     )
+
+
+def test_generic_cross_title_cases_use_subject_product_or_model_tokens():
+    cases = [
+        (
+            "Adobe 推出可关闭全部生成式 AI 功能的设置",
+            "Adobe 新增设置可一键关闭生成式 AI 功能",
+            ["Adobe", "Photoshop", "Lightroom", "生成式AI", "AI"],
+        ),
+        (
+            "GitHub Copilot 修复用量统计重复计数",
+            "GitHub 修正 Copilot 使用量指标重复计数缺陷",
+            ["GitHub", "Copilot", "用量统计", "修复"],
+        ),
+        (
+            "NVIDIA 发布 Nemotron 3.5 阿拉伯语转写模型",
+            "英伟达推出 Nemotron 3.5 阿拉伯语语音识别模型",
+            ["NVIDIA", "Nemotron 3.5", "阿拉伯语", "语音识别"],
+        ),
+        (
+            "Google 发布 Gemini 4 科研案例",
+            "谷歌分享 Gemini 4 科学研究应用",
+            ["Google", "Gemini 4", "科研"],
+        ),
+    ]
+    for a, b, keywords in cases:
+        pa = subjects.classify_subject(a, keywords, [], ["Publisher"], [], "")
+        pb = subjects.classify_subject(b, keywords, [], ["Publisher"], [], "")
+        assert event_dedupe.same_event(
+            a, "AI", "2026-12-20T01:00:00+00:00",
+            b, "AI", "2026-12-20T02:00:00+00:00",
+            subject_a=pa["subject_org_key"], subject_b=pb["subject_org_key"],
+            product_a=pa["product_key"], product_b=pb["product_key"],
+        ), (a, b)
 
 
 def test_dedupe_digest_items_keeps_primary_and_related_ids():
