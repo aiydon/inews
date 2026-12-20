@@ -7,7 +7,7 @@ from datetime import date as day_cls
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import dates, db, queries, ranking
+from . import dates, db, event_dedupe, queries, ranking, subjects
 from . import media as media_mod
 
 PERIODS = {
@@ -330,6 +330,15 @@ def build_digest(
                 )
                 if relevance["relevance"] != "core":
                     continue
+            source_names = _source_names(r["source_names"])
+            profile = subjects.classify_subject(
+                f"{r['title'] or ''} {r['title_zh'] or ''}".strip(),
+                keywords,
+                source_keys,
+                source_names,
+                [],
+                summary,
+            )
             row_infos.append({
                 "row": r,
                 "keywords": keywords,
@@ -338,6 +347,9 @@ def build_digest(
                 "topic": topic,
                 "relevance": relevance,
                 "source_keys": source_keys,
+                "source_names": source_names,
+                "subject_org_key": profile["subject_org_key"],
+                "product_key": profile["product_key"],
                 "primary_source_key": str(r["primary_source_key"] or ""),
                 "importance": float(r["importance"] or 0),
             })
@@ -397,7 +409,9 @@ def build_digest(
                 "published_at": r["reliable_at"] or r["first_published_at"] or r["first_seen"],
                 "url": f"/story/{r['id']}",
                 "primary_url": r["primary_url"] or "",
-                "source_names": _source_names(r["source_names"]),
+                "source_names": info["source_names"],
+                "subject_org_key": info.get("subject_org_key", ""),
+                "product_key": info.get("product_key", ""),
                 "keywords": [str(k) for k in info["keywords"][:8]],
                 "claims": claims,
                 "media": media_mod.story_media(conn, int(r["id"]), max_items=0),
@@ -453,6 +467,7 @@ def build_digest(
                 "external": True,
             })
         selected.extend(hot_entries)
+        selected = event_dedupe.dedupe_digest_items(selected)
         media_mod.attach_media_summaries(conn, selected)
     finally:
         conn.close()

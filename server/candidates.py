@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from . import cluster, config, dates, db, digest, provenance, ranking, subjects
+from . import config, dates, db, digest, event_dedupe, provenance, ranking, subjects
 from . import media as media_mod
 
 STORY_STATUSES = config.STORY_STATUSES
@@ -456,25 +456,38 @@ def _status_filtered(items: list[dict[str, Any]], statuses: set[str]) -> list[di
 
 
 def _same_announcement(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    if a.get("status") != b.get("status"):
+    if _status_class(str(a.get("status") or "")) != _status_class(str(b.get("status") or "")):
         return False
     origins_a = set(a.get("origin_keys") or [])
     origins_b = set(b.get("origin_keys") or [])
     if origins_a & origins_b:
         return True
-    if not a.get("published_date") or a.get("published_date") != b.get("published_date"):
+    subject_a = str(a.get("subject_org_key") or "")
+    subject_b = str(b.get("subject_org_key") or "")
+    if subject_a and subject_b and subject_a != subject_b:
         return False
-    if not a.get("subject_org_key") or a.get("subject_org_key") != b.get("subject_org_key"):
+    product_a = str(a.get("product_key") or "")
+    product_b = str(b.get("product_key") or "")
+    if product_a and product_b and product_a != product_b:
         return False
-    if not a.get("product_key") or a.get("product_key") != b.get("product_key"):
+    same = event_dedupe.same_event(
+        str(a.get("title") or ""),
+        str(a.get("topic") or ""),
+        str(a.get("published_at") or ""),
+        str(b.get("title") or ""),
+        str(b.get("topic") or ""),
+        str(b.get("published_at") or ""),
+        allow_hot=False,
+        subject_a=subject_a,
+        subject_b=subject_b,
+        product_a=product_a,
+        product_b=product_b,
+    )
+    if not same:
         return False
-    ta = cluster.tokens(str(a.get("title") or ""))
-    tb = cluster.tokens(str(b.get("title") or ""))
-    similarity = cluster.jaccard(ta, tb)
-    # Only group different titles when both subject and product match and the
-    # wording is very close; same vendor/product on the same day is otherwise
-    # too broad (distinct reports or model launches share those attributes).
-    return similarity >= 0.32
+    # Avoid grouping two different announcements from the same vendor that
+    # happen to share generic wording or a generic product family.
+    return bool((subject_a and subject_a == subject_b) or (product_a and product_a == product_b))
 
 
 def _group_announcements(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -503,7 +516,7 @@ def _group_announcements(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         grouped.setdefault(find(int(item["id"])), []).append(item)
     out: list[dict[str, Any]] = []
     for group in grouped.values():
-        group.sort(key=lambda x: x["id"])
+        group.sort(key=lambda x: (STATUS_RANK.get(str(x["status"]), 9), x["id"]))
         primary = group[0]
         primary.setdefault("related_ids", [])
         if len(group) > 1:
