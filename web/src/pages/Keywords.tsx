@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { KeywordGraph, getJSON } from "../api";
-import { Link, Loading, SectionTitle } from "../components";
+import { Link, Loading, PageHeader } from "../components";
 import KeywordGraphView from "../components/KeywordGraph";
 
 type SuggestionMode = "one" | "multi" | "recent";
 
 const SUGGESTION_MODES: { key: SuggestionMode; label: string }[] = [
-  { key: "one", label: "一步" },
-  { key: "multi", label: "多步" },
-  { key: "recent", label: "实时" },
+  { key: "one", label: "直接关联" },
+  { key: "multi", label: "多步关联" },
+  { key: "recent", label: "近 24 小时" },
 ];
 
 export default function Keywords() {
@@ -16,6 +16,7 @@ export default function Keywords() {
   const [selected, setSelected] = useState("");
   const [mode, setMode] = useState<SuggestionMode>("one");
   const [msg, setMsg] = useState("");
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     getJSON<KeywordGraph>("/api/keyword-graph")
@@ -23,7 +24,7 @@ export default function Keywords() {
         setGraph(data);
         setSelected(data.roots[0] ?? data.nodes.find((n) => n.tier === "root")?.term ?? "");
       })
-      .catch((e) => setMsg(String(e.message || e)));
+      .catch(() => setMsg("暂时无法读取关键词图谱"));
   }, []);
 
   const selectedNode = graph?.nodes.find((n) => n.term === selected) ?? null;
@@ -53,10 +54,18 @@ export default function Keywords() {
     })
     .slice(0, 12);
 
+  const matches = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!graph || !q) return [];
+    return graph.nodes
+      .filter((n) => n.term.toLowerCase().includes(q) || (n.domain || "").toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [graph, search]);
+
   const emptyCopy: Record<SuggestionMode, string> = {
-    one: `还没有直接共现词建议。继续采集后，与 ${selectedNode?.term ?? "该词"} 同时出现的词会显示在这里。`,
-    multi: `还没有多步关联建议。图谱扩展后，与 ${selectedNode?.term ?? "该词"} 间接相关的词会显示在这里。`,
-    recent: `近 24 小时暂无新增关联词。与 ${selectedNode?.term ?? "该词"} 相关的新词出现后会显示在这里。`,
+    one: `暂无与「${selectedNode?.term ?? "该词"}」直接共现的词。`,
+    multi: `暂无与「${selectedNode?.term ?? "该词"}」多步关联的词。`,
+    recent: "近 24 小时暂无新增关联词。",
   };
 
   const stats = [
@@ -66,125 +75,178 @@ export default function Keywords() {
     { label: "事件", value: graph?.stats.stories },
   ];
 
+  function submitSearch() {
+    if (matches.length > 0) {
+      setSelected(matches[0].term);
+      setSearch("");
+    }
+  }
+
   return (
-    <div className="page keywords-page kwg-page">
-      <div className="page-head compact single">
-        <div>
-          <h1>关键词</h1>
-        </div>
-      </div>
+    <div className="page keywords-page">
+      <PageHeader
+        title="关键词"
+        dek="从 11 个领域向下派生，查看共现关系与近期新增联想。"
+        meta={
+          <span>
+            {stats.map((s) => `${s.label} ${s.value ?? 0}`).join(" · ")}
+          </span>
+        }
+      />
 
-      <div className="kwg-stats" aria-label="图谱统计">
-        {stats.map((s) => (
-          <div className="kwg-stat" key={s.label}>
-            <b>{s.value ?? "暂无"}</b>
-            <span>{s.label}</span>
-          </div>
-        ))}
-      </div>
-
-      {!graph && !msg && (
-        <section className="panel">
-          <SectionTitle k="加载中">读取图谱</SectionTitle>
-          <Loading label="读取关键词图谱" />
-        </section>
-      )}
-      {msg && <div className="banner error">{msg}</div>}
+      {msg && <div className="inline-error" role="alert">{msg}</div>}
+      {!graph && !msg && <Loading label="正在读取关键词图谱" />}
 
       {graph && (
-        <div className="kwg-layout">
-          <section className="panel kwg-panel">
-            <SectionTitle k="网络结构">关键词网络</SectionTitle>
-            <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
-          </section>
+        <>
+          <div className="keywords-toolbar">
+            <div className="keyword-search-wrap">
+              <input
+                className="search"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitSearch();
+                }}
+                placeholder="搜索词条或领域"
+                aria-label="搜索关键词"
+              />
+              {matches.length > 0 && (
+                <div className="keyword-suggestions" role="listbox" aria-label="关键词搜索建议">
+                  {matches.map((m) => (
+                    <button
+                      key={m.term}
+                      type="button"
+                      role="option"
+                      aria-selected={selected === m.term}
+                      onClick={() => {
+                        setSelected(m.term);
+                        setSearch("");
+                      }}
+                    >
+                      <span>{m.term}</span>
+                      <small>{m.domain || m.parent || (m.tier === "root" ? "领域" : "派生词")}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <label className="mobile-term-select">
+              <span>选择词条</span>
+              <select value={selected} onChange={(e) => setSelected(e.target.value)}>
+                {graph.nodes.map((n) => (
+                  <option key={n.term} value={n.term}>
+                    {n.tier === "root" ? `领域 · ${n.term}` : `${n.domain || n.parent} · ${n.term}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setSelected(graph.roots[0] ?? graph.nodes[0]?.term ?? "")}
+            >
+              复位焦点
+            </button>
+          </div>
 
-          <aside className="panel kwg-inspector" aria-label="关键词详情">
-            {selectedNode ? (
-              <>
-                <h2 className="kwg-term">{selectedNode.term}</h2>
-                <div className="kwg-tier">
-                  <span className="tag">
-                    {selectedNode.tier === "root" ? "领域" : "派生词"}
-                  </span>
-                  {selectedNode.tier !== "root" && (
-                    <span>
-                      <span className="dim">领域 </span>
-                      <button
-                        type="button"
-                        className="kwg-parent-link"
-                        onClick={() => setSelected(selectedNode.parent || selectedNode.domain || "")}
-                      >
-                        {selectedNode.domain || selectedNode.parent || "未归类"}
-                      </button>
-                    </span>
-                  )}
+          <div className="kwg-layout">
+            <section className="kwg-panel">
+              <div className="section-heading">
+                <div className="section-heading-main">
+                  <h2>共现关系</h2>
                 </div>
-                <div className="kwg-hits">
-                  <b>{selectedNode.hits ?? 0}</b>
-                  <span>关联事件</span>
-                </div>
-                <Link
-                  to={`/feed?keyword=${encodeURIComponent(selectedNode.term)}`}
-                  className="kwg-cta"
-                >
-                  <span>筛选此关键词</span>
-                  <span>查看信息流</span>
-                </Link>
-                <div className="kwg-suggest">
-                  <div className="kwg-suggest-head">
-                    <b>继续联想</b>
-                    <span>{selectedNode.term} · 共现联想</span>
+                <p className="section-note">显示关联度最高的 15 个派生词；全部词条可通过搜索或选择框查看。连线表示同一事件中的共现关系，颜色仅用于区分领域。</p>
+              </div>
+              <KeywordGraphView data={graph} selected={selected} onSelect={setSelected} />
+            </section>
+
+            <aside className="kwg-inspector" aria-label="关键词详情">
+              {selectedNode ? (
+                <>
+                  <span className="eyebrow">{selectedNode.tier === "root" ? "领域词" : "派生词"}</span>
+                  <h2 className="kwg-term">{selectedNode.term}</h2>
+                  <div className="kwg-tier">
+                    {selectedNode.tier !== "root" && (
+                      <span>
+                        所属领域{" "}
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => setSelected(selectedNode.domain || selectedNode.parent || "")}
+                        >
+                          {selectedNode.domain || selectedNode.parent || "未归类"}
+                        </button>
+                      </span>
+                    )}
+                    <span>{selectedNode.hits ?? 0} 个关联事件</span>
                   </div>
-                  <div className="kwg-mode-tabs" role="tablist" aria-label="联想方式">
-                    {SUGGESTION_MODES.map((m) => (
-                      <button
-                        key={m.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={mode === m.key}
-                        className={mode === m.key ? "on" : ""}
-                        onClick={() => setMode(m.key)}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                  {suggestions.length ? (
-                    <div className="kwg-suggest-list">
-                      {suggestions.map((s) => {
-                        const countLabel = s.tracked ? `图谱 ${s.count}` : `候选 ${s.count}`;
-                        const recentLabel = mode === "recent" && (s.recent ?? 0) > 0 ? `24h ${s.recent} · ` : "";
-                        const meta = `${recentLabel}${countLabel}`;
-                        return s.tracked ? (
-                          <button
-                            key={`${s.anchor}:${s.term}:tracked`}
-                            type="button"
-                            onClick={() => setSelected(s.term)}
-                          >
-                            <span>{s.term}</span>
-                            <span>{meta}</span>
-                          </button>
-                        ) : (
-                          <Link
-                            key={`${s.anchor}:${s.term}:candidate`}
-                            to={`/feed?keyword=${encodeURIComponent(s.term)}`}
-                          >
-                            <span>{s.term}</span>
-                            <span>{meta}</span>
-                          </Link>
-                        );
-                      })}
+                  <Link
+                    to={`/feed?keyword=${encodeURIComponent(selectedNode.term)}`}
+                    className="btn-primary kwg-cta"
+                  >
+                    在信息流中筛选
+                  </Link>
+                  <div className="kwg-suggest">
+                    <div className="kwg-suggest-head">
+                      <b>继续联想</b>
+                      <span>以「{selectedNode.term}」为锚点</span>
                     </div>
-                  ) : (
-                    <p className="kwg-suggest-empty">{emptyCopy[mode]}</p>
-                  )}
-                </div>
-              </>
-            ) : (
-              <p className="kwg-suggest-empty">选择一个节点查看词条详情。</p>
-            )}
-          </aside>
-        </div>
+                    <div className="segmented segmented-sm" role="tablist" aria-label="联想方式">
+                      {SUGGESTION_MODES.map((m) => (
+                        <button
+                          key={m.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={mode === m.key}
+                          className={mode === m.key ? "is-active" : ""}
+                          onClick={() => setMode(m.key)}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    {suggestions.length ? (
+                      <div className="kwg-suggest-list">
+                        {suggestions.map((s) => {
+                          const meta = [
+                            s.recent ? `近 24 小时 ${s.recent}` : "",
+                            s.tracked ? `图谱 ${s.count}` : `候选 ${s.count}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return s.tracked ? (
+                            <button
+                              key={`${s.anchor}:${s.term}:tracked`}
+                              type="button"
+                              onClick={() => setSelected(s.term)}
+                            >
+                              <span>{s.term}</span>
+                              <span>{meta}</span>
+                            </button>
+                          ) : (
+                            <Link
+                              key={`${s.anchor}:${s.term}:candidate`}
+                              to={`/feed?keyword=${encodeURIComponent(s.term)}`}
+                            >
+                              <span>{s.term}</span>
+                              <span>{meta}</span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="kwg-suggest-empty">{emptyCopy[mode]}</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="kwg-suggest-empty">选择一个节点查看词条详情。</p>
+              )}
+            </aside>
+          </div>
+        </>
       )}
     </div>
   );

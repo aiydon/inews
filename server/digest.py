@@ -397,6 +397,8 @@ def build_digest(
                 "domain": info["topic"],
                 "category": str(r["category"] or ""),
                 "status": r["status"],
+                "verification_kind": str(r["verification_kind"] or "") if "verification_kind" in r.keys() else "",
+                "independent_source_count": int(r["independent_source_count"] or 0) if "independent_source_count" in r.keys() else 0,
                 "confidence": r["confidence"],
                 "importance": round(float(r["importance"] or 0), 1),
                 "rank_score": info.get("rank_score", 0.0),

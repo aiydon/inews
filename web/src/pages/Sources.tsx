@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Source, fmtDate, getJSON, timeAgo } from "../api";
-import { Empty, Loading } from "../components";
+import { useEffect, useMemo, useState } from "react";
+import { Source, fmtDate, getJSON } from "../api";
+import { Empty, ErrorState, Loading, PageHeader } from "../components";
+import { ROLE_LABEL, evidenceScopeLabel, fmtFullDate, timeAgo } from "../ui";
 
 const KIND_LABEL: Record<string, string> = {
   rss: "RSS",
@@ -15,17 +16,8 @@ const KIND_LABEL: Record<string, string> = {
   gemini_changelog: "Gemini 更新日志",
   zcode_changelog: "ZCode 更新日志",
   siliconflow_updates: "SiliconFlow 更新",
-};
-
-const ROLE_LABEL: Record<string, string> = {
-  official: "官方",
-  official_update: "官方更新",
-  independent_media: "独立媒体",
-  preprint: "预印本",
-  repository: "代码仓库",
-  aggregator: "聚合",
-  community: "社区",
-  hot_signal: "热榜信号",
+  aihot_items: "AIHOT 动态",
+  aihot_hot: "AIHOT 热榜",
 };
 
 const REG_STATUS_LABEL: Record<string, string> = {
@@ -35,28 +27,44 @@ const REG_STATUS_LABEL: Record<string, string> = {
   retired: "退役",
 };
 
-const TOPIC_COLOR: Record<string, string> = {
-  AI: "#c0431f",
-  政治: "#2f5368",
-  经济: "#1f6b4a",
-  文化: "#9c6a10",
-  科技: "#3f6f89",
-  科学: "#5f6f34",
-  社会: "#8c3b5a",
-  区域: "#8a5a2b",
-  军事: "#5b4b8a",
-  其他: "#6d695b",
-};
-
 const TOPIC_ORDER = ["AI", "政治", "经济", "文化", "科技", "科学", "社会", "区域", "军事", "其他"];
 
 const DIMENSIONS: { key: keyof Source; label: string }[] = [
-  { key: "health_score", label: "健康" },
-  { key: "content_score", label: "内容" },
-  { key: "increment_score", label: "增量" },
-  { key: "value_score", label: "价值" },
-  { key: "cost_score", label: "成本" },
+  { key: "health_score", label: "采集健康" },
+  { key: "content_score", label: "内容质量" },
+  { key: "increment_score", label: "信息增量" },
+  { key: "value_score", label: "领域价值" },
+  { key: "cost_score", label: "资源效率" },
 ];
+
+
+const CONTENT_TYPE_LABEL: Record<string, string> = {
+  article: "文章",
+  video: "视频",
+  paper: "论文",
+  repo: "代码仓库",
+  model: "模型",
+  release_note: "更新日志",
+};
+
+function contentTypesLabel(raw: string | string[] | undefined, kind: string): string {
+  const list = (Array.isArray(raw) ? raw : String(raw || "").split(","))
+    .map((x) => String(x).trim())
+    .filter(Boolean);
+  if (!list.length) return KIND_LABEL[kind] || kind;
+  return list.map((x) => CONTENT_TYPE_LABEL[x] || x).join("、");
+}
+
+function readableReviewReason(source: Source): string {
+  const raw = source.review_reason || "";
+  if (!raw) return "";
+  if (raw.includes("registry ")) {
+    const role = ROLE_LABEL[source.channel_role || ""] || source.channel_role || "独立媒体";
+    const scope = evidenceScopeLabel(source.evidence_scope);
+    return `注册表默认配置：来源类型「${role}」，证据范围「${scope}」`;
+  }
+  return raw;
+}
 
 type SortKey = "weight" | "quality" | "health" | "items" | "recent" | "name";
 
@@ -84,8 +92,27 @@ function registryStatusOf(source: Source): string {
 function healthStateOf(source: Source): string {
   if (source.last_status === "ok") return "ok";
   if (source.last_status === "error") return "error";
-  if (source.last_status) return source.last_status;
   return "idle";
+}
+
+function collectionLabel(source: Source): string {
+  const reg = registryStatusOf(source);
+  if (reg === "paused") return "已暂停";
+  if (reg === "retired") return "已退役";
+  if (healthStateOf(source) === "error") return "采集失败";
+  if (reg === "observe" && (source.items_30d ?? 0) === 0) return "观察中 · 暂无新内容";
+  if (reg === "observe") return "观察中 · 最近成功";
+  if (healthStateOf(source) === "ok" && (source.items_30d ?? 0) === 0) return "最近成功 · 暂无新内容";
+  if (healthStateOf(source) === "ok") return "最近采集成功";
+  return "尚未运行";
+}
+
+function collectionTone(source: Source): string {
+  const reg = registryStatusOf(source);
+  if (reg === "paused" || reg === "retired") return "neutral";
+  if (healthStateOf(source) === "error") return "error";
+  if (healthStateOf(source) === "ok") return "ok";
+  return "neutral";
 }
 
 function qualityDims(source: Source): { label: string; value: number }[] {
@@ -121,9 +148,17 @@ export default function Sources() {
   const [health, setHealth] = useState("全部");
   const [regStatus, setRegStatus] = useState("全部");
   const [sort, setSort] = useState<SortKey>("weight");
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  function load() {
+    setErr("");
+    getJSON<Source[]>("/api/sources")
+      .then(setItems)
+      .catch((e) => setErr(String(e)));
+  }
 
   useEffect(() => {
-    getJSON<Source[]>("/api/sources").then(setItems).catch((e) => setErr(String(e)));
+    load();
   }, []);
 
   const topics = useMemo(() => {
@@ -169,23 +204,20 @@ export default function Sources() {
 
   const kinds = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of items ?? []) {
-      counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
-    }
+    for (const s of items ?? []) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
     return Array.from(counts.entries())
       .map(([code, count]) => ({ code, count }))
       .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
   }, [items]);
 
-  const hasFilters =
-    Boolean(query.trim()) ||
-    topic !== "全部" ||
-    country !== "全部" ||
-    lang !== "全部" ||
-    kind !== "全部" ||
-    health !== "全部" ||
-    regStatus !== "全部" ||
-    sort !== "weight";
+  const advancedCount =
+    (country !== "全部" ? 1 : 0) +
+    (lang !== "全部" ? 1 : 0) +
+    (kind !== "全部" ? 1 : 0) +
+    (health !== "全部" ? 1 : 0) +
+    (regStatus !== "全部" ? 1 : 0);
+
+  const hasFilters = Boolean(query.trim()) || topic !== "全部" || advancedCount > 0 || sort !== "weight";
 
   function clearFilters() {
     setQuery("");
@@ -209,21 +241,9 @@ export default function Sources() {
       if (regStatus !== "全部" && registryStatusOf(s) !== regStatus) return false;
       if (q) {
         const hay = [
-          s.name,
-          s.key,
-          s.publisher,
-          s.publisher_key,
-          s.topic,
-          s.topics,
-          s.country,
-          s.country_name,
-          s.lang,
-          s.kind,
-          s.channel_role,
-          s.url,
-          s.home,
-          s.review_reason,
-          s.last_error,
+          s.name, s.key, s.publisher, s.publisher_key, s.topic, s.topics,
+          s.country, s.country_name, s.lang, s.kind, s.channel_role,
+          s.url, s.home, s.review_reason, s.last_error,
         ]
           .filter(Boolean)
           .join(" ")
@@ -255,285 +275,266 @@ export default function Sources() {
   }, [items, topic, query, country, lang, kind, health, regStatus, sort]);
 
   const okCount = (items ?? []).filter((s) => s.last_status === "ok").length;
-  const primaryCount = (items ?? []).filter((s) => s.is_primary).length;
   const countriesCount = new Set((items ?? []).map((s) => s.country).filter(Boolean)).size;
-  const totalItems = (items ?? []).reduce((n, s) => n + s.item_count, 0);
 
   return (
     <div className="page sources-page">
-      <div className="page-head compact single">
-        <div>
-          <h1>信源</h1>
-          <p className="page-dek">采集健康、质量维度、出版机构与权重统一管理。</p>
-        </div>
-      </div>
-
-      {err && <div className="banner error">{err}</div>}
-      {!items && !err && <Loading label="读取信源" />}
-
-      {items && (
-        <>
-          <div className="source-summary" aria-label="信源概览">
-            <div>
-              <b>{items.length}</b>
-              <span>全部信源</span>
-            </div>
-            <div>
-              <b>{okCount}</b>
-              <span>采集正常</span>
-            </div>
-            <div>
-              <b>{primaryCount}</b>
-              <span>一手信源</span>
-            </div>
-            <div>
-              <b>{countriesCount}</b>
-              <span>覆盖国家</span>
-            </div>
-            <div className="source-summary-wide">
-              <b>{totalItems.toLocaleString("zh-CN")}</b>
-              <span>累计入库条目</span>
-            </div>
-          </div>
-
-          <div className="source-topic-row" role="tablist" aria-label="按主题筛选信源">
-            <button
-              role="tab"
-              aria-selected={topic === "全部"}
-              className={topic === "全部" ? "on" : ""}
-              onClick={() => setTopic("全部")}
-            >
-              全部 <em>{items.length}</em>
-            </button>
-            {topics.map((t) => (
-              <button
-                key={t.key}
-                role="tab"
-                aria-selected={topic === t.key}
-                className={topic === t.key ? "on" : ""}
-                onClick={() => setTopic(t.key)}
-              >
-                <i style={{ background: TOPIC_COLOR[t.key] || TOPIC_COLOR["其他"] }} />
-                {t.key} <em>{t.count}</em>
-              </button>
-            ))}
-          </div>
-
-          <div className="source-controls" aria-label="筛选与排序信源">
+      <PageHeader
+        title="信源"
+        dek={
+          items
+            ? `${items.length} 个信源，${okCount} 个最近采集成功，覆盖 ${countriesCount} 个信源所在地区。`
+            : "采集渠道、出版机构、证据资格与质量维度。"
+        }
+        actions={
+          <label className="header-search">
+            <span className="sr-only">搜索信源</span>
             <input
               className="search"
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索名称、出版机构、主题、域名或错误"
+              placeholder="搜索名称、出版机构或域名"
               aria-label="搜索信源"
             />
-            <label>
-              <span>国家</span>
-              <select value={country} onChange={(e) => setCountry(e.target.value)}>
-                <option value="全部">全部国家</option>
-                {countries.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.label} ({c.count})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>语言</span>
-              <select value={lang} onChange={(e) => setLang(e.target.value)}>
-                <option value="全部">全部语言</option>
-                {langs.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.code.toUpperCase()} ({l.count})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>类型</span>
-              <select value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option value="全部">全部类型</option>
-                {kinds.map((k) => (
-                  <option key={k.code} value={k.code}>
-                    {KIND_LABEL[k.code] || k.code} ({k.count})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>健康</span>
-              <select value={health} onChange={(e) => setHealth(e.target.value)}>
-                <option value="全部">全部健康状态</option>
-                <option value="ok">采集正常</option>
-                <option value="error">采集异常</option>
-                <option value="idle">未运行</option>
-              </select>
-            </label>
-            <label>
-              <span>状态</span>
-              <select value={regStatus} onChange={(e) => setRegStatus(e.target.value)}>
-                <option value="全部">全部注册状态</option>
-                {Object.entries(REG_STATUS_LABEL).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>排序</span>
-              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+          </label>
+        }
+      />
+
+      {err && <ErrorState title="暂时无法读取信源" message="请稍后重试。" onRetry={load} />}
+      {!items && !err && <Loading label="正在读取信源" />}
+
+      {items && (
+        <>
+          <div className="source-filters">
+            <div className="topic-tabs" role="tablist" aria-label="按领域筛选信源">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={topic === "全部"}
+                className={topic === "全部" ? "is-active" : ""}
+                onClick={() => setTopic("全部")}
+              >
+                全部 <span>{items.length}</span>
+              </button>
+              {topics.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={topic === t.key}
+                  className={topic === t.key ? "is-active" : ""}
+                  onClick={() => setTopic(t.key)}
+                >
+                  {t.key} <span>{t.count}</span>
+                </button>
+              ))}
+            </div>
+            <div className="source-toolbar">
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as SortKey)}
+                aria-label="信源排序"
+              >
                 {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
-                  <option key={key} value={key}>
-                    {SORT_LABEL[key]}
-                  </option>
+                  <option key={key} value={key}>{SORT_LABEL[key]}</option>
                 ))}
               </select>
-            </label>
-            <button type="button" className="btn-ghost" onClick={clearFilters} disabled={!hasFilters}>
-              清除筛选
-            </button>
+              <button
+                type="button"
+                className={`filter-more${moreOpen ? " is-open" : ""}`}
+                onClick={() => setMoreOpen((v) => !v)}
+                aria-expanded={moreOpen}
+              >
+                更多筛选{advancedCount > 0 ? ` · ${advancedCount}` : ""}
+              </button>
+              {hasFilters && (
+                <button type="button" className="btn-quiet" onClick={clearFilters}>
+                  清除筛选
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="source-result-line">
-            <span>
-              显示 {filtered.length} / {items.length} 个信源
-            </span>
-            {hasFilters && <span className="dim">已应用筛选</span>}
-          </div>
+          {moreOpen && (
+            <div className="source-advanced">
+              <label>
+                <span>所在地区</span>
+                <select value={country} onChange={(e) => setCountry(e.target.value)}>
+                  <option value="全部">全部地区</option>
+                  {countries.map((c) => (
+                    <option key={c.code} value={c.code}>{c.label}（{c.count}）</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>语言</span>
+                <select value={lang} onChange={(e) => setLang(e.target.value)}>
+                  <option value="全部">全部语言</option>
+                  {langs.map((l) => (
+                    <option key={l.code} value={l.code}>{l.code.toUpperCase()}（{l.count}）</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>类型</span>
+                <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                  <option value="全部">全部类型</option>
+                  {kinds.map((k) => (
+                    <option key={k.code} value={k.code}>{KIND_LABEL[k.code] || k.code}（{k.count}）</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>采集健康</span>
+                <select value={health} onChange={(e) => setHealth(e.target.value)}>
+                  <option value="全部">全部状态</option>
+                  <option value="ok">最近采集成功</option>
+                  <option value="error">采集异常</option>
+                  <option value="idle">尚未运行</option>
+                </select>
+              </label>
+              <label>
+                <span>注册状态</span>
+                <select value={regStatus} onChange={(e) => setRegStatus(e.target.value)}>
+                  <option value="全部">全部状态</option>
+                  {Object.entries(REG_STATUS_LABEL).map(([key, label]) => (
+                    <option key={key} value={key}>{label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
+          <p className="source-result-line" aria-live="polite">
+            显示 {filtered.length} / {items.length} 个信源
+          </p>
 
           {filtered.length === 0 ? (
-            <Empty title="没有匹配的信源" sub="调整筛选条件或清除全部筛选。" />
+            <Empty
+              title="没有匹配的信源"
+              sub="调整搜索或筛选条件后重试。"
+              action={
+                hasFilters ? (
+                  <button type="button" className="btn-quiet" onClick={clearFilters}>
+                    清除全部筛选
+                  </button>
+                ) : undefined
+              }
+            />
           ) : (
-            <div className="source-grid">
+            <div className="source-table">
+              <div className="source-table-head" aria-hidden="true">
+                <span>信源</span>
+                <span>领域 · 类型</span>
+                <span>地区</span>
+                <span>采集状态</span>
+                <span>近期内容</span>
+                <span>质量</span>
+              </div>
               {filtered.map((s) => {
-                const color = TOPIC_COLOR[s.topic || "其他"] || TOPIC_COLOR["其他"];
-                const regStatusValue = registryStatusOf(s);
-                const healthState = healthStateOf(s);
+                const reg = registryStatusOf(s);
+                const tone = collectionTone(s);
                 const dims = qualityDims(s);
-                const lastSuccess = s.last_success_at || "";
+                const lastSuccess = s.last_success_at || s.last_run_at || "";
+                const latest = s.latest_published || "";
                 return (
-                  <article
-                    key={s.key}
-                    className={`source-card ${s.enabled ? "" : "off"} ${
-                      s.last_status === "error" ? "is-error" : ""
-                    }`}
-                    style={{ "--source-color": color } as React.CSSProperties}
-                  >
-                    <div className="source-card-top">
-                      <span
-                        className={`source-state ${
-                          healthState === "ok" ? "ok" : healthState === "error" ? "err" : ""
-                        }`}
-                      >
-                        <i />
-                        {healthState === "ok" ? "在线" : healthState === "error" ? "异常" : "未运行"}
-                      </span>
-                      <span className={`reg-status reg-${regStatusValue}`}>
-                        {REG_STATUS_LABEL[regStatusValue] || regStatusValue}
-                      </span>
-                      <span className="source-topic">{s.topic || "其他"}</span>
-                      <span
-                        className={`quality-badge grade-${s.quality_grade || "C"}`}
-                        title={`综合质量 ${s.quality_score ?? "-"} · 近 30 日 ${s.items_30d ?? 0} 条 · ${s.active_days_30d ?? 0} 天有更新 · 媒体 ${s.media_usable ?? 0}/${s.media_total ?? 0} 可用 · 视频 ${s.media_videos ?? 0}`}
-                      >
-                        {s.quality_grade || "C"} · {s.quality_label || "观察"}
-                      </span>
-                      <span className="source-lang">
-                        {s.country_name || s.country || "未知"} · {(s.lang || "").toUpperCase()}
-                      </span>
-                    </div>
-                    <h2>{s.name}</h2>
-                    <div className="source-card-tags">
-                      {!!s.is_primary && <span className="primary-tag">一手</span>}
-                      {s.channel_role && (
-                        <span className={`role-tag role-${s.channel_role}`}>
-                          {ROLE_LABEL[s.channel_role] || s.channel_role}
+                  <details key={s.key} className={`source-row${s.enabled ? "" : " is-off"}`}>
+                    <summary>
+                      <span className="source-main-cell">
+                        <span className="source-name">{s.name}</span>
+                        <span className="source-sub">
+                          {s.publisher || domainOf(s)}
+                          {!!s.is_primary && " · 一手来源"}
                         </span>
-                      )}
-                      {s.evidence_scope && s.evidence_scope !== "independent_media" && (
-                        <span className="scope-tag" title="证据资格">
-                          {ROLE_LABEL[s.evidence_scope] || s.evidence_scope}
+                        <span className="source-sub-mobile">
+                          {(s.items_30d ?? 0)} 条 / 30 天 · {lastSuccess ? timeAgo(lastSuccess) : latest ? timeAgo(latest) : "尚未采集"}
                         </span>
-                      )}
-                      <span className="kind-tag">{KIND_LABEL[s.kind] || s.kind}</span>
-                    </div>
-                    {s.publisher && (
-                      <div className="source-publisher-line">
-                        出版机构 <b>{s.publisher}</b>
-                        {s.publisher_key && s.publisher_key !== s.publisher && (
-                          <span className="dim"> · {s.publisher_key}</span>
-                        )}
+                      </span>
+                      <span className="source-topic-cell">
+                        <b>{s.topic || "其他"}</b>
+                        <span>{ROLE_LABEL[s.channel_role || ""] || KIND_LABEL[s.kind] || s.kind}</span>
+                      </span>
+                      <span className="source-region-cell">
+                        <b>{s.country_name || s.country || "未知"}</b>
+                        <span>{(s.lang || "").toUpperCase() || "—"}</span>
+                      </span>
+                      <span className="source-state-cell">
+                        <span className={`state-dot state-${tone}`} aria-hidden="true" />
+                        <span>{collectionLabel(s)}</span>
+                      </span>
+                      <span className="source-recent-cell">
+                        <b>{s.items_30d ?? 0} 条 / 30 天</b>
+                        <span title={lastSuccess ? fmtFullDate(lastSuccess) : undefined}>
+                          {lastSuccess ? timeAgo(lastSuccess) : latest ? timeAgo(latest) : "尚未采集"}
+                        </span>
+                      </span>
+                      <span className="source-quality-cell">
+                        <b>{s.quality_score != null ? Math.round(s.quality_score) : "—"}</b>
+                        <span>{s.quality_grade ? `${s.quality_grade} · ${s.quality_label || "观察"}` : "样本不足"}</span>
+                      </span>
+                    </summary>
+                    <div className="source-detail">
+                      <div className="source-detail-grid">
+                        <div>
+                          <span className="detail-label">出版机构</span>
+                          <p>{s.publisher || "未标注"}{s.publisher_key && s.publisher_key !== s.publisher ? `（${s.publisher_key}）` : ""}</p>
+                        </div>
+                        <div>
+                          <span className="detail-label">主页 / 入口</span>
+                          <p>
+                            <a href={s.home || s.url} target="_blank" rel="noreferrer">
+                              {domainOf(s)} ↗
+                            </a>
+                          </p>
+                        </div>
+                        <div>
+                          <span className="detail-label">编辑权重 / 注册状态</span>
+                          <p>{Number(s.weight ?? 0).toFixed(2)} · {REG_STATUS_LABEL[reg] || reg} · 采集间隔 {s.fetch_interval_min ?? "—"} 分钟</p>
+                        </div>
+                        <div>
+                          <span className="detail-label">内容类型 / 证据范围</span>
+                          <p>{contentTypesLabel(s.content_types, s.kind)} · {evidenceScopeLabel(s.evidence_scope)}</p>
+                        </div>
                       </div>
-                    )}
-                    <div className="source-card-meta">
-                      <a className="source-card-link" href={s.home || s.url} target="_blank" rel="noreferrer">
-                        {domainOf(s)}
-                      </a>
-                      <span className="source-weight" title="当前编辑排序权重">
-                        权重 {Number(s.weight ?? 0).toFixed(2)}
-                      </span>
-                    </div>
-                    {dims.length > 0 && (
-                      <div className="source-dims" aria-label="信源质量维度">
-                        {dims.map((d) => {
-                          const score = Math.max(0, Math.min(100, d.value));
-                          return (
-                            <div key={d.label} className="source-dim" title={`${d.label} ${d.value}`}>
-                              <span>{d.label}</span>
-                              <div className="source-dim-bar">
-                                <i style={{ width: `${score}%` }} />
+
+                      {dims.length > 0 && (
+                        <div className="source-dims" aria-label="信源质量维度">
+                          {dims.map((d) => {
+                            const score = Math.max(0, Math.min(100, d.value));
+                            return (
+                              <div key={d.label} className="source-dim">
+                                <span>{d.label}</span>
+                                <div className="dim-bar"><i style={{ width: `${score}%` }} /></div>
+                                <b>{Math.round(d.value)}</b>
                               </div>
-                              <b>{Math.round(d.value)}</b>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="source-detail-meta">
+                        <span>累计入库 {s.item_count} 条</span>
+                        <span>近 30 日 {s.items_30d ?? 0} 条</span>
+                        <span>媒体 {s.media_usable ?? 0} / {s.media_total ?? 0} 可用</span>
+                        <span>视频 {s.media_videos ?? 0}</span>
+                        {s.avg_latency_ms ? <span>平均延迟 {Math.round(s.avg_latency_ms)} ms</span> : null}
+                        {s.last_http_status ? <span>HTTP {s.last_http_status}</span> : null}
+                        {s.consecutive_failures ? <span className="is-warn">连续失败 {s.consecutive_failures} 次</span> : null}
+                        {s.next_run_at ? <span>下次采集 {fmtDate(s.next_run_at)}</span> : null}
                       </div>
-                    )}
-                    <div className="source-media-line">
-                      <span>媒体 {s.media_usable ?? 0}</span>
-                      <span>视频 {s.media_videos ?? 0}</span>
-                      <span>拒绝 {s.media_rejected ?? 0}</span>
-                      <span>媒体评分 {s.media_score ?? 0}</span>
+
+                      {s.review_reason && (
+                        <p className="source-review">
+                          调整依据：{readableReviewReason(s)}
+                          {s.reviewed_at ? ` · 复核于 ${fmtDate(s.reviewed_at)}` : ""}
+                        </p>
+                      )}
+                      {s.last_error && (
+                        <p className="source-error">最近错误：{s.last_error}</p>
+                      )}
                     </div>
-                    <div className="source-card-stats">
-                      <div>
-                        <b>{s.item_count}</b>
-                        <span>条入库</span>
-                      </div>
-                      <div>
-                        <b>{s.items_30d ?? 0}</b>
-                        <span>30 日更新</span>
-                      </div>
-                      <div title={lastSuccess ? `最近成功 ${fmtDate(lastSuccess)}` : undefined}>
-                        <b>{timeAgo(lastSuccess || s.last_run_at)}</b>
-                        <span>{lastSuccess ? "最近成功" : "最近采集"}</span>
-                      </div>
-                    </div>
-                    {(s.fetch_interval_min ||
-                      s.next_run_at ||
-                      s.avg_latency_ms ||
-                      s.last_http_status ||
-                      s.consecutive_failures) && (
-                      <div className="source-health-line">
-                        {!!s.fetch_interval_min && <span>间隔 {s.fetch_interval_min} 分钟</span>}
-                        {!!s.avg_latency_ms && <span>延迟 {Math.round(s.avg_latency_ms)}ms</span>}
-                        {!!s.last_http_status && <span>HTTP {s.last_http_status}</span>}
-                        {!!s.consecutive_failures && (
-                          <span className="warn">连续失败 {s.consecutive_failures}</span>
-                        )}
-                        {s.next_run_at && <span>下次 {fmtDate(s.next_run_at)}</span>}
-                      </div>
-                    )}
-                    {s.review_reason && (
-                      <div className="source-review">
-                        调整原因：{s.review_reason}
-                        {s.reviewed_at && <span> · 复核 {fmtDate(s.reviewed_at)}</span>}
-                      </div>
-                    )}
-                    {s.last_error && <div className="source-error">{s.last_error}</div>}
-                  </article>
+                  </details>
                 );
               })}
             </div>

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fmtDate, money, timeAgo } from "./ui";
+
+export { fmtDate, money, timeAgo };
 
 declare global {
   interface PromiseConstructor {
@@ -71,6 +74,8 @@ export type Evidence = {
   known?: boolean;
   evidence_id?: number;
   verification_kind?: string;
+  evidence_scope?: string;
+  item_published_at?: string;
 };
 
 export type Claim = {
@@ -284,9 +289,9 @@ export type Source = {
   publisher?: string;
   publisher_key?: string;
   channel_role?: string;
-  content_types?: string;
+  content_types?: string | string[];
   evidence_scope?: string;
-  topics?: string;
+  topics?: string | string[];
   status?: "active" | "observe" | "paused" | "retired" | string;
   review_reason?: string;
   reviewed_at?: string;
@@ -433,6 +438,8 @@ export type DigestStory = {
   domain?: string;
   category: string;
   status: string;
+  verification_kind?: string;
+  independent_source_count?: number;
   confidence: number;
   importance: number;
   source_count: number;
@@ -832,41 +839,6 @@ export function storyCoverUrl(
   const kind = (story.cover_kind ?? "").trim();
   if (kind && kind !== "image") return "";
   return url;
-}
-
-export function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return "暂无";
-  const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return "暂无";
-  const diff = Date.now() - t;
-  const m = Math.round(diff / 60000);
-  if (m < 1) return "刚刚";
-  if (m < 60) return `${m} 分钟前`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} 小时前`;
-  const d = Math.round(h / 24);
-  if (d < 30) return `${d} 天前`;
-  return new Date(iso).toLocaleDateString("zh-CN");
-}
-
-export function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return "暂无";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "暂无";
-  return d.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-export function money(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "暂无";
-  if (n === 0) return "¥0";
-  if (n < 0.01) return `¥${n.toFixed(4)}`;
-  if (n < 1) return `¥${n.toFixed(3)}`;
-  return `¥${n.toFixed(2)}`;
 }
 
 export function num(n: number | null | undefined): string {

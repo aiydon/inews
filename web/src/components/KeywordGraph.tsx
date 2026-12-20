@@ -7,16 +7,18 @@ const ROOT_FALLBACK = [
   "AI", "数学", "政治", "经济", "财经", "文化", "科技", "科学", "社会", "区域", "军事",
 ];
 const PALETTE = [
-  "#c0431f", "#2f5368", "#1f6b4a", "#9c6a10", "#8a5a2b", "#76506b",
-  "#3f6f89", "#5f6f34", "#8c3b5a", "#5b4b8a", "#5d7f8f",
+  "#4e7388", "#537e67", "#a27f42", "#766284", "#9a606a",
+  "#4f7f7a", "#727b4e", "#9b6b4a", "#64758e", "#8a6d57",
+  "#5f747c",
 ];
-const VIEW_W = 840;
-const VIEW_H = 520;
-const CENTER_X = 420;
-const CENTER_Y = 260;
-const RING_RADII = [96, 150, 202];
-const SINGLE_RADII = [158, 132];
-const CHILD_LABEL_MAX = 12;
+const VIEW_W = 900;
+const VIEW_H = 560;
+const CENTER_X = 450;
+const CENTER_Y = 280;
+const RING_RADII = [116, 188, 244];
+const SINGLE_RADII = [176, 142];
+const CHILD_LABEL_MAX = 11;
+const MAX_CHILDREN = 15;
 
 type RootNode = KeywordGraphNode & {
   color: string;
@@ -54,13 +56,12 @@ function ringPlan(count: number): { count: number; radius: number }[] {
   if (count <= 15) {
     return [
       { count: 6, radius: RING_RADII[0] },
-      { count: count - 6, radius: 172 },
+      { count: count - 6, radius: RING_RADII[1] },
     ];
   }
   return [
     { count: 6, radius: RING_RADII[0] },
     { count: 9, radius: RING_RADII[1] },
-    { count: count - 15, radius: RING_RADII[2] },
   ];
 }
 
@@ -103,7 +104,8 @@ function buildFocusLayout(data: KeywordGraph, activeRoot: string) {
 
   const children = data.nodes
     .filter((n) => n.parent === activeRoot && !rootSet.has(n.term))
-    .sort((a, b) => (b.hits ?? 0) - (a.hits ?? 0) || a.term.localeCompare(b.term, "zh-CN"));
+    .sort((a, b) => (b.hits ?? 0) - (a.hits ?? 0) || a.term.localeCompare(b.term, "zh-CN"))
+    .slice(0, MAX_CHILDREN);
 
   const color = colorByRoot.get(activeRoot) ?? PALETTE[0];
   const plan = ringPlan(children.length);

@@ -10,35 +10,43 @@ import {
   FeedEntry,
   FeedResponse,
   num,
-  timeAgo,
   useApi,
 } from "../api";
-import { Empty, Loading, SectionTitle, StoryCard } from "../components";
+import {
+  Empty,
+  ErrorState,
+  Link,
+  Loading,
+  PageHeader,
+  SectionTitle,
+  StoryCard,
+} from "../components";
+import { fmtFullDate, fmtTimeOnly, timeAgo } from "../ui";
 
 const PAGE_SIZE = 20;
 const RETURN_KEY = "inews-feed-return";
 const RETURN_TTL = 30 * 60 * 1000;
 
 const WINDOWS = [
-  { key: "today", label: "24 小时" },
-  { key: "3d", label: "3 天" },
-  { key: "week", label: "7 天" },
-  { key: "all", label: "全部" },
+  { key: "today", label: "近 24 小时" },
+  { key: "3d", label: "近 3 天" },
+  { key: "week", label: "近 7 天" },
+  { key: "all", label: "全部时间" },
 ];
 
 const STATUSES = [
-  { key: "", label: "全部" },
+  { key: "all", label: "全部" },
   { key: "verified", label: "已核实" },
   { key: "mostly", label: "基本可信" },
   { key: "disputed", label: "存在冲突" },
-  { key: "unverified", label: "待核实" },
+  { key: "unverified", label: "证据不足" },
 ];
 
 const SORTS = [
-  { key: "recent", label: "最新出现" },
+  { key: "recent", label: "最新收录" },
   { key: "importance", label: "重要优先" },
   { key: "verified", label: "可信优先" },
-  { key: "heat", label: "热度" },
+  { key: "heat", label: "热度优先" },
   { key: "disputed", label: "争议优先" },
 ];
 
@@ -90,9 +98,11 @@ function readFiltersFromUrl(): FeedFilters {
     status:
       rawStatus === null
         ? DEFAULT_FILTERS.status
-        : STATUSES.some((s) => s.key === rawStatus)
-          ? rawStatus
-          : DEFAULT_FILTERS.status,
+        : rawStatus === ""
+          ? "all"
+          : STATUSES.some((s) => s.key === rawStatus)
+            ? rawStatus
+            : DEFAULT_FILTERS.status,
     window: WINDOWS.some((w) => w.key === rawWindow)
       ? (rawWindow as string)
       : DEFAULT_FILTERS.window,
@@ -171,6 +181,30 @@ function rememberFeedPosition() {
   }
 }
 
+function regionName(code: string): string {
+  if (!code) return "";
+  try {
+    return new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+function buildUrl(filters: FeedFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.status !== DEFAULT_FILTERS.status) params.set("status", filters.status);
+  if (filters.window !== DEFAULT_FILTERS.window) params.set("window", filters.window);
+  if (filters.category) params.set("category", filters.category);
+  if (filters.q.trim()) params.set("q", filters.q.trim());
+  if (filters.keyword) params.set("keyword", filters.keyword);
+  if (filters.country) params.set("country", filters.country);
+  if (filters.minImportance > 0) params.set("min_importance", String(filters.minImportance));
+  if (filters.minConfidence > 0) params.set("min_confidence", String(filters.minConfidence));
+  if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
+  if (filters.page > 1) params.set("page", String(filters.page));
+  return params;
+}
+
 function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
   const item = entry.hot;
   const heatNumber = Number(item.heat);
@@ -180,31 +214,29 @@ function HotFeedRow({ entry }: { entry: Extract<FeedEntry, { kind: "hot" }> }) {
       : item.heat
     : "";
   return (
-    <article className="story-card feed-hot-card">
-      <div className="card-body">
-        <div className="card-top">
-          <span className="stamp status-hot stamp-sm">
-            <span className="dot" />
+    <article className="news-item hot-item">
+      <div className="news-item-main">
+        <div className="news-meta">
+          <span className="status-badge status-hot status-badge-sm">
+            <i aria-hidden="true" />
             热榜
           </span>
-          <span className="cat">{item.platform_name}</span>
-          <span className="sep">/</span>
-          <span className="time">{timeAgo(entry.published_at)}</span>
-          {item.times_seen > 1 && <span className="cat">持续 {item.times_seen} 次</span>}
+          <span className="news-category">{item.platform_name}</span>
+          <span className="meta-sep" aria-hidden="true">·</span>
+          <time title={`最近上榜时间:${fmtFullDate(entry.published_at)}`}>
+            {timeAgo(entry.published_at)}上榜
+          </time>
+          {item.times_seen > 1 && <span className="news-aux">连续上榜 {item.times_seen} 次</span>}
         </div>
-        <a className="card-title" href={entry.url} target="_blank" rel="noreferrer">
+        <a className="news-title" href={entry.url} target="_blank" rel="noreferrer">
           {entry.title}
         </a>
-        {entry.summary && <p className="card-summary">{entry.summary}</p>}
-        <div className="card-meta">
-          <span className="sources">{entry.source_names.join(" · ")}</span>
-          {item.rank > 0 && <span className="meta-item">第 {item.rank} 位</span>}
-          {heat && (
-            <span className="meta-item">
-              热度 <b>{heat}</b>
-            </span>
-          )}
-          <span className="meta-item">外部链接</span>
+        {entry.summary && <p className="news-summary">{entry.summary}</p>}
+        <div className="news-foot">
+          <span className="news-sources">{entry.source_names.join("、") || item.platform_name}</span>
+          {item.rank > 0 && <span>第 {item.rank} 位</span>}
+          {heat && <span>热度 {heat}</span>}
+          <span className="news-aux">外部链接</span>
         </div>
       </div>
     </article>
@@ -215,6 +247,15 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   const [filters, setFilters] = useState<FeedFilters>(readFiltersFromUrl);
   const [debouncedQ, setDebouncedQ] = useState(() => filters.q.trim());
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(
+    () =>
+      Boolean(
+        new URLSearchParams(window.location.search).get("keyword") ||
+          new URLSearchParams(window.location.search).get("country") ||
+          parseScore(new URLSearchParams(window.location.search).get("min_importance")) > 0 ||
+          parseScore(new URLSearchParams(window.location.search).get("min_confidence")) > 0,
+      ),
+  );
   const savedPositionRef = useRef<SavedPosition | null>(readSavedPosition());
   const restoredRef = useRef(false);
 
@@ -226,13 +267,13 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
         page: "page" in patch ? patch.page || 1 : 1,
       };
       if (patch.category === "热榜") {
-        next.status = "";
+        next.status = "all";
         next.country = "";
         next.minImportance = 0;
         next.minConfidence = 0;
       } else if (
         prev.category === "热榜" &&
-        (("status" in patch && next.status !== "") ||
+        (("status" in patch && next.status !== "all") ||
           ("country" in patch && next.country !== "") ||
           ("minImportance" in patch && next.minImportance > 0) ||
           ("minConfidence" in patch && next.minConfidence > 0))
@@ -246,23 +287,14 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
   useEffect(() => {
     const nextQ = filters.q.trim();
     if (nextQ === debouncedQ) return;
-    const timer = window.setTimeout(() => setDebouncedQ(nextQ), 300);
+    const timer = window.setTimeout(() => setDebouncedQ(nextQ), 280);
     return () => window.clearTimeout(timer);
   }, [filters.q, debouncedQ]);
 
   useEffect(() => {
-    const params = new URLSearchParams();
-    params.set("status", filters.status);
-    params.set("window", filters.window);
-    params.set("category", filters.category);
-    params.set("q", filters.q.trim());
-    params.set("keyword", filters.keyword);
-    params.set("country", filters.country);
-    params.set("min_importance", String(filters.minImportance));
-    params.set("min_confidence", String(filters.minConfidence));
-    params.set("sort", filters.sort);
-    params.set("page", String(filters.page));
-    const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
+    const params = buildUrl(filters);
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (nextUrl !== currentUrl) {
       window.history.replaceState(window.history.state, "", nextUrl);
@@ -373,48 +405,82 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
     setDebouncedQ("");
   }
 
-  const statusLabel = STATUSES.find((item) => item.key === filters.status)?.label;
-  const windowLabel = WINDOWS.find((item) => item.key === filters.window)?.label;
-  const sortLabel = SORTS.find((item) => item.key === filters.sort)?.label;
-  const listTitle = filters.status ? statusLabel || "全部内容" : filters.category || "全部内容";
   const categories = useMemo(() => {
     const list = boot?.categories ?? [];
     return list.includes("热榜") ? list : ["热榜", ...list];
   }, [boot?.categories]);
+
+  const countries = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const source of boot?.sources ?? []) {
+      if (!source.country) continue;
+      counts.set(source.country, (counts.get(source.country) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([code, count]) => ({ code, name: regionName(code), count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
+  }, [boot?.sources]);
+
+  const advancedCount =
+    (filters.keyword ? 1 : 0) +
+    (filters.country ? 1 : 0) +
+    (filters.minImportance > 0 ? 1 : 0) +
+    (filters.minConfidence > 0 ? 1 : 0);
+
   const hasActiveFilters =
     filters.status !== DEFAULT_FILTERS.status ||
     filters.window !== DEFAULT_FILTERS.window ||
     Boolean(filters.category) ||
     Boolean(filters.q.trim()) ||
-    Boolean(filters.keyword) ||
-    Boolean(filters.country) ||
-    filters.minImportance > 0 ||
-    filters.minConfidence > 0 ||
+    advancedCount > 0 ||
     filters.sort !== DEFAULT_FILTERS.sort;
+
+  const statusName = STATUSES.find((s) => s.key === filters.status)?.label || "全部";
+  const windowName = WINDOWS.find((w) => w.key === filters.window)?.label || filters.window;
+  const sortName = SORTS.find((s) => s.key === filters.sort)?.label || filters.sort;
+  const resultTitle = filters.q.trim()
+    ? `“${filters.q.trim()}”的搜索结果`
+    : filters.category || "新闻列表";
 
   return (
     <div className="feed-page" onClickCapture={handleStoryClickCapture}>
-      <header className="feed-page-head compact single">
-        <div>
-          <h1>信息流</h1>
-        </div>
-      </header>
+      <PageHeader
+        title="信息流"
+        actions={
+          <label className="header-search">
+            <span className="sr-only">搜索标题或摘要</span>
+            <input
+              className="search"
+              type="search"
+              value={filters.q}
+              onChange={(e) => {
+                const nextQ = e.target.value;
+                updateFilters({ q: nextQ });
+                if (!nextQ.trim()) setDebouncedQ("");
+              }}
+              placeholder="搜索标题或摘要"
+              aria-label="搜索标题或摘要"
+            />
+          </label>
+        }
+      />
 
-      <div className="filterbar">
-        <div className="tabs" role="tablist" aria-label="核实状态">
+      <div className="feed-controls">
+        <div className="status-tabs" role="tablist" aria-label="核实状态">
           {STATUSES.map((s) => (
             <button
               key={s.key}
+              type="button"
               role="tab"
               aria-selected={filters.status === s.key}
-              className={filters.status === s.key ? "tab active" : "tab"}
+              className={filters.status === s.key ? "is-active" : ""}
               onClick={() => updateFilters({ status: s.key })}
             >
               {s.label}
             </button>
           ))}
         </div>
-        <div className="filter-right">
+        <div className="feed-toolbar">
           <select
             value={filters.window}
             onChange={(e) => updateFilters({ window: e.target.value })}
@@ -433,137 +499,205 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           <select
-            value={filters.keyword}
-            onChange={(e) => updateFilters({ keyword: e.target.value })}
-            aria-label="关键词"
-          >
-            <option value="">全部关键词</option>
-            {boot?.keywords.filter((k) => k.enabled).map((k) => (
-              <option key={k.id} value={k.term}>{k.term}</option>
-            ))}
-          </select>
-          <select
             value={filters.sort}
             onChange={(e) => updateFilters({ sort: e.target.value })}
-            aria-label="排序"
+            aria-label="排序方式"
           >
             {SORTS.map((s) => (
               <option key={s.key} value={s.key}>{s.label}</option>
             ))}
           </select>
-          <input
-            className="search"
-            value={filters.q}
-            onChange={(e) => {
-              const nextQ = e.target.value;
-              updateFilters({ q: nextQ });
-              if (!nextQ.trim()) setDebouncedQ("");
-            }}
-            placeholder="搜索事件或声明"
-            aria-label="搜索"
-          />
-        </div>
-      </div>
-
-      <div className="threshold-bar" aria-label="数值阈值筛选">
-        <label className="threshold-control">
-          <span>重要度 <b>{filters.minImportance > 0 ? `≥ ${filters.minImportance}` : "不限"}</b></span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={filters.minImportance}
-            onChange={(e) => updateFilters({ minImportance: Number(e.target.value) })}
-            aria-label="最低重要度"
-          />
-        </label>
-        <label className="threshold-control">
-          <span>可信度 <b>{filters.minConfidence > 0 ? `≥ ${filters.minConfidence}` : "不限"}</b></span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={filters.minConfidence}
-            onChange={(e) => updateFilters({ minConfidence: Number(e.target.value) })}
-            aria-label="最低可信度"
-          />
-        </label>
-      </div>
-
-      {hasActiveFilters && (
-        <div className="active-filter-row">
-          <span>当前筛选</span>
-          {filters.status !== DEFAULT_FILTERS.status && (
-            <button onClick={() => updateFilters({ status: DEFAULT_FILTERS.status })}>
-              状态 {statusLabel || "全部"} 清除
-            </button>
-          )}
-          {filters.window !== DEFAULT_FILTERS.window && (
-            <button onClick={() => updateFilters({ window: DEFAULT_FILTERS.window })}>
-              时间 {windowLabel} 清除
-            </button>
-          )}
-          {filters.category && (
-            <button onClick={() => updateFilters({ category: "" })}>
-              分类 {filters.category} 清除
-            </button>
-          )}
-          {filters.q.trim() && (
-            <button onClick={clearQuery}>搜索 {filters.q.trim()} 清除</button>
-          )}
-          {filters.keyword && (
-            <button onClick={() => updateFilters({ keyword: "" })}>
-              关键词 {filters.keyword} 清除
-            </button>
-          )}
-          {filters.country && (
-            <button onClick={() => updateFilters({ country: "" })}>
-              国家 {filters.country} 清除
-            </button>
-          )}
-          {filters.minImportance > 0 && (
-            <button onClick={() => updateFilters({ minImportance: 0 })}>
-              重要度 ≥ {filters.minImportance} 清除
-            </button>
-          )}
-          {filters.minConfidence > 0 && (
-            <button onClick={() => updateFilters({ minConfidence: 0 })}>
-              可信度 ≥ {filters.minConfidence} 清除
-            </button>
-          )}
-          {filters.sort !== DEFAULT_FILTERS.sort && (
-            <button onClick={() => updateFilters({ sort: DEFAULT_FILTERS.sort })}>
-              排序 {sortLabel} 清除
-            </button>
-          )}
-          <button type="button" className="active-filter-clear" onClick={clearAllFilters}>
-            清除全部筛选
+          <button
+            type="button"
+            className={`filter-more${advancedOpen ? " is-open" : ""}`}
+            onClick={() => setAdvancedOpen((v) => !v)}
+            aria-expanded={advancedOpen}
+            aria-controls="advanced-filters"
+          >
+            更多筛选{advancedCount > 0 ? ` · ${advancedCount}` : ""}
           </button>
         </div>
-      )}
 
-      <div className="feed-head" id="feed-events">
-        <SectionTitle k={`${data?.total ?? 0} 条`}>{listTitle}</SectionTitle>
-        <div className="feed-head-actions">
-          {updatedAt && (
-            <span className="mono dim">
-              更新于 {new Date(updatedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
-            </span>
-          )}
-          <button type="button" className="btn-ghost feed-refresh" onClick={() => reload()}>
-            刷新
-          </button>
-        </div>
+        {advancedOpen && (
+          <div className="advanced-filters" id="advanced-filters">
+            <label className="mobile-filter-field">
+              <span>时间范围</span>
+              <select
+                value={filters.window}
+                onChange={(e) => updateFilters({ window: e.target.value })}
+                aria-label="时间范围（移动筛选）"
+              >
+                {WINDOWS.map((w) => (
+                  <option key={w.key} value={w.key}>{w.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="mobile-filter-field">
+              <span>分类</span>
+              <select
+                value={filters.category}
+                onChange={(e) => updateFilters({ category: e.target.value })}
+                aria-label="分类（移动筛选）"
+              >
+                <option value="">全部分类</option>
+                {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            <label className="mobile-filter-field">
+              <span>排序</span>
+              <select
+                value={filters.sort}
+                onChange={(e) => updateFilters({ sort: e.target.value })}
+                aria-label="排序方式（移动筛选）"
+              >
+                {SORTS.map((s) => (
+                  <option key={s.key} value={s.key}>{s.label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>关键词</span>
+              <select
+                value={filters.keyword}
+                onChange={(e) => updateFilters({ keyword: e.target.value })}
+              >
+                <option value="">全部关键词</option>
+                {boot?.keywords.filter((k) => k.enabled).map((k) => (
+                  <option key={k.id} value={k.term}>{k.term}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>信源所在地区</span>
+              <select
+                value={filters.country}
+                onChange={(e) => updateFilters({ country: e.target.value })}
+              >
+                <option value="">全部地区</option>
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}（{c.count} 个信源）
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="range-field">
+              <span>最低重要度 <b>{filters.minImportance > 0 ? `≥ ${filters.minImportance}` : "不限"}</b></span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={filters.minImportance}
+                onChange={(e) => updateFilters({ minImportance: Number(e.target.value) })}
+                aria-label="最低重要度"
+              />
+            </label>
+            <label className="range-field">
+              <span>最低可信度 <b>{filters.minConfidence > 0 ? `≥ ${filters.minConfidence}` : "不限"}</b></span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={filters.minConfidence}
+                onChange={(e) => updateFilters({ minConfidence: Number(e.target.value) })}
+                aria-label="最低可信度"
+              />
+            </label>
+          </div>
+        )}
+
+        {hasActiveFilters && (
+          <div className="active-filters">
+            {filters.status !== DEFAULT_FILTERS.status && (
+              <button type="button" onClick={() => updateFilters({ status: DEFAULT_FILTERS.status })}>
+                状态：{statusName} ×
+              </button>
+            )}
+            {filters.window !== DEFAULT_FILTERS.window && (
+              <button type="button" onClick={() => updateFilters({ window: DEFAULT_FILTERS.window })}>
+                时间：{windowName} ×
+              </button>
+            )}
+            {filters.category && (
+              <button type="button" onClick={() => updateFilters({ category: "" })}>
+                分类：{filters.category} ×
+              </button>
+            )}
+            {filters.q.trim() && (
+              <button type="button" onClick={clearQuery}>
+                搜索：{filters.q.trim()} ×
+              </button>
+            )}
+            {filters.keyword && (
+              <button type="button" onClick={() => updateFilters({ keyword: "" })}>
+                关键词：{filters.keyword} ×
+              </button>
+            )}
+            {filters.country && (
+              <button type="button" onClick={() => updateFilters({ country: "" })}>
+                地区：{regionName(filters.country)} ×
+              </button>
+            )}
+            {filters.minImportance > 0 && (
+              <button type="button" onClick={() => updateFilters({ minImportance: 0 })}>
+                重要度 ≥ {filters.minImportance} ×
+              </button>
+            )}
+            {filters.minConfidence > 0 && (
+              <button type="button" onClick={() => updateFilters({ minConfidence: 0 })}>
+                可信度 ≥ {filters.minConfidence} ×
+              </button>
+            )}
+            {filters.sort !== DEFAULT_FILTERS.sort && (
+              <button type="button" onClick={() => updateFilters({ sort: DEFAULT_FILTERS.sort })}>
+                排序：{sortName} ×
+              </button>
+            )}
+            <button type="button" className="clear-filters" onClick={clearAllFilters}>
+              清除全部
+            </button>
+          </div>
+        )}
       </div>
 
-      {error && <div className="banner error">{error}</div>}
+      <div className="feed-result-head" id="feed-events">
+        <SectionTitle
+          k={`${data?.total ?? 0} 条`}
+          aside={
+            <div className="feed-result-actions">
+              {updatedAt && (
+                <span className="updated-at">
+                  {fmtTimeOnly(new Date(updatedAt).toISOString())} 更新
+                </span>
+              )}
+              <button type="button" className="btn-quiet" onClick={() => reload()}>
+                刷新
+              </button>
+            </div>
+          }
+        >
+          {resultTitle}
+        </SectionTitle>
+      </div>
+
+      {error && <ErrorState title="暂时无法读取信息流" message="请检查网络连接后重试。" onRetry={reload} />}
       {!data && !error && <Loading label="正在读取信息流" />}
       {data && data.items.length === 0 && (
-        <Empty title="还没有符合条件的内容" sub="后台循环会自动采集；筛选只影响当前视图。" />
+        <Empty
+          title="没有符合条件的新闻"
+          sub="尝试扩大时间范围或清除当前筛选。"
+          action={
+            hasActiveFilters ? (
+              <button type="button" className="btn-quiet" onClick={clearAllFilters}>
+                清除全部筛选
+              </button>
+            ) : undefined
+          }
+        />
       )}
-      <div className="story-list">
+      <div className="news-list">
         {data?.items.map((entry) =>
           entry.kind === "story" ? (
             <StoryCard
@@ -586,12 +720,20 @@ export default function Feed({ boot }: { boot: Bootstrap | null }) {
           <button type="button" disabled={filters.page <= 1} onClick={() => goPage(filters.page - 1)}>
             上一页
           </button>
-          <span>第 {filters.page} / {totalPages} 页</span>
+          <span>
+            第 {filters.page} / {totalPages} 页
+          </span>
           <button type="button" disabled={filters.page >= totalPages} onClick={() => goPage(filters.page + 1)}>
             下一页
           </button>
         </nav>
       )}
+      {data && data.items.length === 0 && hasActiveFilters && (
+        <p className="sr-only" aria-live="polite">没有符合条件的新闻</p>
+      )}
+      <span className="sr-only">
+        <Link to="/feed">信息流首页</Link>
+      </span>
     </div>
   );
 }

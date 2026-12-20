@@ -1,23 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentMeta, Health } from "../api";
-import { Loading } from "../components";
+import { Loading, PageHeader } from "../components";
 
 const FALLBACK_EXAMPLES: { title: string; request: string }[] = [
   {
-    title: "读取 AI 核心候选",
-    request: "/api/digest/candidates?topic=AI&status=verified,mostly&sort=diverse&limit=20&offset=0",
+    title: "读取昨日 AI 核心候选",
+    request: "/api/digest/candidates?topic=AI&status=verified,mostly&sort=diverse&limit=20&offset=0&view=list",
   },
   {
     title: "读取事件详情与证据",
     request: "/api/stories/642",
   },
   {
-    title: "批量读取事件详情",
-    request: "/api/stories/batch?ids=642,643",
-  },
-  {
-    title: "查看信源健康与质量",
-    request: "/api/sources",
+    title: "批量读取轻量列表",
+    request: "/api/stories/batch?ids=642,643&view=list",
   },
   {
     title: "读取每日简报",
@@ -35,7 +31,7 @@ async function writeClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // insecure context, permission or focus failure: fall through to execCommand
+      // fall through to legacy path
     }
   }
   const area = document.createElement("textarea");
@@ -58,6 +54,49 @@ async function writeClipboard(text: string): Promise<boolean> {
   return ok;
 }
 
+function inlineMarkdown(text: string) {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return <code key={idx}>{part.slice(1, -1)}</code>;
+    }
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
+function PromptReader({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  let inCode = false;
+  return (
+    <div className="prompt-reader" tabIndex={0}>
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("```")) {
+          inCode = !inCode;
+          return null;
+        }
+        if (!trimmed) return <span className="prompt-gap" key={idx} />;
+        if (inCode) {
+          return <pre key={idx} className="prompt-code">{line}</pre>;
+        }
+        if (line.startsWith("# ")) {
+          return <h2 key={idx}>{inlineMarkdown(line.slice(2))}</h2>;
+        }
+        if (line.startsWith("## ")) {
+          return <h3 key={idx}>{inlineMarkdown(line.slice(3))}</h3>;
+        }
+        if (/^\d+\.\s/.test(trimmed) || trimmed.startsWith("- ")) {
+          return <p key={idx} className="prompt-list-line">{inlineMarkdown(trimmed.replace(/^-\s/, "· "))}</p>;
+        }
+        return <p key={idx}>{inlineMarkdown(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 export default function Agent() {
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState("");
@@ -68,21 +107,20 @@ export default function Agent() {
     text: "",
   });
   const [copied, setCopied] = useState(false);
-  const preRef = useRef<HTMLPreElement>(null);
   const feedbackTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     let alive = true;
     fetch("/api/agent/prompt")
       .then(async (r) => {
-        if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+        if (!r.ok) throw new Error(`${r.status}`);
         return r.text();
       })
       .then((text) => {
         if (alive) setPrompt(text);
       })
-      .catch((e) => {
-        if (alive) setError(String(e.message || e));
+      .catch(() => {
+        if (alive) setError("暂时无法读取提示词");
       });
     return () => {
       alive = false;
@@ -132,158 +170,143 @@ export default function Agent() {
     }, 4000);
   }
 
-  function selectPrompt(): boolean {
-    const node = preRef.current;
-    if (!node) return false;
-    const selection = window.getSelection();
-    if (!selection) return false;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return true;
+  async function copyText(text: string, success: string, failure: string) {
+    const ok = await writeClipboard(text);
+    showFeedback(ok ? "ok" : "err", ok ? success : failure);
+    return ok;
   }
 
   async function copyPrompt() {
     if (!prompt) return;
-    const ok = await writeClipboard(prompt);
+    const ok = await copyText(prompt, "提示词已复制到剪贴板", "当前环境无法写入剪贴板，请手动选择正文复制。");
     if (ok) {
       setCopied(true);
-      showFeedback("ok", "提示词已复制到剪贴板");
       window.setTimeout(() => setCopied(false), 1800);
-      return;
-    }
-    setCopied(false);
-    const selected = selectPrompt();
-    if (selected) {
-      showFeedback(
-        "err",
-        "当前浏览器环境不支持自动写入剪贴板（常见于 HTTP 非安全上下文），已选中提示词，请按 Ctrl+C / ⌘C 手动复制。",
-      );
-    } else {
-      showFeedback("err", "复制失败，请点击“全选提示词”后手动复制。");
     }
   }
 
   function selectAllPrompt() {
-    if (!prompt) return;
-    if (selectPrompt()) {
-      showFeedback("ok", "已全选提示词，请按 Ctrl+C / ⌘C 手动复制。");
-    } else {
-      showFeedback("err", "无法自动选中，请手动在提示词区域选择文本。");
-    }
+    const reader = document.querySelector(".prompt-reader");
+    if (!reader) return;
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(reader);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    showFeedback("ok", "已选中提示词正文，请按 Ctrl+C / ⌘C 手动复制。");
   }
 
   return (
-    <div className="agent-page">
-      <header className="page-head compact single">
-        <div>
-          <h1>Agent</h1>
-          <p className="page-dek">
-            将提示词与接口地址交给任意 Agent，即可检索新闻、核查事件并生成简报。
-          </p>
-        </div>
-      </header>
+    <div className="page agent-page">
+      <PageHeader
+        title="Agent API"
+        dek="将接入地址与提示词交给任意 Agent，即可检索新闻、读取证据、生成简报与视频选题。"
+      />
 
-      <section className="agent-meta" aria-label="Agent 接口信息">
-        <div>
-          <span>API Base URL</span>
+      <section className="agent-connection" aria-label="接入信息">
+        <div className="agent-endpoint">
+          <span className="detail-label">接入地址</span>
           <code>{baseUrl}</code>
+          <button
+            type="button"
+            className="btn-quiet"
+            onClick={() => copyText(baseUrl, "接入地址已复制", "复制失败，请手动选择地址复制。")}
+          >
+            复制地址
+          </button>
         </div>
-        <div>
-          <span>接口契约版本</span>
-          <b className="mono">{contractVersion}</b>
-        </div>
-        <div>
-          <span>API 文档</span>
-          <a href={resolveUrl(docsUrl)} target="_blank" rel="noreferrer">
-            {resolveUrl(docsUrl)}
-          </a>
-        </div>
-        <div>
-          <span>OpenAPI</span>
-          <a href={resolveUrl(openapiUrl)} target="_blank" rel="noreferrer">
-            {resolveUrl(openapiUrl)}
-          </a>
-        </div>
+        <dl className="agent-meta-grid">
+          <div>
+            <dt>接口契约版本</dt>
+            <dd>{contractVersion}</dd>
+          </div>
+          <div>
+            <dt>API 文档</dt>
+            <dd><a href={resolveUrl(docsUrl)} target="_blank" rel="noreferrer">打开 Swagger 文档 ↗</a></dd>
+          </div>
+          <div>
+            <dt>OpenAPI</dt>
+            <dd><a href={resolveUrl(openapiUrl)} target="_blank" rel="noreferrer">读取 JSON 契约 ↗</a></dd>
+          </div>
+          <div>
+            <dt>纯文本提示词</dt>
+            <dd><a href={resolveUrl(promptUrl)} target="_blank" rel="noreferrer">打开 /api/agent/prompt ↗</a></dd>
+          </div>
+        </dl>
       </section>
 
-      <div className="agent-controls">
-        <button type="button" className="btn-ghost" onClick={copyPrompt} disabled={!prompt}>
-          {copied ? "已复制" : "复制提示词"}
-        </button>
-        <button type="button" className="btn-ghost" onClick={selectAllPrompt} disabled={!prompt}>
-          全选提示词
-        </button>
-        <a className="btn-ghost" href={resolveUrl(promptUrl)} target="_blank" rel="noreferrer">
-          打开纯文本
-        </a>
-        <span
-          className={`agent-feedback ${feedback.kind}`}
-          role="status"
-          aria-live="polite"
-        >
-          {feedback.text || "非 HTTPS 环境无法使用剪贴板时，会提供手动复制方案。"}
-        </span>
-      </div>
+      <section className="agent-quickstart" aria-label="快速开始">
+        <h2>快速开始</h2>
+        <ol>
+          <li>复制下方完整提示词，作为 Agent 的系统指令或工作说明。</li>
+          <li>让 Agent 以接入地址作为 API Base URL，按用户目标自行选择接口。</li>
+          <li>分页读取时携带第一页返回的 <code>snapshot_version</code>；返回 409 时从第一页重新读取。</li>
+          <li>列表使用 <code>view=list</code> 降低上下文消耗，确定选题后再读取事件详情与媒体。</li>
+        </ol>
+      </section>
 
-      {error && (
-        <div className="banner error" role="alert">
-          读取提示词失败：{error}
+      <section className="agent-prompt-section" aria-label="完整提示词">
+        <div className="section-toolbar">
+          <div>
+            <h2>完整提示词</h2>
+            <p>下面为可读排版预览；复制时保留原始纯文本。</p>
+          </div>
+          <div className="section-actions">
+            <button type="button" className="btn-primary" onClick={copyPrompt} disabled={!prompt}>
+              {copied ? "已复制" : "复制提示词"}
+            </button>
+            <button type="button" className="btn-quiet" onClick={selectAllPrompt} disabled={!prompt}>
+              全选正文
+            </button>
+          </div>
         </div>
-      )}
-      {!prompt && !error && <Loading label="读取提示词" />}
-      {prompt && (
-        <pre ref={preRef} className="agent-prompt" tabIndex={0}>
-          {prompt}
-        </pre>
-      )}
+        <div className={`copy-status ${feedback.kind}`} role="status" aria-live="polite">
+          {feedback.text || "在 HTTP 非安全上下文中无法访问剪贴板时，可使用“全选正文”手动复制。"}
+        </div>
+        {error && <div className="inline-error" role="alert">{error}</div>}
+        {!prompt && !error && <Loading label="正在读取提示词" />}
+        {prompt && <PromptReader text={prompt} />}
+      </section>
 
-      <section className="agent-examples" aria-label="常见任务示例">
-        <div className="section-title">
-          <span className="k">示例请求</span>
-          <h2>常见调用</h2>
+      <section className="agent-examples" aria-label="常见查询示例">
+        <div className="section-heading">
+          <div className="section-heading-main">
+            <h2>常见查询</h2>
+          </div>
         </div>
         <div className="agent-example-list">
           {examples.map((ex) => {
-            const request = /^https?:\/\//i.test(ex.request)
+            const raw = /^https?:\/\//i.test(ex.request)
               ? ex.request
               : ex.request.startsWith("/")
                 ? `${baseUrl}${ex.request}`
                 : ex.request;
-            const methodMatch = request.match(/^(GET|POST|PUT|DELETE|PATCH)\s+(.+)$/i);
-            const method = methodMatch ? methodMatch[1].toUpperCase() : "GET";
-            const rawTarget = methodMatch ? methodMatch[2] : request;
-            const target = rawTarget.startsWith("/") ? `${baseUrl}${rawTarget}` : rawTarget;
+            const match = raw.match(/^(GET|POST|PUT|DELETE|PATCH)\s+(.+)$/i);
+            const method = match ? match[1].toUpperCase() : "GET";
+            const target = match ? match[2] : raw;
             return (
-              <div key={ex.title} className="agent-example">
+              <article className="agent-example" key={ex.title}>
                 <div className="agent-example-head">
                   <b>{ex.title}</b>
-                  <span className="agent-method mono">{method}</span>
+                  <span className="method-label">{method}</span>
                 </div>
-                <code className="agent-example-url">{target}</code>
+                <code>{target}</code>
                 <button
                   type="button"
-                  className="text-toggle"
-                  onClick={async () => {
-                    const ok = await writeClipboard(target);
-                    if (ok) showFeedback("ok", `已复制示例：${ex.title}`);
-                    else showFeedback("err", "复制失败，请手动选择请求地址复制。");
-                  }}
+                  className="btn-quiet"
+                  onClick={() =>
+                    copyText(target, `已复制示例：${ex.title}`, "复制失败，请手动选择请求地址。")
+                  }
                 >
                   复制请求
                 </button>
-              </div>
+              </article>
             );
           })}
         </div>
-        <p className="agent-examples-note">
-          列表接口只返回媒体摘要；需要完整证据、媒体或来源溯源时请请求事件详情（
-          <code>/api/stories/{"{id}"}</code>）或简报。完整参数与响应字段以
-          <a href={resolveUrl(docsUrl)} target="_blank" rel="noreferrer">
-            API 文档
-          </a>
-          为准。
+        <p className="agent-note">
+          完整参数、返回字段与错误结构以 <a href={resolveUrl(docsUrl)} target="_blank" rel="noreferrer">API 文档</a> 为准。
+          所有接口只读，不会触发付费核查或修改数据。
         </p>
       </section>
     </div>

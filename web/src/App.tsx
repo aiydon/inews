@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Bootstrap, money, nextRunText, useApi } from "./api";
-import { Link, Loading } from "./components";
+import { Bootstrap, nextRunText, useApi } from "./api";
+import { Link, Loading, navigate } from "./components";
+import { fmtTimeOnly, money } from "./ui";
 
 const Overview = lazy(() => import("./pages/Overview"));
 const Feed = lazy(() => import("./pages/Feed"));
@@ -22,6 +23,47 @@ const KNOWN_PAGES: Record<string, true> = {
   vectors: true,
   sources: true,
   cost: true,
+};
+
+const NAV_GROUPS: {
+  label: string;
+  items: { to: string; label: string; key: string }[];
+}[] = [
+  {
+    label: "阅读",
+    items: [
+      { to: "/", label: "总览", key: "overview" },
+      { to: "/feed", label: "信息流", key: "feed" },
+      { to: "/digest", label: "简报", key: "digest" },
+    ],
+  },
+  {
+    label: "探索",
+    items: [
+      { to: "/keywords", label: "关键词", key: "keywords" },
+      { to: "/vectors", label: "语义图谱", key: "vectors" },
+    ],
+  },
+  {
+    label: "工具",
+    items: [
+      { to: "/sources", label: "信源", key: "sources" },
+      { to: "/cost", label: "成本", key: "cost" },
+      { to: "/agent", label: "Agent API", key: "agent" },
+    ],
+  },
+];
+
+const PAGE_TITLES: Record<string, string> = {
+  overview: "总览",
+  feed: "信息流",
+  digest: "简报",
+  keywords: "关键词",
+  vectors: "语义图谱",
+  sources: "信源",
+  cost: "成本",
+  agent: "Agent API",
+  story: "新闻详情",
 };
 
 function usePath() {
@@ -48,12 +90,12 @@ function initialTheme(): Theme {
 
 function ThemeIcon({ theme }: { theme: Theme }) {
   return theme === "dark" ? (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
     </svg>
   ) : (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M20.2 15.2A8.3 8.3 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" />
     </svg>
   );
@@ -72,7 +114,7 @@ function ThemeToggle({
   return (
     <button
       type="button"
-      className={className || "theme-toggle"}
+      className={className || "icon-btn"}
       onClick={onToggle}
       aria-label={dark ? "切换到浅色模式" : "切换到深色模式"}
       aria-pressed={dark}
@@ -82,17 +124,6 @@ function ThemeToggle({
     </button>
   );
 }
-
-const NAV = [
-  { to: "/", label: "总览", key: "overview" },
-  { to: "/feed", label: "信息流", key: "feed" },
-  { to: "/digest", label: "简报", key: "digest" },
-  { to: "/keywords", label: "关键词", key: "keywords" },
-  { to: "/vectors", label: "语义", key: "vectors" },
-  { to: "/sources", label: "信源", key: "sources" },
-  { to: "/cost", label: "成本", key: "cost" },
-  { to: "/agent", label: "Agent", key: "agent" },
-];
 
 function SideNav({
   active,
@@ -105,26 +136,41 @@ function SideNav({
 }) {
   return (
     <nav
-      className={variant === "mobile" ? "mobile-nav-links" : "side-nav"}
+      className={variant === "mobile" ? "mobile-nav" : "side-nav"}
       aria-label={variant === "mobile" ? "移动导航" : "主导航"}
     >
-      {NAV.map((n) => {
-        const isCurrent = active === n.key;
-        return (
-          <Link
-            key={n.key}
-            to={n.to}
-            className={`side-link ${isCurrent ? "active" : ""}`}
-            onClick={onPick}
-            title={isCurrent ? "当前页面" : undefined}
-          >
-            <span>{n.label}</span>
-            {isCurrent && <span className="sr-only">（当前页面）</span>}
-            <i className="side-mark" aria-hidden="true" />
-          </Link>
-        );
-      })}
+      {NAV_GROUPS.map((group) => (
+        <div className="nav-group" key={group.label}>
+          <span className="nav-group-label">{group.label}</span>
+          {group.items.map((n) => {
+            const isCurrent = active === n.key;
+            return (
+              <Link
+                key={n.key}
+                to={n.to}
+                className={`nav-link${isCurrent ? " is-active" : ""}`}
+                onClick={onPick}
+                aria-current={isCurrent ? "page" : undefined}
+              >
+                {n.label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
     </nav>
+  );
+}
+
+function MobileRuntime({ boot }: { boot: Bootstrap | null }) {
+  const next = nextRunText(boot?.last_run ?? null);
+  const live = Boolean(boot?.worker_live);
+  return (
+    <div className="mobile-runtime">
+      <span className={`live-dot ${live ? "on" : "off"}`} aria-hidden="true" />
+      <span>{boot ? (live ? "采集正常" : "采集已暂停") : "正在连接"}</span>
+      <span className="runtime-time">下次采集 {next.time}</span>
+    </div>
   );
 }
 
@@ -143,8 +189,8 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const next = nextRunText(b?.last_run ?? null);
-  const sourceTotal = (b?.stats.sources_ok ?? 0) + (b?.stats.sources_error ?? 0);
-  const sourceHealth = sourceTotal > 0 ? Math.round(((b?.stats.sources_ok ?? 0) / sourceTotal) * 100) : 0;
+  const lastUpdated = b?.last_run?.finished_at || b?.last_run?.started_at || "";
+  const live = Boolean(b?.worker_live);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -155,12 +201,14 @@ export default function App() {
       // ignore storage access failures
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute("content", theme === "dark" ? "#12110d" : "#f4f1e8");
+    meta?.setAttribute("content", theme === "dark" ? "#171816" : "#f8f7f4");
   }, [theme]);
 
   useEffect(() => {
     setMenu(false);
-  }, [path]);
+    const title = PAGE_TITLES[page];
+    document.title = title ? `${title} · inews` : "inews · 多源新闻核查";
+  }, [path, page]);
 
   useEffect(() => {
     if (!menu) return;
@@ -189,66 +237,28 @@ export default function App() {
         跳到主要内容
       </a>
       <aside className="sidebar" aria-label="侧边栏">
-        <div className="side-brand-row">
-          <Link to="/" className="brand side-brand">
+        <div className="brand-block">
+          <Link to="/" className="brand">
             <span className="brand-cn">inews</span>
-            <span className="brand-en">EVIDENCE FIRST</span>
+            <span className="brand-tag">多源新闻 · 证据核查</span>
           </Link>
-          <ThemeToggle theme={theme} onToggle={() => setTheme(theme === "dark" ? "light" : "dark")} />
         </div>
         <SideNav active={active} />
-        <div className="side-bottom">
-        {b && (
-          <div className="side-brief">
-            <div className="side-brief-head">
-              <span>实时脉搏</span>
-              <i className={`side-pulse-dot ${b.worker_live ? "on" : "off"}`} />
-            </div>
-            <div className="side-pulse-grid">
-              <div>
-                <b>{b.stats.verified_24h ?? "暂无"}</b>
-                <span>24h 已核实</span>
-              </div>
-              <div>
-                <b>{b.stats.new_24h ?? "暂无"}</b>
-                <span>24h 新事件</span>
-              </div>
-              <div>
-                <b>{b.stats.claims_supported ?? "暂无"}</b>
-                <span>声明有据</span>
-              </div>
-              <div>
-                <b>{b.stats.sources_ok ?? "暂无"}</b>
-                <span>信源在线</span>
-              </div>
-            </div>
-            <div className="side-meter" aria-label={`信源健康度 ${sourceHealth}%`}>
-              <i style={{ width: `${sourceHealth}%` }} />
-            </div>
-            <div className="side-meter-label">
-              <span>信源健康度</span>
-              <span>{sourceHealth}%</span>
-            </div>
+        <div className="sidebar-footer">
+          <div className="sidebar-status">
+            <span className={`live-dot ${live ? "on" : "off"}`} aria-hidden="true" />
+            <span>{b ? (live ? "采集正常" : "采集已暂停") : "正在连接"}</span>
+            {lastUpdated && <span className="sidebar-time">更新 {fmtTimeOnly(lastUpdated)}</span>}
           </div>
-        )}
-        <div className="side-runtime">
-          <div className="side-runtime-line">
-            <span className={`live ${b?.worker_live ? "on" : "off"}`}>
-              <i />
-              {b?.worker_live ? "守护中" : "未运行"}
-            </span>
-            <span className="mono dim">第 {b?.last_run?.id ?? "暂无"} 轮</span>
+          <div className="sidebar-footer-row">
+            <Link to="/cost" className="sidebar-cost">
+              {b ? `累计成本 ${money(b.budget.spent)}` : "成本明细"}
+            </Link>
+            <ThemeToggle
+              theme={theme}
+              onToggle={() => setTheme(theme === "dark" ? "light" : "dark")}
+            />
           </div>
-          <div className="side-next">
-            <span>下一轮</span>
-            <b>{next.time}</b>
-            <em>{next.hint}</em>
-          </div>
-          <Link to="/cost" className="side-cost">
-            <span>已用 {b ? money(b.budget.spent) : "暂无"}</span>
-            <span>查看明细</span>
-          </Link>
-        </div>
         </div>
       </aside>
 
@@ -256,13 +266,13 @@ export default function App() {
         <header className="mobilebar">
           <Link to="/" className="brand">
             <span className="brand-cn">inews</span>
-            <span className="brand-en">EVIDENCE FIRST</span>
+            <span className="brand-tag">多源新闻 · 证据核查</span>
           </Link>
           <div className="mobile-actions">
             <ThemeToggle
               theme={theme}
               onToggle={() => setTheme(theme === "dark" ? "light" : "dark")}
-              className="theme-toggle mobile-theme-toggle"
+              className="icon-btn"
             />
             <button
               ref={menuButtonRef}
@@ -273,27 +283,34 @@ export default function App() {
               aria-expanded={menu}
               aria-controls="mobile-nav"
             >
-              <span aria-hidden="true">{menu ? "✕" : "☰"}</span>
+              <span aria-hidden="true">{menu ? "×" : "☰"}</span>
             </button>
           </div>
         </header>
+        {menu && (
+          <button
+            type="button"
+            className="mobile-backdrop"
+            aria-label="关闭导航菜单"
+            onClick={() => setMenu(false)}
+          />
+        )}
         <div
           id="mobile-nav"
-          className={`mobile-drawer ${menu ? "open" : ""}`}
+          className={`mobile-drawer${menu ? " is-open" : ""}`}
           aria-hidden={!menu}
         >
           <SideNav active={active} variant="mobile" onPick={() => setMenu(false)} />
-          <div className="mobile-runtime">
-            <span>下一轮</span>
-            <b>{next.time}</b>
-            <em>{next.hint}</em>
-          </div>
+          <MobileRuntime boot={b} />
         </div>
 
         <main id="main-content" className="main" tabIndex={-1}>
           {boot.error && (
-            <div className="banner error" role="alert">
-              无法连接后端：{boot.error}。确认 <code>make start</code> 已运行。
+            <div className="inline-error" role="alert">
+              <span>暂时无法连接服务，已显示本地可用内容。</span>
+              <button type="button" onClick={boot.reload}>
+                重试
+              </button>
             </div>
           )}
           <Suspense fallback={<Loading label="载入页面" />}>
@@ -307,10 +324,12 @@ export default function App() {
             {page === "sources" && <Sources />}
             {page === "cost" && <Cost />}
             {!Object.hasOwn(KNOWN_PAGES, page) && (
-              <div className="notfound">
-                <h1>404</h1>
-                <p>此页面不存在。</p>
-                <Link to="/">返回总览</Link>
+              <div className="not-found">
+                <h1>页面不存在</h1>
+                <p>该地址没有对应的新闻页面。</p>
+                <button type="button" className="btn-primary" onClick={() => navigate("/")}>
+                  返回总览
+                </button>
               </div>
             )}
           </Suspense>

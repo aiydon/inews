@@ -25,6 +25,7 @@ from . import (
     provenance,
     queries,
     source_audit,
+    source_registry,
     vectors,
     verify,
     wordcloud,
@@ -422,14 +423,18 @@ def feed(
 ) -> dict[str, Any]:
     _validate_feed_filters(status, window, sort, category)
     hot_only = category == "热榜"
-    if hot_only and (status or min_confidence > 0 or min_importance > 0 or country):
+    status_all = status in (None, "", "all")
+    if hot_only and ((not status_all) or min_confidence > 0 or min_importance > 0 or country):
         raise ApiError(
             422, "invalid_filter_combination",
             "category=热榜 cannot be combined with status, country or score thresholds",
             field="category",
         )
+    # status=all is the explicit "all events" tab and must not mix hot-list
+    # entries into verification-oriented results. Hot lists are selected via
+    # category=热榜, which may carry status=all without narrowing.
     hot_allowed = (
-        not status
+        (not status or (hot_only and status == "all"))
         and min_confidence == 0
         and min_importance == 0
         and not country
@@ -784,9 +789,17 @@ def story_detail(sid: int) -> dict[str, Any]:
                 item = item_by_id.get(int(ed.get("item_id") or 0), {})
                 ed["story_id"] = sid
                 ed["original_url"] = ed.get("original_url") or item.get("original_url") or ""
+                ed["publisher"] = ed.get("publisher") or item.get("publisher") or ""
                 ed["publisher_key"] = ed.get("publisher_key") or item.get("publisher_key") or ""
+                ed["item_published_at"] = item.get("published_at") or ""
                 ed["origin_key"] = ed.get("origin_key") or item.get("origin_key") or ""
+                ed["source_key"] = item.get("source_key") or ""
                 ed["channel_key"] = ed.get("channel_key") or item.get("source_key") or ""
+                ed["is_primary"] = bool(item.get("src_primary") or item.get("is_primary"))
+                ed["evidence_scope"] = source_registry.evidence_scope(
+                    str(item.get("source_key") or ""), "", int(bool(item.get("src_primary")))
+                )
+                ed["known"] = bool(ed["original_url"] and ed["publisher_key"])
                 ev_rows.append(ed)
             cd["evidence"] = ev_rows
             claims.append(cd)

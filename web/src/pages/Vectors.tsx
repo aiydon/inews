@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getJSON, useApi, type SemanticRelated } from "../api";
-import { Empty, Link, Loading, SectionTitle } from "../components";
+import { Empty, Link, Loading, PageHeader, SectionTitle } from "../components";
 
 type VectorPoint = {
   id: number;
@@ -39,10 +39,16 @@ type VectorStatus = {
   last_indexed_at: string;
 };
 
-type RelatedItem = SemanticRelated;
-type SearchHit = SemanticRelated;
-
-const COLORS = ["var(--accent)", "var(--blue)", "var(--green)", "var(--amber)", "var(--red)", "#8b5cf6", "#0f766e", "#b45309"];
+const COLORS = [
+  "var(--accent)",
+  "var(--series-blue)",
+  "var(--series-green)",
+  "var(--series-amber)",
+  "var(--series-purple)",
+  "var(--series-rose)",
+  "var(--series-teal)",
+  "var(--series-olive)",
+];
 
 function colorFor(domain: string, domains: string[]): string {
   const index = Math.max(0, domains.indexOf(domain));
@@ -55,11 +61,14 @@ export default function Vectors() {
   const [domain, setDomain] = useState("");
   const [map, setMap] = useState<VectorMapData | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [related, setRelated] = useState<RelatedItem[]>([]);
+  const [related, setRelated] = useState<SemanticRelated[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [query, setQuery] = useState("");
-  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [searchHits, setSearchHits] = useState<SemanticRelated[]>([]);
   const [searchMsg, setSearchMsg] = useState("");
+  const [view, setView] = useState<"map" | "list">(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches ? "list" : "map",
+  );
 
   useEffect(() => {
     setMap(initialMap);
@@ -76,7 +85,7 @@ export default function Vectors() {
       return;
     }
     setRelatedLoading(true);
-    getJSON<{ items: RelatedItem[] }>(`/api/vectors/related/${selectedId}?limit=8`)
+    getJSON<{ items: SemanticRelated[] }>(`/api/vectors/related/${selectedId}?limit=8`)
       .then((d) => setRelated(d.items || []))
       .catch(() => setRelated([]))
       .finally(() => setRelatedLoading(false));
@@ -87,154 +96,226 @@ export default function Vectors() {
     [map, selectedId],
   );
   const domainNames = useMemo(() => (map?.domains || []).map((d) => d.domain), [map]);
+  const points = map?.points || [];
 
   const runSearch = async () => {
     const q = query.trim();
     if (!q) return;
     setSearchMsg("");
     try {
-      const d = await getJSON<{ hits: SearchHit[]; query_domain: string }>(
+      const d = await getJSON<{ hits: SemanticRelated[]; query_domain: string }>(
         `/api/vectors/search?q=${encodeURIComponent(q)}&limit=10`,
       );
       setSearchHits(d.hits || []);
-      setSearchMsg(d.query_domain ? `查询领域：${d.query_domain}` : "语义检索");
-    } catch (e) {
-      setSearchMsg(String((e as Error).message || e));
+      setSearchMsg(d.query_domain ? `查询领域：${d.query_domain}` : "语义检索结果");
+    } catch {
+      setSearchMsg("语义检索暂时不可用，请稍后重试。");
     }
   };
 
-  const points = map?.points || [];
-  const statCards = [
-    { label: "已索引", value: status?.indexed ?? map?.total ?? 0 },
-    { label: "待索引", value: status?.pending ?? 0 },
-    { label: "领域", value: status?.domains ?? map?.domains.length ?? 0 },
-    { label: "聚类", value: status?.clusters ?? map?.clusters.length ?? 0 },
-  ];
-
   return (
     <div className="page vectors-page">
-      <div className="page-head compact">
-        <div>
-          <h1>语义图谱</h1>
-          <p className="page-dek">本地向量 · 领域正交 · 相关文章</p>
-        </div>
-        <button type="button" className="btn-ghost" onClick={() => { reload(); getJSON<VectorMapData>(`/api/vectors/map?limit=800${domain ? `&domain=${encodeURIComponent(domain)}` : ""}`).then(setMap); }}>
-          刷新
-        </button>
-      </div>
+      <PageHeader
+        title="语义图谱"
+        dek="基于本地向量展示事件聚类与相似文章，仅作关联探索，不替代事实核查。"
+        meta={
+          status ? (
+            <span>
+              已索引 {status.indexed} 条 · 待索引 {status.pending} 条 · {status.domains} 个领域 ·{" "}
+              {status.clusters} 个聚类 · 模型 {status.model || "未标注"}
+            </span>
+          ) : undefined
+        }
+        actions={
+          <button
+            type="button"
+            className="btn-quiet"
+            onClick={() => {
+              reload();
+              getJSON<VectorMapData>(
+                `/api/vectors/map?limit=800${domain ? `&domain=${encodeURIComponent(domain)}` : ""}`,
+              ).then(setMap);
+            }}
+          >
+            刷新
+          </button>
+        }
+      />
 
-      <div className="vectors-stats">
-        {statCards.map((s) => (
-          <div className="vectors-stat" key={s.label}>
-            <b>{s.value}</b>
-            <span>{s.label}</span>
-          </div>
-        ))}
-      </div>
-
-      {mapError && <div className="banner error">{mapError}</div>}
+      {mapError && <div className="inline-error" role="alert">暂时无法读取语义图谱。</div>}
       {status && !status.configured && (
-        <div className="banner error">向量服务尚未配置：请在本地 .env 配置 EMBED_BASE_URL，然后运行 make embed。</div>
+        <div className="inline-error" role="alert">
+          向量索引尚未配置，当前无法生成相关性分析。
+        </div>
       )}
 
       <div className="vectors-toolbar">
-        <div className="vectors-domains" aria-label="领域筛选">
-          <button type="button" className={!domain ? "on" : ""} onClick={() => setDomain("")}>全部</button>
+        <div className="topic-tabs" aria-label="领域筛选">
+          <button type="button" className={!domain ? "is-active" : ""} onClick={() => setDomain("")}>
+            全部 <span>{map?.total ?? 0}</span>
+          </button>
           {(map?.domains || []).map((d) => (
             <button
               type="button"
               key={d.domain}
-              className={domain === d.domain ? "on" : ""}
+              className={domain === d.domain ? "is-active" : ""}
               onClick={() => setDomain(d.domain)}
             >
-              {d.domain} <small>{d.size}</small>
+              {d.domain} <span>{d.size}</span>
             </button>
           ))}
         </div>
-        <div className="vectors-search">
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") runSearch(); }}
-            placeholder="语义搜索事件..."
-            aria-label="语义搜索事件"
-          />
-          <button type="button" className="btn" onClick={runSearch}>搜索</button>
+        <div className="vectors-actions">
+          <div className="segmented segmented-sm" role="group" aria-label="图谱显示方式">
+            <button
+              type="button"
+              className={view === "map" ? "is-active" : ""}
+              aria-pressed={view === "map"}
+              onClick={() => setView("map")}
+            >
+              地图
+            </button>
+            <button
+              type="button"
+              className={view === "list" ? "is-active" : ""}
+              aria-pressed={view === "list"}
+              onClick={() => setView("list")}
+            >
+              列表
+            </button>
+          </div>
+          <div className="vectors-search">
+            <input
+              className="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") runSearch();
+              }}
+              placeholder="搜索相关事件"
+              aria-label="语义搜索事件"
+            />
+            <button type="button" className="btn-primary" onClick={runSearch}>
+              搜索
+            </button>
+          </div>
         </div>
       </div>
 
-      {!map && !mapError && <section className="panel"><Loading label="读取语义地图" /></section>}
+      {!map && !mapError && <Loading label="正在读取语义图谱" />}
       {map && points.length === 0 && (
-        <section className="panel">
-          <Empty title="尚无向量" sub="配置 EMBED_BASE_URL 后运行 make embed，系统会为 verified / mostly 事件生成本地向量。" />
-        </section>
+        <Empty title="尚无向量数据" sub="索引完成后可在这里查看事件聚类与语义相关文章。" />
       )}
 
       {map && points.length > 0 && (
         <div className="vectors-layout">
-          <section className="panel vectors-map-panel">
-            <SectionTitle k="主题地图">事件聚类分布</SectionTitle>
-            <div className="vectors-map-scroll">
-              <svg className="vectors-map" viewBox="0 0 800 520" role="img" aria-label="事件向量聚类地图">
-                <line x1="400" y1="20" x2="400" y2="500" className="vectors-grid" />
-                <line x1="20" y1="260" x2="780" y2="260" className="vectors-grid" />
-                {points.map((p) => {
-                  const active = selectedId === p.id;
-                  return (
-                    <circle
+          <section className="vectors-main">
+            {view === "map" ? (
+              <>
+                <div className="section-heading">
+                  <div className="section-heading-main">
+                    <h2>主题地图</h2>
+                  </div>
+                  <p className="section-note">颜色表示领域；点越接近表示向量语义越相近。</p>
+                </div>
+                <div className="vectors-map-scroll">
+                  <svg className="vectors-map" viewBox="0 0 800 520" role="img" aria-label="事件向量聚类地图">
+                    <line x1="400" y1="20" x2="400" y2="500" className="vectors-axis" />
+                    <line x1="20" y1="260" x2="780" y2="260" className="vectors-axis" />
+                    {points.map((p) => {
+                      const active = selectedId === p.id;
+                      return (
+                        <circle
+                          key={p.id}
+                          cx={400 + p.x * 360}
+                          cy={260 - p.y * 220}
+                          r={active ? 8 : 4.5}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`${p.title}，${p.domain}`}
+                          className={`vectors-point${active ? " is-selected" : ""}`}
+                          style={{ fill: colorFor(p.domain, domainNames) }}
+                          onClick={() => setSelectedId(p.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setSelectedId(p.id);
+                            }
+                          }}
+                        >
+                          <title>{p.domain} · {p.title}</title>
+                        </circle>
+                      );
+                    })}
+                  </svg>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="section-heading">
+                  <div className="section-heading-main">
+                    <h2>事件列表</h2>
+                  </div>
+                  <p className="section-note">按领域筛选后点击事件查看相关文章。</p>
+                </div>
+                <div className="vectors-point-list" role="listbox" aria-label="事件列表">
+                  {points.map((p) => (
+                    <button
                       key={p.id}
-                      cx={400 + p.x * 360}
-                      cy={260 - p.y * 220}
-                      r={active ? 8 : 5}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={p.title}
-                      className={`vectors-point ${active ? "selected" : ""}`}
-                      style={{ fill: colorFor(p.domain, domainNames) }}
+                      type="button"
+                      role="option"
+                      aria-selected={selectedId === p.id}
+                      className={`vectors-point-row${selectedId === p.id ? " is-selected" : ""}`}
                       onClick={() => setSelectedId(p.id)}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setSelectedId(p.id); }}
                     >
-                      <title>{p.domain} · {p.title}</title>
-                    </circle>
-                  );
-                })}
-              </svg>
-            </div>
+                      <i style={{ background: colorFor(p.domain, domainNames) }} aria-hidden="true" />
+                      <span>{p.title}</span>
+                      <small>{p.domain} · {p.cluster_label || "未聚类"}</small>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <div className="vectors-legend">
               {domainNames.map((d) => (
-                <span key={d}><i style={{ background: colorFor(d, domainNames) }} />{d}</span>
+                <span key={d}>
+                  <i style={{ background: colorFor(d, domainNames) }} />
+                  {d}
+                </span>
               ))}
             </div>
           </section>
 
-          <aside className="panel vectors-side">
+          <aside className="vectors-side">
             {selected ? (
               <>
-                <div className="vectors-selected">
-                  <span className="tag">{selected.domain}</span>
-                  <h2>{selected.title}</h2>
-                  <p>{selected.summary}</p>
-                  <div className="vectors-selected-meta">
-                    <span>{selected.cluster_label || "未聚类"}</span>
-                    <Link to={`/story/${selected.id}`}>查看详情</Link>
-                  </div>
+                <span className="eyebrow">当前选中</span>
+                <h2>{selected.title}</h2>
+                <p>{selected.summary}</p>
+                <div className="vectors-selected-meta">
+                  <span>{selected.domain} · {selected.cluster_label || "未聚类"}</span>
+                  <Link to={`/story/${selected.id}`} className="btn-primary">
+                    查看事件档案
+                  </Link>
                 </div>
                 <div className="vectors-related">
-                  <div className="section-title"><span className="k">相关</span><h2>相关文章</h2></div>
-                  {relatedLoading && <Loading label="计算相关文章" />}
+                  <h3>相关文章</h3>
+                  {relatedLoading && <Loading label="正在计算相关文章" />}
                   {!relatedLoading && related.length === 0 && <p className="dim">暂无相关结果。</p>}
                   {related.map((r) => (
                     <Link key={r.id} to={`/story/${r.id}`} className="vectors-related-item">
                       <span>{r.title}</span>
-                      <small>{r.domain} · {r.same_domain ? "同领域" : "跨领域"} · {r.score.toFixed(2)}</small>
+                      <small>
+                        {r.domain} · {r.same_domain ? "同领域" : "跨领域"} · 相似度 {r.score.toFixed(2)}
+                      </small>
                     </Link>
                   ))}
                 </div>
               </>
             ) : (
               <div className="vectors-hint">
-                <span className="mono k">提示</span>
-                <p>点击地图上的点查看事件、同步聚类和相关文章。颜色代表领域，点越接近表示语义越相近。</p>
+                <h2>如何阅读</h2>
+                <p>选择地图或列表中的事件，可查看所属领域、聚类与语义相关文章。相似度只说明向量距离，不代表事实成立。</p>
               </div>
             )}
           </aside>
@@ -242,31 +323,33 @@ export default function Vectors() {
       )}
 
       {searchMsg && (
-        <section className="panel vectors-search-results">
-          <SectionTitle k="检索">{searchMsg}</SectionTitle>
+        <section className="vectors-search-results">
+          <SectionTitle k="语义检索">{searchMsg}</SectionTitle>
           {searchHits.length === 0 && <p className="dim">没有匹配事件。</p>}
           <div className="vectors-hit-list">
             {searchHits.map((h) => (
               <Link key={h.id} to={`/story/${h.id}`} className="vectors-related-item">
                 <span>{h.title}</span>
-                <small>{h.domain} · {h.score.toFixed(3)}</small>
+                <small>{h.domain} · 相似度 {h.score.toFixed(3)}</small>
               </Link>
             ))}
           </div>
         </section>
       )}
 
-      <section className="panel vectors-clusters">
-        <SectionTitle k="聚类">主题簇</SectionTitle>
-        <div className="vectors-cluster-list">
-          {(map?.clusters || []).slice(0, 24).map((c) => (
-            <div className="vectors-cluster" key={c.id}>
-              <b>{c.label}</b>
-              <span>{c.domain} · {c.size} 条</span>
-            </div>
-          ))}
-        </div>
-      </section>
+      {map && (map.clusters || []).length > 0 && (
+        <section className="vectors-clusters">
+          <SectionTitle k="聚类">主题簇</SectionTitle>
+          <div className="vectors-cluster-list">
+            {(map.clusters || []).slice(0, 24).map((c) => (
+              <div className="vectors-cluster" key={c.id}>
+                <b>{c.label}</b>
+                <span>{c.domain} · {c.size} 条事件</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

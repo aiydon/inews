@@ -1,8 +1,25 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { DigestData, DigestSection, DigestStory } from "../api";
 import { useApi } from "../api";
-import { Empty, Link, Loading, STATUS_LABEL, StatusBadge } from "../components";
+import {
+  Empty,
+  ErrorState,
+  Link,
+  Loading,
+  StatusBadge,
+  VerificationKind,
+} from "../components";
 import MediaCarousel, { summarizeMedia } from "../components/MediaCarousel";
+import {
+  beijingDateKey,
+  defaultDigestDate,
+  fmtFullDate,
+  formatIssueDate,
+  isTodayBeijing,
+  shiftIsoDate,
+  statusLabel,
+  timeAgo,
+} from "../ui";
 
 const PERIODS = [
   { key: "daily" as const, label: "每日" },
@@ -10,11 +27,6 @@ const PERIODS = [
 ];
 
 type ReadingMode = "full" | "compact";
-
-function localToday(): string {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-}
 
 function validDate(value: string | null): string | null {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
@@ -24,8 +36,12 @@ function initialPeriod(): "daily" | "weekly" {
   return new URLSearchParams(window.location.search).get("period") === "weekly" ? "weekly" : "daily";
 }
 
-function initialDate(): string {
-  return validDate(new URLSearchParams(window.location.search).get("date")) || localToday();
+function initialPeriodForDate(): "daily" | "weekly" {
+  return initialPeriod();
+}
+
+function initialDate(period: "daily" | "weekly"): string {
+  return validDate(new URLSearchParams(window.location.search).get("date")) || defaultDigestDate(period);
 }
 
 function initialDomain(): string {
@@ -36,24 +52,12 @@ function initialMode(): ReadingMode {
   return new URLSearchParams(window.location.search).get("view") === "compact" ? "compact" : "full";
 }
 
-function shiftDate(iso: string, days: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return dt.toISOString().slice(0, 10);
-}
-
 function sectionDomain(section: Pick<DigestSection, "domain" | "topic">): string {
   return section.domain || section.topic || "其他";
 }
 
 function fmtCount(n: number | null | undefined): string {
   return (n ?? 0).toLocaleString("zh-CN");
-}
-
-function fmtMetric(value: number | null | undefined, digits = 1): string | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return value.toFixed(digits);
 }
 
 function groupSections(data: DigestData): DigestSection[] {
@@ -66,12 +70,7 @@ function groupSections(data: DigestData): DigestSection[] {
       existing.stories.push(...stories);
       existing.importance = Math.max(existing.importance ?? 0, section.importance ?? 0);
     } else {
-      byDomain.set(domain, {
-        ...section,
-        domain,
-        topic: domain,
-        stories: [...stories],
-      });
+      byDomain.set(domain, { ...section, domain, topic: domain, stories: [...stories] });
     }
   }
   return [...byDomain.values()].sort(
@@ -97,9 +96,7 @@ function buildDigestMarkdown(
   lines.push("");
   lines.push(`- 周期：${periodLabel}（${data.date}）`);
   lines.push(`- 时间范围：${data.start_date || data.start} 至 ${data.end_date || data.end}`);
-  lines.push(
-    `- 规模：${data.story_count} 条精选，${data.eligible_count} 条候选，${sections.length} 个领域`,
-  );
+  lines.push(`- 规模：${data.story_count} 条事件，${data.eligible_count} 条候选，${sections.length} 个领域`);
   lines.push(`- 链接：${shareUrl}`);
   for (const section of sections) {
     lines.push("", `## ${sectionDomain(section)}（${section.stories.length} 条）`);
@@ -108,17 +105,10 @@ function buildDigestMarkdown(
       const link = absoluteUrl(story.url || story.primary_url || "");
       lines.push("", `### ${index + 1}. ${title}`);
       const meta = [
-        `状态：${STATUS_LABEL[story.status] || story.status || "未核实"}`,
-        `重要度：${Math.round(story.importance ?? 0)}`,
-      ];
-      const rankScore = fmtMetric(story.rank_score, 1);
-      const sourceWeight = fmtMetric(story.primary_source_weight, 2);
-      if (rankScore !== null) meta.push(`排序分：${rankScore}`);
-      if (sourceWeight !== null) meta.push(`来源权重：${sourceWeight}`);
-      if (typeof story.confidence === "number" && Number.isFinite(story.confidence)) {
-        meta.push(`可信度：${Math.round(story.confidence)}`);
-      }
-      meta.push(`来源：${fmtCount(story.source_count)}`);
+        `状态：${statusLabel(story.status)}`,
+        story.verification_kind ? `核实方式：${story.verification_kind === "official_self_report" ? "官方自述" : story.verification_kind === "independent_verification" ? "独立验证" : story.verification_kind}` : "",
+        `报道渠道：${fmtCount(story.source_count)}`,
+      ].filter(Boolean);
       lines.push(`- ${meta.join(" · ")}`);
       if (story.source_names?.length) lines.push(`- 信源：${story.source_names.join("、")}`);
       if (story.summary) lines.push("", story.summary);
@@ -140,7 +130,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // fall through to the legacy copy path
+    // fall through
   }
   try {
     const textarea = document.createElement("textarea");
@@ -169,51 +159,35 @@ const DigestCard = memo(function DigestCard({
 }) {
   const mediaSummary = useMemo(() => summarizeMedia(story.media), [story.media]);
   const { items: media, total: mediaCount, videos: videoCount } = mediaSummary;
+  const images = mediaCount - videoCount;
   const sourceNames = story.source_names ?? [];
   const claims = (story.claims ?? []).filter(Boolean);
-  const sourceCount = story.source_count ?? 0;
+  const sourceCount = Math.max(story.source_count ?? 0, sourceNames.length);
   const url = story.url || story.primary_url || "";
   const external = story.external ?? /^https?:\/\//.test(url);
   const title = story.title || "未命名事件";
-  const showMedia = !compact && media.length > 0;
-  const rankScore = fmtMetric(story.rank_score, 1);
-  const sourceWeight = fmtMetric(story.primary_source_weight, 2);
-  const showConfidence =
-    story.status !== "hot" &&
-    typeof story.confidence === "number" &&
-    Number.isFinite(story.confidence);
-  const visibleClaims = compact ? [] : claims.slice(0, 6);
+  const visibleClaims = compact ? [] : claims.slice(0, 3);
+  const hiddenClaims = compact ? 0 : Math.max(0, claims.length - visibleClaims.length);
+  const dateText = timeAgo(story.published_at);
+  const sourceLabel =
+    sourceNames.length <= 2 && sourceCount <= 2
+      ? sourceNames.join("、")
+      : `${sourceNames.slice(0, 2).join("、")}${
+          sourceNames.length > 2 || sourceCount > 2 ? ` 等 ${sourceCount} 个报道渠道` : ""
+        }`;
+
   return (
-    <article
-      className={`digest-story${showMedia ? " has-media" : ""}${compact ? " is-compact" : ""}`}
-    >
-      {showMedia && (
-        <div className="digest-story-media">
-          <MediaCarousel media={media} />
-        </div>
-      )}
-      <div className="digest-story-content">
-        <div className="digest-story-top">
-          <span className="digest-rank">#{rank}</span>
-          <StatusBadge
-            status={story.status || "unverified"}
-            small
-            solo={sourceCount <= 1}
-          />
-          <span className="digest-meta">
-            {fmtCount(sourceCount)} 源 · 重要度 <b>{Math.round(story.importance ?? 0)}</b>
-            {rankScore !== null && (
-              <> · 排序分 <b>{rankScore}</b></>
-            )}
-            {sourceWeight !== null && (
-              <> · 来源权重 <b>{sourceWeight}</b></>
-            )}
-            {showConfidence && (
-              <> · 可信度 <b>{Math.round(story.confidence)}</b></>
-            )}
-            {mediaCount > 0 ? ` · ${fmtCount(mediaCount)} 媒体` : ""}
-            {videoCount > 0 ? ` · ${fmtCount(videoCount)} 视频` : ""}
-          </span>
+    <article className={`digest-item${compact ? " is-compact" : ""}`}>
+      <div className="digest-rank" aria-label={`第 ${rank} 条`}>
+        {String(rank).padStart(2, "0")}
+      </div>
+      <div className="digest-item-body">
+        <div className="news-meta digest-item-meta">
+          <StatusBadge status={story.status || "unverified"} small />
+          <VerificationKind kind={story.verification_kind} />
+          {story.category && <span className="news-category">{story.category}</span>}
+          <span className="meta-sep" aria-hidden="true">·</span>
+          <time title={fmtFullDate(story.published_at)}>{dateText}</time>
         </div>
         {!url ? (
           <span className="digest-title">{title}</span>
@@ -227,23 +201,55 @@ const DigestCard = memo(function DigestCard({
           </Link>
         )}
         {story.summary && <p className="digest-summary">{story.summary}</p>}
+
         {visibleClaims.length > 0 && (
-          <ul className="digest-claims">
-            {visibleClaims.map((claim, idx) => (
-              <li key={idx}>{claim}</li>
-            ))}
-            {claims.length > visibleClaims.length && (
-              <li>另有 {claims.length - visibleClaims.length} 条依据</li>
+          <div className="digest-evidence">
+            <span className="digest-evidence-label">核心依据</span>
+            <ul className="digest-claims">
+              {visibleClaims.map((claim, idx) => (
+                <li key={idx}>{claim}</li>
+              ))}
+            </ul>
+            {hiddenClaims > 0 && (
+              <details className="digest-more-claims">
+                <summary>另有 {hiddenClaims} 条依据</summary>
+                <ul className="digest-claims">
+                  {claims.slice(3).map((claim, idx) => (
+                    <li key={idx}>{claim}</li>
+                  ))}
+                </ul>
+              </details>
             )}
-          </ul>
+          </div>
         )}
-        <div className="digest-story-foot">
-          <span>{sourceNames.slice(0, 4).join(" · ")}</span>
-          {url && (external ? (
-            <a href={url} target="_blank" rel="noreferrer">打开来源</a>
-          ) : (
-            <Link to={url}>查看证据</Link>
-          ))}
+
+        {!compact && media.length > 0 && (
+          <details className="digest-media">
+            <summary>
+              图片与视频
+              <span>
+                {images > 0 ? `${images} 张图片` : ""}
+                {images > 0 && videoCount > 0 ? " · " : ""}
+                {videoCount > 0 ? `${videoCount} 个视频` : ""}
+              </span>
+            </summary>
+            <MediaCarousel media={media} compact />
+          </details>
+        )}
+
+        <div className="digest-item-foot">
+          <span className="digest-sources">{sourceLabel || "来源待确认"}</span>
+          {url && (
+            <span className="digest-links">
+              {external ? (
+                <a href={url} target="_blank" rel="noreferrer">
+                  打开来源 ↗
+                </a>
+              ) : (
+                <Link to={url}>查看证据与原文 ↗</Link>
+              )}
+            </span>
+          )}
         </div>
       </div>
     </article>
@@ -251,12 +257,13 @@ const DigestCard = memo(function DigestCard({
 });
 
 export default function Digest() {
-  const [period, setPeriod] = useState<"daily" | "weekly">(initialPeriod);
-  const [date, setDate] = useState(initialDate);
+  const [period, setPeriod] = useState<"daily" | "weekly">(initialPeriodForDate);
+  const [date, setDate] = useState(() => initialDate(initialPeriodForDate()));
   const [domain, setDomain] = useState(initialDomain);
   const [mode, setMode] = useState<ReadingMode>(initialMode);
   const [copyMsg, setCopyMsg] = useState("");
-  const { data, error } = useApi<DigestData>(
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const { data, error, reload } = useApi<DigestData>(
     `/api/digest?period=${period}&date=${date}`,
     60000,
   );
@@ -277,8 +284,11 @@ export default function Digest() {
     params.set("period", period);
     params.set("date", date);
     if (activeDomain) params.set("domain", activeDomain);
+    if (compact) params.set("view", "compact");
     return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
-  }, [period, date, activeDomain]);
+  }, [period, date, activeDomain, compact]);
+  const isToday = isTodayBeijing(date);
+  const isDefaultDate = date === defaultDigestDate(period);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -295,16 +305,36 @@ export default function Digest() {
 
   useEffect(() => {
     if (!copyMsg) return;
-    const timer = window.setTimeout(() => setCopyMsg(""), 2200);
+    const timer = window.setTimeout(() => setCopyMsg(""), 2400);
     return () => window.clearTimeout(timer);
   }, [copyMsg]);
+
+  useEffect(() => {
+    const closeOutside = (event: MouseEvent) => {
+      const menu = menuRef.current;
+      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && menuRef.current?.open) {
+        menuRef.current.open = false;
+        menuRef.current.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("mousedown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOutside);
+      document.removeEventListener("keydown", closeEscape);
+    };
+  }, []);
 
   useEffect(() => {
     const onPop = () => {
       if (window.location.pathname !== "/digest") return;
       const params = new URLSearchParams(window.location.search);
-      setPeriod(params.get("period") === "weekly" ? "weekly" : "daily");
-      setDate(validDate(params.get("date")) || localToday());
+      const nextPeriod = params.get("period") === "weekly" ? "weekly" : "daily";
+      setPeriod(nextPeriod);
+      setDate(validDate(params.get("date")) || defaultDigestDate(nextPeriod));
       setDomain(params.get("domain") || "AI");
       setMode(params.get("view") === "compact" ? "compact" : "full");
     };
@@ -312,17 +342,23 @@ export default function Digest() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  function switchPeriod(next: "daily" | "weekly") {
+    setPeriod(next);
+    setDate(defaultDigestDate(next));
+    setDomain("AI");
+  }
+
   async function copyMarkdown() {
     if (!ready) return;
     const markdown = buildDigestMarkdown(ready, sections, shareLink);
     const ok = await copyToClipboard(markdown);
-    setCopyMsg(ok ? "已复制 Markdown" : "复制失败");
+    setCopyMsg(ok ? "已复制全部领域 Markdown" : "复制失败，请检查浏览器权限");
   }
 
   async function copyLink() {
     if (!ready) return;
     const ok = await copyToClipboard(shareLink);
-    setCopyMsg(ok ? "已复制链接" : "复制失败");
+    setCopyMsg(ok ? "已复制当前链接" : "复制失败，请检查浏览器权限");
   }
 
   async function shareDigest() {
@@ -340,124 +376,165 @@ export default function Digest() {
       }
     }
     const ok = await copyToClipboard(shareLink);
-    setCopyMsg(ok ? "已复制链接" : "分享失败");
+    setCopyMsg(ok ? "已复制当前链接" : "分享失败，请检查浏览器权限");
   }
 
   return (
     <div className="digest-page">
-      <header className="page-head compact single">
+      <header className="digest-masthead">
         <div>
-          <h1>简报</h1>
+          <span className="eyebrow">inews 简报</span>
+          <h1>{period === "weekly" ? "每周简报" : "每日简报"}</h1>
         </div>
-      </header>
-
-      <div className="digest-controls">
-        <div className="page-tabs" role="tablist" aria-label="简报刊期">
+        <div className="segmented" role="tablist" aria-label="简报刊期">
           {PERIODS.map((p) => (
             <button
               key={p.key}
+              type="button"
               role="tab"
               aria-selected={period === p.key}
-              className={period === p.key ? "on" : ""}
-              onClick={() => setPeriod(p.key)}
+              className={period === p.key ? "is-active" : ""}
+              onClick={() => switchPeriod(p.key)}
             >
               {p.label}
             </button>
           ))}
         </div>
-        <div className="digest-date-nav">
+      </header>
+
+      <div className="issue-bar">
+        <div className="issue-date">
+          <h2>{formatIssueDate(date)}</h2>
+          <span className="issue-meta">
+            {period === "daily" ? "Asia/Shanghai 自然日" : "Asia/Shanghai 自然周"}
+            {isToday && period === "daily" && " · 今日简报，持续更新"}
+            {!isDefaultDate && " · 历史刊期"}
+          </span>
+        </div>
+        <div className="issue-controls">
           <button
             type="button"
-            onClick={() => setDate(shiftDate(date, -step))}
+            className="btn-quiet issue-prev"
             aria-label="上一期"
+            onClick={() => setDate(shiftIsoDate(date, -step))}
           >
-            ‹ 上一期
+            ‹ <span className="btn-label">上一期</span>
           </button>
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value || date)}
-            aria-label="简报日期"
-          />
+          <label className="date-field">
+            <span className="sr-only">选择简报日期（YYYY-MM-DD）</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={date}
+              maxLength={10}
+              placeholder="YYYY-MM-DD"
+              aria-label="选择简报日期，格式为年-月-日"
+              onChange={(e) => {
+                const value = e.target.value.trim();
+                if (validDate(value)) setDate(value);
+              }}
+              onBlur={(e) => {
+                if (!validDate(e.target.value.trim())) e.target.value = date;
+              }}
+            />
+          </label>
           <button
             type="button"
-            onClick={() => setDate(shiftDate(date, step))}
+            className="btn-quiet issue-next"
             aria-label="下一期"
+            disabled={date >= beijingDateKey()}
+            onClick={() => setDate(shiftIsoDate(date, step))}
           >
-            下一期 ›
+            <span className="btn-label">下一期</span> ›
           </button>
-          <button type="button" onClick={() => setDate(localToday())}>
-            今天
-          </button>
-        </div>
-        {ready && (
-          <div className="digest-meta-line">
-            <span>{ready.range_label}</span>
-            <span>
-              {fmtCount(ready.story_count)} 条精选 · {fmtCount(ready.eligible_count)} 条候选 ·{" "}
-              {sections.length} 个领域
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div className="digest-toolbar">
-        <div className="digest-view-toggle" role="group" aria-label="阅读模式">
-          <button
-            type="button"
-            className={mode === "full" ? "on" : ""}
-            aria-pressed={mode === "full"}
-            onClick={() => setMode("full")}
-          >
-            完整
-          </button>
-          <button
-            type="button"
-            className={mode === "compact" ? "on" : ""}
-            aria-pressed={mode === "compact"}
-            onClick={() => setMode("compact")}
-          >
-            紧凑
-          </button>
-        </div>
-        <div className="digest-share-actions">
-          <button type="button" className="btn-ghost" onClick={shareDigest} disabled={!ready}>
-            分享
-          </button>
-          <button type="button" className="btn-ghost" onClick={copyMarkdown} disabled={!ready}>
-            复制 Markdown
-          </button>
-          <button type="button" className="btn-ghost" onClick={copyLink} disabled={!ready}>
-            复制链接
-          </button>
-          {copyMsg && <span className="digest-copy-msg" role="status">{copyMsg}</span>}
+          {!isDefaultDate && (
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setDate(defaultDigestDate(period))}
+            >
+              最新一期
+            </button>
+          )}
         </div>
       </div>
 
-      {sections.length > 0 && (
-        <div className="digest-topic-tabs" role="tablist" aria-label="简报领域">
-          {sections.map((section) => {
-            const label = sectionDomain(section);
-            return (
-              <button
-                key={label}
-                type="button"
-                role="tab"
-                aria-selected={activeDomain === label}
-                className={activeDomain === label ? "on" : ""}
-                onClick={() => setDomain(label)}
-              >
-                {label} <em>{fmtCount(section.stories.length)}</em>
-              </button>
-            );
-          })}
-        </div>
+      {ready && (
+        <p className="digest-summary-line">
+          {fmtCount(ready.story_count)} 条事件 · {fmtCount(ready.eligible_count)} 条候选 ·{" "}
+          {sections.length} 个领域
+          {ready.start_date && ready.end_date ? ` · ${ready.start_date} 至 ${ready.end_date}` : ""}
+        </p>
       )}
 
-      {error && <div className="banner error">{error}</div>}
-      {!ready && !error && <Loading label="生成简报" />}
+      <div className="digest-toolbar">
+        {sections.length > 0 && (
+          <div className="topic-tabs" role="tablist" aria-label="简报领域">
+            {sections.map((section) => {
+              const label = sectionDomain(section);
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeDomain === label}
+                  className={activeDomain === label ? "is-active" : ""}
+                  onClick={() => setDomain(label)}
+                >
+                  {label}
+                  <span>{fmtCount(section.stories.length)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="digest-toolbar-right">
+          <div className="segmented segmented-sm" role="group" aria-label="阅读模式">
+            <button
+              type="button"
+              className={mode === "full" ? "is-active" : ""}
+              aria-pressed={mode === "full"}
+              onClick={() => setMode("full")}
+            >
+              完整
+            </button>
+            <button
+              type="button"
+              className={mode === "compact" ? "is-active" : ""}
+              aria-pressed={mode === "compact"}
+              onClick={() => setMode("compact")}
+            >
+              精简
+            </button>
+          </div>
+          <details className="action-menu" ref={menuRef}>
+            <summary>分享与导出</summary>
+            <div className="action-menu-panel">
+              <button type="button" onClick={shareDigest} disabled={!ready}>
+                分享当前简报
+              </button>
+              <button type="button" onClick={copyMarkdown} disabled={!ready}>
+                复制全部领域 Markdown
+              </button>
+              <button type="button" onClick={copyLink} disabled={!ready}>
+                复制当前链接
+              </button>
+            </div>
+          </details>
+          {copyMsg && (
+            <span className="copy-feedback" role="status">
+              {copyMsg}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <ErrorState title="暂时无法生成简报" message="请稍后重试。" onRetry={reload} />
+      )}
+      {!ready && !error && <Loading label="正在生成简报" />}
       {ready && sections.length === 0 && (
-        <Empty title="这个时间范围还没有可汇总的事件" sub="换一个日期或周期。" />
+        <Empty title="这个时间范围还没有可汇总的事件" sub="换一个日期或周期查看。" />
       )}
 
       {ready && visibleSections.length > 0 && (
@@ -468,10 +545,7 @@ export default function Digest() {
               <section key={label} className="digest-section">
                 <div className="digest-section-head">
                   <h2>{label}</h2>
-                  <span>
-                    {fmtCount(section.stories.length)} 条 · 合计重要度{" "}
-                    {Math.round(section.importance ?? 0)}
-                  </span>
+                  <span>{fmtCount(section.stories.length)} 条</span>
                 </div>
                 <div className="digest-list">
                   {section.stories.map((story, index) => (
