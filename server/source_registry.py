@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-REGISTRY_VERSION = "2026-12-20-source-registry-v4"
+REGISTRY_VERSION = "2026-12-21-source-registry-v6"
 DEFAULT_INTERVAL_MIN = 30
 LOW_FREQUENCY_INTERVAL_MIN = 180
 HIGH_FREQUENCY_INTERVAL_MIN = 30
@@ -64,6 +64,7 @@ LOW_FREQUENCY_KEYS = frozenset({
     "youtube_openai", "youtube_deepmind", "youtube_anthropic", "youtube_nvidia",
     "youtube_msr", "youtube_pytorch", "youtube_huggingface",
  "stats_cn", "bair", "ai_snake_oil", "openai_codex", "elevenlabs",
+ "bilibili_chanpinjun",
 })
 
 KIND_CONTENT_TYPES: dict[str, tuple[str, ...]] = {
@@ -81,6 +82,7 @@ KIND_CONTENT_TYPES: dict[str, tuple[str, ...]] = {
     "gemini_changelog": ("release_note",),
     "zcode_changelog": ("release_note",),
     "siliconflow_updates": ("release_note",),
+    "bilibili_user": ("video",),
 }
 
 

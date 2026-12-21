@@ -1077,6 +1077,272 @@ _HF_DERIVATIVE_RE = re.compile(
 )
 
 
+_BILI_MIXIN = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+               27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+               37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+               22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
+
+
+def _bili_wbi_key(img_url: str, sub_url: str) -> str:
+    raw = img_url.rsplit("/", 1)[-1].split(".")[0] + sub_url.rsplit("/", 1)[-1].split(".")[0]
+    return "".join(raw[i] for i in _BILI_MIXIN if i < len(raw))[:32]
+
+
+async def _fetch_bilibili_direct(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    """Fetch recent Bilibili uploads using the signed public WBI arc endpoint."""
+    from urllib.parse import parse_qs
+
+    parsed = urlparse(str(source.get("url") or ""))
+    params_in = parse_qs(parsed.query)
+    mid = str((params_in.get("mid") or params_in.get("host_mid") or [""])[0])
+    if not mid and source.get("home"):
+        m = re.search(r"space\.bilibili\.com/(\d+)", str(source.get("home")))
+        mid = m.group(1) if m else ""
+    if not mid:
+        raise RuntimeError("bilibili source missing mid")
+    ua = config.USER_AGENT
+    base_headers = {
+        "User-Agent": ua,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": f"https://space.bilibili.com/{mid}",
+        "Origin": "https://space.bilibili.com",
+    }
+    spi_resp = await client.get("https://api.bilibili.com/x/frontend/finger/spi", headers=base_headers)
+    spi_resp.raise_for_status()
+    spi = (spi_resp.json().get("data") or {})
+    now_ts = int(time.time())
+    cookie = "; ".join(
+        f"{k}={v}" for k, v in {
+            "buvid3": spi.get("b_3") or "",
+            "buvid4": spi.get("b_4") or "",
+            "b_nut": str(now_ts),
+            "b_lsid": f"{now_ts:08X}-1234-1234-1234-1234567890AB",
+        }.items() if v
+    )
+    headers = {**base_headers, "Cookie": cookie}
+    nav_resp = await client.get("https://api.bilibili.com/x/web-interface/nav", headers=headers)
+    nav_resp.raise_for_status()
+    wbi = ((nav_resp.json().get("data") or {}).get("wbi_img") or {})
+    key = _bili_wbi_key(str(wbi.get("img_url") or ""), str(wbi.get("sub_url") or ""))
+    if len(key) < 32:
+        raise RuntimeError("bilibili wbi key unavailable")
+    limit = int(source.get("max_items") or 30)
+    params: dict[str, Any] = {
+        "mid": mid,
+        "ps": str(max(1, min(limit, 30))),
+        "pn": "1",
+        "order": "pubdate",
+        "platform": "web",
+        "web_location": "1550101",
+        "wts": str(int(time.time())),
+    }
+    params = {k: "".join(ch for ch in str(v) if ch not in "!'()*") for k, v in params.items()}
+    query = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+    params["w_rid"] = hashlib.md5((query + key).encode()).hexdigest()
+    last_error = ""
+    payload: dict[str, Any] = {}
+    for attempt in range(3):
+        resp = await client.get("https://api.bilibili.com/x/space/wbi/arc/search", params=params, headers=headers)
+        if resp.status_code in {412, 429}:
+            last_error = f"HTTP {resp.status_code}"
+            if attempt < 2:
+                await asyncio.sleep(0.8 * (attempt + 1))
+                continue
+            raise RuntimeError(f"bilibili feed {last_error}")
+        resp.raise_for_status()
+        payload = resp.json()
+        code = int(payload.get("code") or 0)
+        if code == 0:
+            break
+        last_error = f"error {code}: {str(payload.get('message') or '')[:120]}"
+        if code not in {-352, -412} or attempt == 2:
+            raise RuntimeError(f"bilibili feed {last_error}")
+        await asyncio.sleep(0.8 * (attempt + 1))
+    vlist = (((payload.get("data") or {}).get("list") or {}).get("vlist") or [])
+    out: list[dict[str, Any]] = []
+    for v in vlist[:limit]:
+        bvid = str(v.get("bvid") or "").strip()
+        title = clean_text(str(v.get("title") or ""), 400)
+        if not bvid or not title:
+            continue
+        desc = clean_text(str(v.get("desc") or v.get("description") or ""), 2000)
+        created = v.get("created")
+        published = ""
+        try:
+            if created:
+                published = datetime.fromtimestamp(int(created), UTC).isoformat(timespec="seconds")
+        except (TypeError, ValueError, OSError):
+            published = ""
+        url = f"https://www.bilibili.com/video/{bvid}"
+        raw = json.dumps(
+            {
+                "bvid": bvid,
+                "aid": v.get("aid"),
+                "cover": v.get("pic"),
+                "duration": v.get("length"),
+                "play": v.get("play"),
+                "comment": v.get("comment"),
+            },
+            ensure_ascii=False,
+        )
+        out.append({
+            "url": url,
+            "raw_url": url,
+            "request_url": url,
+            "original_url": url,
+            "title": title,
+            "excerpt": desc[:2000],
+            "content": desc,
+            "author": "产品君",
+            "published_at": published,
+            "published_at_raw": str(created or ""),
+            "date_precision": "datetime" if published else "",
+            "external_id": bvid,
+            "raw": raw,
+        })
+    return out
+
+
+def _bilibili_rows_from_dynamic(payload: dict[str, Any], source: dict[str, Any]) -> list[dict[str, Any]]:
+    items = ((payload.get("data") or {}).get("items") or [])
+    limit = int(source.get("max_items") or 30)
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if item.get("type") != "DYNAMIC_TYPE_AV":
+            continue
+        modules = item.get("modules") or {}
+        author = modules.get("module_author") or {}
+        dynamic = modules.get("module_dynamic") or {}
+        archive = (dynamic.get("major") or {}).get("archive") or {}
+        bvid = str(archive.get("bvid") or "").strip()
+        title = clean_text(str(archive.get("title") or ""), 400)
+        if not bvid or not title:
+            continue
+        desc = clean_text(
+            str(archive.get("desc") or (dynamic.get("desc") or {}).get("text") or ""),
+            2000,
+        )
+        pub_ts = author.get("pub_ts")
+        published = ""
+        try:
+            if pub_ts:
+                published = datetime.fromtimestamp(int(pub_ts), UTC).isoformat(timespec="seconds")
+        except (TypeError, ValueError, OSError):
+            published = ""
+        url = f"https://www.bilibili.com/video/{bvid}"
+        raw = json.dumps(
+            {
+                "bvid": bvid,
+                "aid": archive.get("aid"),
+                "cover": archive.get("cover"),
+                "pub_time": author.get("pub_time"),
+                "duration": archive.get("duration_text"),
+                "stat": archive.get("stat"),
+            },
+            ensure_ascii=False,
+        )
+        out.append({
+            "url": url,
+            "raw_url": url,
+            "request_url": url,
+            "original_url": url,
+            "title": title,
+            "excerpt": desc[:2000],
+            "content": desc,
+            "author": clean_text(str(author.get("name") or ""), 200) or "产品君",
+            "published_at": published,
+            "published_at_raw": str(pub_ts or ""),
+            "date_precision": "datetime" if published else "",
+            "external_id": bvid,
+            "raw": raw,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _bilibili_bridge_fetch(mid: str) -> dict[str, Any]:
+    """Fallback through the local Kimi WebBridge Chrome session when Bilibili bans direct IPs."""
+    import os
+
+    endpoint = os.getenv("KIMI_WEBBRIDGE_URL", "http://127.0.0.1:10086").rstrip("/") + "/command"
+    session = f"inews-bilibili-{mid}"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(35, connect=3)) as bridge:
+        nav = await bridge.post(endpoint, json={
+            "action": "navigate",
+            "args": {
+                "url": f"https://space.bilibili.com/{mid}/video",
+                "newTab": True,
+                "group_title": "inews 信源抓取",
+            },
+            "session": session,
+        })
+        nav.raise_for_status()
+        nav_payload = nav.json()
+        if not nav_payload.get("ok"):
+            raise RuntimeError(f"webbridge navigate failed: {str(nav_payload.get('error'))[:120]}")
+        await asyncio.sleep(1.0)
+        code = (
+            "(() => fetch('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?host_mid="
+            + mid
+            + "',{credentials:'include'}).then(r=>r.text()).catch(e=>'ERR '+e))()"
+        )
+        try:
+            ev = await bridge.post(endpoint, json={
+                "action": "evaluate",
+                "args": {"code": code},
+                "session": session,
+            })
+            ev.raise_for_status()
+            ev_payload = ev.json()
+            if not ev_payload.get("ok"):
+                raise RuntimeError(f"webbridge evaluate failed: {str(ev_payload.get('error'))[:120]}")
+            value = (ev_payload.get("data") or {}).get("value")
+            if isinstance(value, str):
+                if value.startswith("ERR "):
+                    raise RuntimeError(value[:160])
+                value = json.loads(value)
+            if not isinstance(value, dict):
+                raise RuntimeError("webbridge returned non-object payload")
+            if int(value.get("code") or 0) != 0:
+                raise RuntimeError(f"bilibili bridge error {value.get('code')}: {value.get('message')}")
+            return value
+        finally:
+            try:
+                await bridge.post(endpoint, json={
+                    "action": "close_session",
+                    "args": {"mode": "explicit"},
+                    "session": session,
+                })
+            except Exception:
+                pass
+
+
+async def fetch_bilibili_user(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
+    """Fetch Bilibili videos; use direct signed API, fall back to local WebBridge Chrome."""
+    try:
+        return await _fetch_bilibili_direct(client, source)
+    except Exception as exc:
+        from urllib.parse import parse_qs
+
+        parsed = urlparse(str(source.get("url") or ""))
+        params_in = parse_qs(parsed.query)
+        mid = str((params_in.get("mid") or params_in.get("host_mid") or [""])[0])
+        if not mid and source.get("home"):
+            m = re.search(r"space\.bilibili\.com/(\d+)", str(source.get("home")))
+            mid = m.group(1) if m else ""
+        if not mid:
+            raise
+        try:
+            payload = await _bilibili_bridge_fetch(mid)
+            rows = _bilibili_rows_from_dynamic(payload, source)
+            if rows:
+                return rows
+        except Exception as bridge_exc:
+            raise RuntimeError(f"{exc}; webbridge fallback failed: {bridge_exc}") from None
+        raise
+
+
 async def fetch_hf_models(client: httpx.AsyncClient, source: dict[str, Any]) -> list[dict[str, Any]]:
     data = await _fetch_json_list(client, source)
     limit = int(source.get("max_items") or 12)
@@ -1458,6 +1724,8 @@ async def ingest_all(due_only: bool = True, force_all: bool = False) -> dict[str
                                 return await fetch_hf_daily_papers(client, source)
                             if kind == "hf_models":
                                 return await fetch_hf_models(client, source)
+                            if kind == "bilibili_user":
+                                return await fetch_bilibili_user(client, source)
                             return []
 
                         rows = await fetch_with_mode(source, fetch)

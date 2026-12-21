@@ -6,6 +6,7 @@ import { fmtTimeOnly, money } from "./ui";
 const Overview = lazy(() => import("./pages/Overview"));
 const Feed = lazy(() => import("./pages/Feed"));
 const Digest = lazy(() => import("./pages/Digest"));
+const Search = lazy(() => import("./pages/Search"));
 const Agent = lazy(() => import("./pages/Agent"));
 const Story = lazy(() => import("./pages/Story"));
 const Keywords = lazy(() => import("./pages/Keywords"));
@@ -15,6 +16,7 @@ const Cost = lazy(() => import("./pages/Cost"));
 
 const KNOWN_PAGES: Record<string, true> = {
   overview: true,
+  search: true,
   feed: true,
   digest: true,
   agent: true,
@@ -35,6 +37,7 @@ const NAV_GROUPS: {
       { to: "/", label: "总览", key: "overview" },
       { to: "/feed", label: "信息流", key: "feed" },
       { to: "/digest", label: "简报", key: "digest" },
+      { to: "/search", label: "搜索", key: "search" },
     ],
   },
   {
@@ -56,6 +59,7 @@ const NAV_GROUPS: {
 
 const PAGE_TITLES: Record<string, string> = {
   overview: "总览",
+  search: "搜索",
   feed: "信息流",
   digest: "简报",
   keywords: "关键词",
@@ -139,6 +143,8 @@ function NavIcon({ name }: { name: string }) {
       return <svg {...common}><path d="M4 6h16M4 12h16M4 18h11" /><circle cx="20" cy="18" r="1.5" /></svg>;
     case "digest":
       return <svg {...common}><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2V4Z" /><path d="M8 8h7M8 12h7M8 16h4" /></svg>;
+    case "search":
+      return <svg {...common}><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>;
     case "keywords":
       return <svg {...common}><circle cx="6" cy="12" r="2.2" /><circle cx="18" cy="6" r="2.2" /><circle cx="18" cy="18" r="2.2" /><path d="M8.1 11.2 15.9 7M8.1 12.8l7.8 4.2" /></svg>;
     case "vectors":
@@ -299,6 +305,9 @@ export default function App() {
             <span className="brand-tag">多源新闻 · 证据核查</span>
           </Link>
           <div className="mobile-actions">
+            <Link to="/search" className="icon-btn mobile-search-btn" aria-label="搜索新闻" title="搜索">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+            </Link>
             <ThemeToggle
               theme={theme}
               onToggle={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -351,6 +360,7 @@ export default function App() {
             {page === "overview" && <Overview boot={b} />}
             {page === "feed" && <Feed boot={b} />}
             {page === "digest" && <Digest />}
+            {page === "search" && <Search />}
             {page === "agent" && <Agent />}
             {page === "story" && <Story id={Number(path.split("/")[2] || 0)} />}
             {page === "keywords" && <Keywords />}

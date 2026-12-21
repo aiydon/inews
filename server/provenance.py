@@ -88,6 +88,7 @@ SOURCE_PUBLISHER: dict[str, str] = {
  "ai_snake_oil": "aisnakeoil",
  "openai_codex": "openai",
  "elevenlabs": "elevenlabs",
+ "bilibili_chanpinjun": "chanpinjun",
 }
 
 DOMAIN_PUBLISHER: list[tuple[str, str]] = [

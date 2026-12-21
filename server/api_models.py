@@ -100,3 +100,19 @@ class VectorMapResponse(BaseModel):
     points: list[dict[str, Any]] = Field(default_factory=list)
     clusters: list[dict[str, Any]] = Field(default_factory=list)
     domains: list[Any] = Field(default_factory=list)
+
+
+class SearchResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    query: str = ""
+    terms: list[str] = Field(default_factory=list)
+    stories: list[dict[str, Any]] = Field(default_factory=list)
+    story_count: int = 0
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    item_count: int = 0
+    claims: list[dict[str, Any]] = Field(default_factory=list)
+    claim_count: int = 0
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    source_count: int = 0
+    took_ms: float = 0.0
+    snapshot_version: str = ""

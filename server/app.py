@@ -31,6 +31,7 @@ from . import (
     wordcloud,
 )
 from . import media as media_mod
+from . import search as search_mod
 
 log = logging.getLogger("inews.api")
 app = FastAPI(
@@ -633,6 +634,24 @@ def agent_prompt_view(request: Request) -> PlainTextResponse:
     return PlainTextResponse(
         agent_prompt.build_agent_prompt(origin), media_type="text/plain; charset=utf-8"
     )
+
+
+@app.get("/api/search", response_model=api_models.SearchResponse)
+def search_view(
+    q: str = Query("", max_length=120),
+    limit: int = Query(20, ge=1, le=50),
+) -> dict[str, Any]:
+    conn = db.connect()
+    try:
+        result = search_mod.search_all(conn, q, limit=limit)
+        raw_stories = result.pop("stories", [])
+        stories = [_story(r) for r in raw_stories]
+        media_mod.attach_media_summaries(conn, stories)
+        result["stories"] = stories
+        result["snapshot_version"] = db.snapshot_version(conn)
+        return result
+    finally:
+        conn.close()
 
 
 @app.get("/api/agent/meta", response_model=api_models.AgentMetaResponse)

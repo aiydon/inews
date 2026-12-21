@@ -11,26 +11,27 @@ def build_agent_prompt(origin: str) -> str:
 
 Base URL: `{base}`
 
-1. `GET /api/feed` 统一信息流。参数 `status category keyword country q window sort min_importance min_confidence limit offset`。返回事件和热榜条目，字段含 `kind title summary category status confidence importance published_at url source_names`。事件条目及其嵌套 `story` 带媒体摘要字段 `media_count`、`video_count`、`cover_url`、`cover_kind`，不含完整 `media`；热榜条目也带这四个字段，值为 0 或空字符串。
-2. `GET /api/stories/事件编号` 事件详情。返回声明、证据引文（含原文/渠道/出版机构/独立支持标记）、聚合来源 `source_items`、`member_ids`/`merged_story_ids`、`verification_reason`、`evaluated_status`、`verification_review_required`、`snapshot_version`、仓库核查和完整本地媒体列表 `media`（最多 24 项）。`source_items` 区分 `url`/`raw_url` 可点击渠道链接、`canonical_url` 页面地址、`original_url` 原文地址、`aggregate_url` 聚合页和 `publisher_key`。媒体项含 `source_item_id`、`source_url`、`source_channel_url`、`source_original_url`。
-3. `GET /api/digest` 每日或每周简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。`date` 省略时按 Asia/Shanghai 取前一自然日（周报取当前周），不再按条数截断：返回完整主题 `sections`，主题内按 `rank_score`（重要度 + 来源权重 + 机构/来源多样性 + GitHub/Hugging Face 优先位）排序，每条包含 `claims`、来源、关键词和完整本地 `media`。AI 分组只保留核心 AI 相关性事件。下游日报可优先使用候选池做分页选题。
-4. `GET /api/digest/candidates` 完整选题候选池。参数 `date topic status sort limit offset mode relevance view light publisher subject product`。`date` 按 Asia/Shanghai 自然日，省略时默认昨天；`status` 默认 `verified,mostly`；`sort` 默认 `importance`，可选 `diverse`；`mode` 默认 `published`，可选 `date_review`；`topic=AI` 时 `relevance` 默认 `core`，可选 `edge` 或 `all` 查看边缘/全部 AI 领域事件；`view=list` 或 `light=1` 只返回标题、短摘要、核心依据、状态、日期、原文和媒体计数。顶层返回 `snapshot_version`/`data_version`、日期窗口、总数、页码、`has_more` 和分阶段 `stats`。每条包含 `id`、`title`、`summary`、`category`、`topic`、`relevance`、`status`、`evaluated_status`、`confidence`、`importance`、`published_at`、`date_basis`、`date_status`、`source_count`、`independent_source_count`、`source_items`、`claims`、`claim_state`、`subject_org_key`/`supplier_key`/`product_key`/`publisher_key`、`related_ids`/`conflict_ids`/`member_ids`、媒体摘要和详情入口。`date_source`、`date_reliable`、`url`、`primary_url`、`source_names`、`source_items`、`claims`、`item_ids`、`related_ids`、`media_count`、`video_count`、`cover_url`、`cover_kind`。完整媒体仍需调用事件详情。`stats` 包含 `units`、`filter_order`、`raw_items_window`、`events_before_dedupe`、`events_after_dedupe`、`dedupe_before`、`dedupe_after`、`status_counts_pool`、`status_counts_filtered`、`date_review`、`hot_items_window`、`hot_topic_count`、`top12_max_org_share` 和 `query_ms`。
-5. 日期待查使用候选接口 `GET /api/digest/candidates?mode=date_review&date=YYYY-MM-DD`；按首次发现时间分日，只返回没有可信发布日期的事件，`date_status` 为 `missing`、`updated_only` 或 `fallback`，原始日期字段保留在 `source_items`。
-6. `GET /api/wordcloud` 近期热词。参数 `hours=1|6|24|168`。
-7. `GET /api/keyword-graph` 关键词图谱。返回根主题、派生词、共现关系和联想词。
-8. `GET /api/sources` 信源列表。返回注册状态、出版机构、渠道角色、证据范围、主题、健康/内容/增量/领域/资源五维评分、质量总分、当前与建议权重、最近成功时间、错误、30 日条目数、可用媒体数等。注册状态为 `active|observe|paused|retired`。
-9. `GET /api/bootstrap` 总览。返回最新事件、统计、关键词、信源、运行状态和预算。事件列表只含媒体摘要字段，不含完整 `media`。
-10. `GET /api/cost` 成本。返回累计花费、今日成本、近 20 轮平均成本、每个已核实/基本可信事件平均成本、预算上限与状态、用途、每日趋势和最近循环。
-11. 热榜数据通过 `GET /api/feed`（`sort=recent` 或 `category=热榜`）和 `GET /api/bootstrap` 获取，不再单独暴露冗余热榜接口。
-12. `GET /api/world` 全球信源分布。事件条目只含媒体摘要字段，不含完整 `media`。
-13. `GET /api/audit?kind=evidence|sources&days=14` 只读审计：`kind=evidence` 返回历史 verified 独立来源复核清单；`kind=sources` 返回信源 AI 核心相关性统计。不修改数据。
-14. `GET /api/vectors/status` 本地语义向量索引状态（已索引/待索引、领域数、聚类数、模型和维度）。
-15. `GET /api/vectors/map?domain=&limit=800` 返回主题地图点和聚类：`points[{{id,title,domain,cluster_id,cluster_label,x,y,url}}]`、`clusters[]`、`domains[]`。适合聚类浏览和可视化。
-16. `GET /api/vectors/related/{{story_id}}?limit=10&same_domain=false` 返回语义相关文章，分数已做跨领域惩罚；`same_domain=true` 只看同一领域。
-17. `GET /api/vectors/search?q=...&domain=&limit=10` 对本地事件向量做语义检索，返回 `query_domain` 和带分数的 `hits`。
-18. `GET /api/health` 服务状态，包含预算、本地媒体统计和向量索引统计。
-19. `GET /api/agent/prompt` 返回本提示词；`GET /api/agent/meta` 返回 `base_url`、`contract_version`、`docs_url`、`openapi_url` 和可复制示例；`GET /docs`、`GET /openapi.json` 提供在线契约。
-20. `GET /api/stories/batch?ids=1,2,3&view=list|full` 批量读取事件，最多 20 个；`view=list` 只返回轻量摘要和媒体计数，不返回完整 claims/media。
+1. `GET /api/search?q=关键词&limit=20` 全站检索,返回命中的事件 `stories`、原始报道 `items`、核查声明 `claims` 与信源 `sources` 及各自总数;多个词用空格分隔,至少匹配大部分词,按匹配词数、命中短语、核实状态与时间排序。适合先定位事件再读取详情或简报。
+2. `GET /api/feed` 统一信息流。参数 `status category keyword country q window sort min_importance min_confidence limit offset`。返回事件和热榜条目，字段含 `kind title summary category status confidence importance published_at url source_names`。事件条目及其嵌套 `story` 带媒体摘要字段 `media_count`、`video_count`、`cover_url`、`cover_kind`，不含完整 `media`；热榜条目也带这四个字段，值为 0 或空字符串。
+3. `GET /api/stories/事件编号` 事件详情。返回声明、证据引文（含原文/渠道/出版机构/独立支持标记）、聚合来源 `source_items`、`member_ids`/`merged_story_ids`、`verification_reason`、`evaluated_status`、`verification_review_required`、`snapshot_version`、仓库核查和完整本地媒体列表 `media`（最多 24 项）。`source_items` 区分 `url`/`raw_url` 可点击渠道链接、`canonical_url` 页面地址、`original_url` 原文地址、`aggregate_url` 聚合页和 `publisher_key`。媒体项含 `source_item_id`、`source_url`、`source_channel_url`、`source_original_url`。
+4. `GET /api/digest` 每日或每周简报。参数 `period=daily|weekly` 和 `date=YYYY-MM-DD`。`date` 省略时按 Asia/Shanghai 取前一自然日（周报取当前周），不再按条数截断：返回完整主题 `sections`，主题内按 `rank_score`（重要度 + 来源权重 + 机构/来源多样性 + GitHub/Hugging Face 优先位）排序，每条包含 `claims`、来源、关键词和完整本地 `media`。AI 分组只保留核心 AI 相关性事件。下游日报可优先使用候选池做分页选题。
+5. `GET /api/digest/candidates` 完整选题候选池。参数 `date topic status sort limit offset mode relevance view light publisher subject product`。`date` 按 Asia/Shanghai 自然日，省略时默认昨天；`status` 默认 `verified,mostly`；`sort` 默认 `importance`，可选 `diverse`；`mode` 默认 `published`，可选 `date_review`；`topic=AI` 时 `relevance` 默认 `core`，可选 `edge` 或 `all` 查看边缘/全部 AI 领域事件；`view=list` 或 `light=1` 只返回标题、短摘要、核心依据、状态、日期、原文和媒体计数。顶层返回 `snapshot_version`/`data_version`、日期窗口、总数、页码、`has_more` 和分阶段 `stats`。每条包含 `id`、`title`、`summary`、`category`、`topic`、`relevance`、`status`、`evaluated_status`、`confidence`、`importance`、`published_at`、`date_basis`、`date_status`、`source_count`、`independent_source_count`、`source_items`、`claims`、`claim_state`、`subject_org_key`/`supplier_key`/`product_key`/`publisher_key`、`related_ids`/`conflict_ids`/`member_ids`、媒体摘要和详情入口。`date_source`、`date_reliable`、`url`、`primary_url`、`source_names`、`source_items`、`claims`、`item_ids`、`related_ids`、`media_count`、`video_count`、`cover_url`、`cover_kind`。完整媒体仍需调用事件详情。`stats` 包含 `units`、`filter_order`、`raw_items_window`、`events_before_dedupe`、`events_after_dedupe`、`dedupe_before`、`dedupe_after`、`status_counts_pool`、`status_counts_filtered`、`date_review`、`hot_items_window`、`hot_topic_count`、`top12_max_org_share` 和 `query_ms`。
+6. 日期待查使用候选接口 `GET /api/digest/candidates?mode=date_review&date=YYYY-MM-DD`；按首次发现时间分日，只返回没有可信发布日期的事件，`date_status` 为 `missing`、`updated_only` 或 `fallback`，原始日期字段保留在 `source_items`。
+7. `GET /api/wordcloud` 近期热词。参数 `hours=1|6|24|168`。
+8. `GET /api/keyword-graph` 关键词图谱。返回根主题、派生词、共现关系和联想词。
+9. `GET /api/sources` 信源列表。返回注册状态、出版机构、渠道角色、证据范围、主题、健康/内容/增量/领域/资源五维评分、质量总分、当前与建议权重、最近成功时间、错误、30 日条目数、可用媒体数等。注册状态为 `active|observe|paused|retired`。
+10. `GET /api/bootstrap` 总览。返回最新事件、统计、关键词、信源、运行状态和预算。事件列表只含媒体摘要字段，不含完整 `media`。
+11. `GET /api/cost` 成本。返回累计花费、今日成本、近 20 轮平均成本、每个已核实/基本可信事件平均成本、预算上限与状态、用途、每日趋势和最近循环。
+12. 热榜数据通过 `GET /api/feed`（`sort=recent` 或 `category=热榜`）和 `GET /api/bootstrap` 获取，不再单独暴露冗余热榜接口。
+13. `GET /api/world` 全球信源分布。事件条目只含媒体摘要字段，不含完整 `media`。
+14. `GET /api/audit?kind=evidence|sources&days=14` 只读审计：`kind=evidence` 返回历史 verified 独立来源复核清单；`kind=sources` 返回信源 AI 核心相关性统计。不修改数据。
+15. `GET /api/vectors/status` 本地语义向量索引状态（已索引/待索引、领域数、聚类数、模型和维度）。
+16. `GET /api/vectors/map?domain=&limit=800` 返回主题地图点和聚类：`points[{{id,title,domain,cluster_id,cluster_label,x,y,url}}]`、`clusters[]`、`domains[]`。适合聚类浏览和可视化。
+17. `GET /api/vectors/related/{{story_id}}?limit=10&same_domain=false` 返回语义相关文章，分数已做跨领域惩罚；`same_domain=true` 只看同一领域。
+18. `GET /api/vectors/search?q=...&domain=&limit=10` 对本地事件向量做语义检索，返回 `query_domain` 和带分数的 `hits`。
+19. `GET /api/health` 服务状态，包含预算、本地媒体统计和向量索引统计。
+20. `GET /api/agent/prompt` 返回本提示词；`GET /api/agent/meta` 返回 `base_url`、`contract_version`、`docs_url`、`openapi_url` 和可复制示例；`GET /docs`、`GET /openapi.json` 提供在线契约。
+21. `GET /api/stories/batch?ids=1,2,3&view=list|full` 批量读取事件，最多 20 个；`view=list` 只返回轻量摘要和媒体计数，不返回完整 claims/media。
 
 ## 媒体字段与质量
 

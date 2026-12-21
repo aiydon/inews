@@ -20,6 +20,74 @@ export type StoryMediaSummary = {
   cover_kind?: string;
 };
 
+export type SearchItem = {
+  id: number;
+  story_id: number | null;
+  source_key: string;
+  source_name?: string;
+  publisher?: string;
+  publisher_key?: string;
+  title: string;
+  excerpt?: string;
+  url?: string;
+  original_url?: string;
+  published_at?: string;
+  fetched_at?: string;
+  date_status?: string;
+  story_title?: string;
+  story_title_zh?: string;
+  story_status?: string;
+};
+
+export type SearchClaim = {
+  id: number;
+  story_id: number;
+  text: string;
+  status: string;
+  importance: number;
+  confidence: number;
+  independent_support_count?: number;
+  contradiction_count?: number;
+  story_title?: string;
+  story_title_zh?: string;
+  story_status?: string;
+};
+
+export type SearchSource = {
+  key: string;
+  name: string;
+  kind?: string;
+  url?: string;
+  home?: string;
+  lang?: string;
+  country?: string;
+  topic?: string;
+  publisher?: string;
+  publisher_key?: string;
+  channel_role?: string;
+  last_status?: string;
+  last_success_at?: string;
+  weight?: number;
+  item_count?: number;
+  status?: string;
+  review_reason?: string;
+};
+
+export type SearchResponse = {
+  query: string;
+  terms: string[];
+  stories: Story[];
+  story_count: number;
+  items: SearchItem[];
+  item_count: number;
+  claims: SearchClaim[];
+  claim_count: number;
+  sources: SearchSource[];
+  source_count: number;
+  took_ms: number;
+  snapshot_version?: string;
+};
+
 export type Story = {
   id: number;
   title: string;
