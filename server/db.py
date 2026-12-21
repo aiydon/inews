@@ -1337,15 +1337,6 @@ SEED_SOURCES: list[dict[str, Any]] = [
     "lang": "en", "is_primary": 1, "weight": 0.76, "topic": "AI", "max_items": 20,
     "proxy_mode": "direct",
   },
-  {
-    "key": "bilibili_chanpinjun", "name": "产品君 · 哔哩哔哩", "kind": "bilibili_user",
-    "url": "https://api.bilibili.com/x/space/wbi/arc/search?mid=1845434732&ps=30&pn=1&order=pubdate",
-    "home": "https://space.bilibili.com/1845434732", "lang": "zh", "is_primary": 0,
-    "weight": 0.65, "topic": "AI", "max_items": 30, "proxy_mode": "direct",
-    "channel_role": "community", "evidence_scope": "discovery_only",
-    "review_reason": "用户指定中文 AI 周报视频信源;作为发现与线索来源,不单独作为独立核实证据",
-    "reviewed_at": "2026-12-21",
-  },
 ]
 
 # Country centroid markers are maintained in server/geo.py.
@@ -1392,12 +1383,12 @@ SOURCE_COUNTRY = {
     "itmedia_aiplus": "JP", "etnews_ai": "KR", "economictimes_tech": "IN",
     "sciam": "US", "stats_cn": "CN", "nasa": "US", "bair": "US",
     "ai_snake_oil": "US", "openai_codex": "US", "elevenlabs": "US",
- "bilibili_chanpinjun": "CN",
 }
 
 
 RETIRED_SOURCE_KEYS = (
     "phys_ai", "npr_business", "npr_culture", "npr_politics", "variety", "youtube_meta_ai",
+    "bilibili_chanpinjun",
 )
 
 
@@ -1407,6 +1398,7 @@ def _purge_retired_sources(conn: sqlite3.Connection) -> None:
     removed = conn.execute(
         f"SELECT id, story_id FROM items WHERE source_key IN ({marks})", RETIRED_SOURCE_KEYS
     ).fetchall()
+    conn.execute(f"DELETE FROM source_runs WHERE source_key IN ({marks})", RETIRED_SOURCE_KEYS)
     conn.execute(f"DELETE FROM sources WHERE key IN ({marks})", RETIRED_SOURCE_KEYS)
     if not removed:
         return
@@ -1688,7 +1680,7 @@ def seed(conn: sqlite3.Connection) -> None:
         ("xinhua_politics",), ("xinhua_economy",), ("xinhua_culture",),
         ("xinhua_tech",), ("zhipu_research",),
     ])
-    if meta_get(conn, "retired_sources_purged_2026_12_20", "") != "1":
+    if meta_get(conn, "retired_sources_purged_2026_12_21", "") != "1":
         _purge_retired_sources(conn)
         meta_set(conn, "retired_sources_purged_2026_12_20", "1")
     registry_changed = meta_get(conn, "source_registry_version", "") != source_registry.REGISTRY_VERSION

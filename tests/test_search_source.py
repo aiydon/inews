@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 from fastapi.testclient import TestClient
 
-from server import config, db, ingest, search
+from server import config, db
 from server.app import app
 
 
@@ -85,76 +83,11 @@ def test_search_endpoint_multi_term_and_scopes(fresh_db):
         assert client.get("/api/search", params={"q": "!!!", "limit": 2}).status_code == 200
 
 
-def test_search_finds_seeded_source(fresh_db):
+def test_retired_bilibili_source_not_seeded(fresh_db):
     conn = db.connect()
     try:
         row = conn.execute("SELECT * FROM sources WHERE key='bilibili_chanpinjun'").fetchone()
-        assert row is not None
-        assert row["name"] == "产品君 · 哔哩哔哩"
-        assert row["kind"] == "bilibili_user"
-        assert row["channel_role"] == "community"
-        assert row["evidence_scope"] == "discovery_only"
-        result = search.search_all(conn, "产品君", limit=5)
-        assert result["source_count"] == 1
-        assert result["sources"][0]["key"] == "bilibili_chanpinjun"
+        assert row is None
+        assert conn.execute("SELECT COUNT(*) FROM sources WHERE key='openai'").fetchone()[0] == 1
     finally:
         conn.close()
-
-
-class _Resp:
-    def __init__(self, payload, status=200):
-        self._payload = payload
-        self.status_code = status
-
-    def raise_for_status(self):
-        return None
-
-    def json(self):
-        return self._payload
-
-
-class _Client:
-    def __init__(self):
-        self.calls: list[str] = []
-
-    async def get(self, url, **kwargs):
-        self.calls.append(url)
-        if "frontend/finger/spi" in url:
-            return _Resp({"code": 0, "data": {"b_3": "buvid3-test", "b_4": "buvid4-test"}})
-        if "web-interface/nav" in url:
-            return _Resp({"code": -101, "data": {"wbi_img": {
-                "img_url": "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
-                "sub_url": "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
-            }}})
-        if "space/wbi/arc/search" in url:
-            assert kwargs["params"]["mid"] == "1845434732"
-            assert kwargs["params"]["w_rid"]
-            return _Resp({"code": 0, "data": {"list": {"vlist": [{
-                "bvid": "BV1TQUszsEVF",
-                "aid": "117819224097109",
-                "title": "盘点一周AI大事(12月20日)｜GPT6.3疯狂出圈",
-                "description": "Muse Glimmer 1.5 开源\nGPT-6.3 Astra 发布",
-                "pic": "https://i0.hdslb.com/cover.jpg",
-                "created": 1797779187,
-            }]}}})
-        raise AssertionError(url)
-
-
-def test_bilibili_user_fetch_parses_video_items():
-    source = {
-        "key": "bilibili_chanpinjun",
-        "url": "https://api.bilibili.com/x/space/wbi/arc/search?mid=1845434732&ps=30&pn=1&order=pubdate",
-        "home": "https://space.bilibili.com/1845434732",
-        "max_items": 10,
-    }
-    client = _Client()
-    rows = asyncio.run(ingest.fetch_bilibili_user(client, source))
-    assert len(rows) == 1
-    row = rows[0]
-    assert row["url"] == "https://www.bilibili.com/video/BV1TQUszsEVF"
-    assert row["external_id"] == "BV1TQUszsEVF"
-    assert "Muse Glimmer 1.5" in row["excerpt"]
-    assert row["published_at"] == "2026-12-20T15:06:27+00:00"
-    assert row["author"] == "产品君"
-    assert any("frontend/finger/spi" in u for u in client.calls)
-    assert any("space/wbi/arc/search" in u for u in client.calls)
