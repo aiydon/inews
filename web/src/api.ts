@@ -513,6 +513,8 @@ export type DigestStory = {
   importance: number;
   source_count: number;
   published_at: string;
+  tracked_at?: string;
+  original_published_at?: string;
   url: string;
   primary_url: string;
   source_names: string[];
@@ -530,6 +532,7 @@ export type DigestStory = {
 export type DigestSection = {
   topic: string;
   domain?: string;
+  kind?: string;
   stories: DigestStory[];
   importance: number;
 };

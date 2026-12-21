@@ -16,6 +16,7 @@ PERIODS = {
     "weekly": ("每周", 24 * 7),
 }
 DOMAIN_ORDER = ("AI", "科技", "财经", "政治", "社会", "文化", "研究进展")
+RESEARCH_DOMAIN = "研究进展"
 TZ = ZoneInfo("Asia/Shanghai")
 AI_CATEGORIES = {"模型发布", "产品应用", "硬件算力", "开源项目"}
 FINANCE_CATEGORIES = {"财经", "经济", "公司商业"}
@@ -523,18 +524,25 @@ def build_digest(
                     {queries.source_names_sql("s")} AS source_names,
                     {queries.publisher_names_sql("s")} AS publisher_names,
                     {queries.source_keys_sql("s")} AS source_keys,
-                    {queries.primary_source_sql("s")} AS primary_source_key
+                    {queries.primary_source_sql("s")} AS primary_source_key,
+                    rt.tracked_at AS tracked_at
                 FROM stories s
-                WHERE s.first_seen>=? AND s.first_seen<?
-                  AND EXISTS (
-                    SELECT 1 FROM items i
-                    WHERE i.story_id=s.id AND i.source_key IN ({marks})
-                  )
-                ORDER BY CASE s.status
+                JOIN (
+                    SELECT i.story_id,
+                           MIN(COALESCE(NULLIF(i.fetched_at,''), '')) AS tracked_at
+                    FROM items i
+                    WHERE i.story_id IS NOT NULL
+                      AND i.source_key IN ({marks})
+                    GROUP BY i.story_id
+                ) rt ON rt.story_id=s.id
+                WHERE rt.tracked_at>=? AND rt.tracked_at<?
+                  AND rt.tracked_at!=''
+                ORDER BY rt.tracked_at DESC,
+                    CASE s.status
                     WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
                     WHEN 'disputed' THEN 2 ELSE 3 END,
-                    importance DESC, s.first_seen DESC""",
-                (start_iso, end_iso, *research_source_types.keys()),
+                    importance DESC, s.id DESC""",
+                (*research_source_types.keys(), start_iso, end_iso),
             ).fetchall()
         seen_ids = {int(item["id"]) for item in selected if isinstance(item.get("id"), int)}
         research_ids: set[int] = set()
@@ -566,8 +574,8 @@ def build_digest(
                 "id": sid,
                 "title": title,
                 "summary": summary,
-                "topic": "研究进展",
-                "domain": "研究进展",
+                "topic": RESEARCH_DOMAIN,
+                "domain": RESEARCH_DOMAIN,
                 "category": str(r["category"] or ""),
                 "status": r["status"],
                 "verification_kind": str(r["verification_kind"] or ""),
@@ -577,7 +585,9 @@ def build_digest(
                 "rank_score": round(float(r["importance"] or 0), 2),
                 "primary_source_weight": 0.7,
                 "source_count": r["source_count"],
-                "published_at": r["first_published_at"] or r["first_seen"],
+                "published_at": r["tracked_at"],
+                "tracked_at": r["tracked_at"],
+                "original_published_at": r["first_published_at"] or r["first_seen"],
                 "url": f"/story/{sid}",
                 "primary_url": r["primary_url"] or "",
                 "source_names": source_names,
@@ -653,6 +663,7 @@ def build_digest(
         {
             "topic": topic,
             "domain": topic,
+            "kind": "research" if topic == RESEARCH_DOMAIN else "topic",
             "stories": stories,
             "importance": round(sum(float(s["importance"]) for s in stories), 1),
         }

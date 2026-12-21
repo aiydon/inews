@@ -115,9 +115,19 @@ def test_digest_kaoyan_story_goes_to_society_and_research_keeps_all_statuses(fre
     assert kaoyan in by_domain.get("社会", set())
     assert kaoyan not in by_domain.get("科技", set())
     assert research in by_domain.get("研究进展", set())
-    research_row = next(x for s in data["sections"] if s["domain"] == "研究进展" for x in s["stories"] if x["id"] == research)
+    research_section = next(s for s in data["sections"] if s["domain"] == "研究进展")
+    research_row = next(x for x in research_section["stories"] if x["id"] == research)
+    assert research_section["kind"] == "research"
     assert "project" in research_row["research_types"]
+    assert research_row["tracked_at"].startswith("2026-12-20T05:00")
     assert source_registry.research_types_for_source({"kind": "rss", "channel_role": "preprint", "content_types": "article"}) == ("paper",)
+    # Tracked date is fixed to first ingestion: the same item never repeats in a later brief.
+    later = digest.build_digest("daily", "2026-12-21")
+    later_ids = {x["id"] for s in later["sections"] for x in s["stories"]}
+    assert research not in later_ids
+    earlier = digest.build_digest("daily", "2026-12-19")
+    earlier_ids = {x["id"] for s in earlier["sections"] for x in s["stories"]}
+    assert research not in earlier_ids
 
 
 def test_agent_meta_examples_use_current_data(fresh_db):

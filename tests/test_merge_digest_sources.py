@@ -131,13 +131,16 @@ def test_digest_includes_research_progress_section(fresh_db):
     data = digest.build_digest("daily", "2026-12-21")
     section_found = next((s for s in data["sections"] if s["domain"] == "研究进展"), None)
     assert section_found is not None
+    assert section_found["kind"] == "research"
     by_id = {s["id"]: s for s in section_found["stories"]}
     assert github_id in by_id
     assert hf_id in by_id
-    # The research collection keeps all statuses and leaves filtering to the frontend.
+    # The research collection keeps all statuses and records tracked time.
     assert untrusted in by_id
     assert "project" in by_id[github_id]["research_types"]
     assert "paper" in by_id[hf_id]["research_types"]
+    assert by_id[github_id]["tracked_at"].startswith("2026-12-21")
+    assert by_id[github_id]["published_at"] == by_id[github_id]["tracked_at"]
 
 
 def test_github_spam_filter_and_youtube_retirement(fresh_db):

@@ -23,19 +23,11 @@ import {
 } from "../ui";
 
 const RESEARCH_DOMAIN = "研究进展";
-const RESEARCH_STATUSES = [
-  { key: "all", label: "全部" },
-  { key: "verified", label: "已核实" },
-  { key: "mostly", label: "基本可信" },
-  { key: "disputed", label: "存在冲突" },
-  { key: "unverified", label: "证据不足" },
-];
-const RESEARCH_TYPES = [
-  { key: "all", label: "全部" },
-  { key: "paper", label: "论文" },
-  { key: "project", label: "项目" },
-  { key: "model", label: "模型" },
-];
+const RESEARCH_TYPE_LABEL: Record<string, string> = {
+  paper: "论文",
+  project: "项目",
+  model: "模型",
+};
 
 const PERIODS = [
   { key: "daily" as const, label: "每日" },
@@ -265,16 +257,72 @@ const DigestCard = memo(function DigestCard({
     </article>
   );
 });
+const ResearchItem = memo(function ResearchItem({
+  story,
+  compact,
+}: {
+  story: DigestStory;
+  compact: boolean;
+}) {
+  const title = story.title || "未命名事件";
+  const url = story.url || story.primary_url || "";
+  const external = story.external ?? /^https?:\/\//.test(url);
+  const tracked = story.tracked_at || story.published_at;
+  const sourceLabel = formatSourceSummary(
+    story.publisher_names,
+    story.source_names,
+    story.source_count,
+  );
+  const types = story.research_types ?? [];
+  return (
+    <article className="research-item">
+      <div className="research-item-meta">
+        <StatusBadge status={story.status || "unverified"} small />
+        <VerificationKind kind={story.verification_kind} />
+        {types.map((kind) => (
+          <span className="research-type" key={kind}>
+            {RESEARCH_TYPE_LABEL[kind] || kind}
+          </span>
+        ))}
+        {story.category && story.category !== "其他" && (
+          <span className="research-category">{story.category}</span>
+        )}
+        <time title={fmtFullDate(tracked)}>首次收录 {timeAgo(tracked)}</time>
+      </div>
+      {!url ? (
+        <span className="research-title">{title}</span>
+      ) : external ? (
+        <a className="research-title" href={url} target="_blank" rel="noreferrer">
+          {title}
+        </a>
+      ) : (
+        <Link className="research-title" to={url}>
+          {title}
+        </Link>
+      )}
+      {!compact && story.summary && <p className="research-summary">{story.summary}</p>}
+      <div className="research-foot">
+        <span>{sourceLabel}</span>
+        {url && (
+          <span className="research-links">
+            {external ? (
+              <a href={url} target="_blank" rel="noreferrer">打开来源 ↗</a>
+            ) : (
+              <Link to={url}>查看事件与证据 →</Link>
+            )}
+          </span>
+        )}
+      </div>
+    </article>
+  );
+});
+
 export default function Digest() {
   const [period, setPeriod] = useState<"daily" | "weekly">(initialPeriodForDate);
   const [date, setDate] = useState(() => initialDate(initialPeriodForDate()));
   const [domain, setDomain] = useState(initialDomain);
   const [mode, setMode] = useState<ReadingMode>(initialMode);
   const [copyMsg, setCopyMsg] = useState("");
-  const [researchStatus, setResearchStatus] = useState("all");
-  const [researchType, setResearchType] = useState("all");
-  const [researchQuery, setResearchQuery] = useState("");
-  const [researchLimit, setResearchLimit] = useState(30);
   const menuRef = useRef<HTMLDetailsElement>(null);
   const { data, error, reload } = useApi<DigestData>(
     `/api/digest?period=${period}&date=${date}`,
@@ -302,13 +350,6 @@ export default function Digest() {
   }, [period, date, activeDomain, compact]);
   const isToday = isTodayBeijing(date);
   const isDefaultDate = date === defaultDigestDate(period);
-
-  useEffect(() => {
-    setResearchStatus("all");
-    setResearchType("all");
-    setResearchQuery("");
-    setResearchLimit(30);
-  }, [period, date]);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -560,139 +601,33 @@ export default function Digest() {
         <div className="digest-sections">
           {visibleSections.map((section) => {
             const label = sectionDomain(section);
-            const isResearch = label === RESEARCH_DOMAIN;
+            const isResearch = section.kind === "research" || label === RESEARCH_DOMAIN;
             const allStories = section.stories;
-            const statusCounts = new Map<string, number>();
-            const typeCounts = new Map<string, number>();
-            for (const story of allStories) {
-              statusCounts.set(story.status, (statusCounts.get(story.status) ?? 0) + 1);
-              for (const kind of story.research_types ?? []) {
-                typeCounts.set(kind, (typeCounts.get(kind) ?? 0) + 1);
-              }
-            }
-            const q = researchQuery.trim().toLowerCase();
-            const filtered = isResearch
-              ? allStories.filter((story) => {
-                  if (researchStatus !== "all" && story.status !== researchStatus) return false;
-                  if (
-                    researchType !== "all" &&
-                    !(story.research_types ?? []).includes(researchType)
-                  ) {
-                    return false;
-                  }
-                  if (q && !`${story.title || ""} ${story.summary || ""}`.toLowerCase().includes(q)) {
-                    return false;
-                  }
-                  return true;
-                })
-              : allStories;
-            const displayed = isResearch ? filtered.slice(0, researchLimit) : allStories;
-            const researchFiltersActive =
-              researchStatus !== "all" || researchType !== "all" || Boolean(researchQuery.trim());
             return (
-              <section key={label} className="digest-section">
-                {isResearch && (
-                  <div className="research-filters" role="group" aria-label="研究进展筛选">
-                    <div className="research-filter-top">
-                      <label className="research-search">
-                        <span className="sr-only">筛选研究进展</span>
-                        <input
-                          type="search"
-                          value={researchQuery}
-                          placeholder="按标题或摘要筛选"
-                          onChange={(event) => {
-                            setResearchQuery(event.target.value);
-                            setResearchLimit(30);
-                          }}
-                        />
-                      </label>
-                      <span className="research-filter-count">
-                        显示 {fmtCount(displayed.length)} / {fmtCount(filtered.length)} 条，共{" "}
-                        {fmtCount(allStories.length)} 条
-                      </span>
-                      {researchFiltersActive && (
-                        <button
-                          type="button"
-                          className="btn-quiet research-clear"
-                          onClick={() => {
-                            setResearchStatus("all");
-                            setResearchType("all");
-                            setResearchQuery("");
-                            setResearchLimit(30);
-                          }}
-                        >
-                          清除筛选
-                        </button>
-                      )}
+              <section key={label} className={`digest-section${isResearch ? " research-section" : ""}`}>
+                {isResearch ? (
+                  <>
+                    <div className="research-list-head">
+                      <span>按首次收录时间排序，每条只记录一次</span>
+                      <span>共 {fmtCount(allStories.length)} 条</span>
                     </div>
-                    <div className="research-filter-chips">
-                      <span className="research-filter-label">状态</span>
-                      {RESEARCH_STATUSES.map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          className={researchStatus === item.key ? "is-active" : ""}
-                          aria-pressed={researchStatus === item.key}
-                          onClick={() => {
-                            setResearchStatus(item.key);
-                            setResearchLimit(30);
-                          }}
-                        >
-                          {item.label}
-                          <em>
-                            {item.key === "all"
-                              ? allStories.length
-                              : statusCounts.get(item.key) ?? 0}
-                          </em>
-                        </button>
-                      ))}
-                      <span className="research-filter-label">类型</span>
-                      {RESEARCH_TYPES.map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          className={researchType === item.key ? "is-active" : ""}
-                          aria-pressed={researchType === item.key}
-                          onClick={() => {
-                            setResearchType(item.key);
-                            setResearchLimit(30);
-                          }}
-                        >
-                          {item.label}
-                          <em>
-                            {item.key === "all"
-                              ? allStories.length
-                              : typeCounts.get(item.key) ?? 0}
-                          </em>
-                        </button>
+                    <div className="research-list">
+                      {allStories.map((story) => (
+                        <ResearchItem key={story.id} story={story} compact={compact} />
                       ))}
                     </div>
+                  </>
+                ) : (
+                  <div className="digest-list">
+                    {allStories.map((story, index) => (
+                      <DigestCard
+                        key={story.id}
+                        story={story}
+                        rank={index + 1}
+                        compact={compact}
+                      />
+                    ))}
                   </div>
-                )}
-                <div className="digest-list">
-                  {displayed.map((story, index) => (
-                    <DigestCard
-                      key={story.id}
-                      story={story}
-                      rank={index + 1}
-                      compact={isResearch ? true : compact}
-                    />
-                  ))}
-                </div>
-                {isResearch && filtered.length === 0 && (
-                  <Empty
-                    title="没有符合当前筛选的研究进展"
-                    sub="尝试切换状态、类型或清除筛选。"
-                  />
-                )}
-                {isResearch && displayed.length < filtered.length && (
-                  <button
-                    type="button"
-                    className="btn-quiet research-more"
-                    onClick={() => setResearchLimit((n) => n + 30)}
-                  >
-                    加载更多（剩余 {fmtCount(filtered.length - displayed.length)} 条）
-                  </button>
                 )}
               </section>
             );
