@@ -27,7 +27,7 @@ const REG_STATUS_LABEL: Record<string, string> = {
   retired: "退役",
 };
 
-const TOPIC_ORDER = ["AI", "政治", "经济", "文化", "科技", "科学", "社会", "区域", "军事", "其他"];
+const TOPIC_ORDER = ["AI", "科技", "财经", "政治", "社会", "文化"];
 
 const DIMENSIONS: { key: keyof Source; label: string }[] = [
   { key: "health_score", label: "采集健康" },
@@ -76,6 +76,10 @@ const SORT_LABEL: Record<SortKey, string> = {
   recent: "最近成功时间",
   name: "名称",
 };
+
+function topicOf(source: Source): string {
+  return source.topic || "社会";
+}
 
 function domainOf(source: Source): string {
   try {
@@ -164,7 +168,7 @@ export default function Sources() {
   const topics = useMemo(() => {
     const counts = new Map<string, number>();
     for (const s of items ?? []) {
-      const t = s.topic || "其他";
+      const t = topicOf(s);
       counts.set(t, (counts.get(t) ?? 0) + 1);
     }
     const keys = Array.from(counts.keys()).sort((a, b) => {
@@ -233,7 +237,7 @@ export default function Sources() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = (items ?? []).filter((s) => {
-      if (topic !== "全部" && (s.topic || "其他") !== topic) return false;
+      if (topic !== "全部" && topicOf(s) !== topic) return false;
       if (country !== "全部" && (s.country || "") !== country) return false;
       if (lang !== "全部" && (s.lang || "") !== lang) return false;
       if (kind !== "全部" && s.kind !== kind) return false;
@@ -451,7 +455,7 @@ export default function Sources() {
                         </span>
                       </span>
                       <span className="source-topic-cell" data-label="领域与类型">
-                        <b>{s.topic || "其他"}</b>
+                        <b>{topicOf(s)}</b>
                         <span>{ROLE_LABEL[s.channel_role || ""] || KIND_LABEL[s.kind] || s.kind}</span>
                       </span>
                       <span className="source-region-cell" data-label="所在地区">

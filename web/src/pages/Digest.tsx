@@ -25,9 +25,9 @@ import {
   verificationKindLabel,
 } from "../ui";
 
-const RESEARCH_DOMAIN = "研究进展";
+const RESEARCH_DOMAIN = "前沿";
 const HOT_DOMAIN = "热榜";
-const DIGEST_SECTION_ORDER = ["AI", "科技", "财经", "政治", "社会", "文化", RESEARCH_DOMAIN, HOT_DOMAIN];
+const LEGACY_RESEARCH_LABEL = "研究进展";
 const RESEARCH_TYPE_LABEL: Record<string, string> = {
   paper: "论文",
   project: "项目",
@@ -69,13 +69,17 @@ function initialMode(): ReadingMode {
 }
 
 function sectionDomain(section: Pick<DigestSection, "domain" | "topic">): string {
-  return section.domain || section.topic || "其他";
+  const label = section.domain || section.topic || "其他";
+  return label === LEGACY_RESEARCH_LABEL ? RESEARCH_DOMAIN : label;
 }
 
 function sectionKindOf(section: Pick<DigestSection, "kind" | "domain" | "topic">): SectionKind {
+  if (section.kind === "hot") return "hot";
+  if (section.kind === "research") return "research";
+  if (section.kind === "topic") return "topic";
   const label = sectionDomain(section);
-  if (section.kind === "hot" || label === HOT_DOMAIN) return "hot";
-  if (section.kind === "research" || label === RESEARCH_DOMAIN) return "research";
+  if (label === HOT_DOMAIN) return "hot";
+  if (label === RESEARCH_DOMAIN || label === LEGACY_RESEARCH_LABEL) return "research";
   return "topic";
 }
 
@@ -98,15 +102,7 @@ function groupSections(data: DigestData): DigestSection[] {
       byDomain.set(domain, { ...section, domain, topic: domain, kind, stories: [...stories] });
     }
   }
-  const order = (label: string) => {
-    const index = DIGEST_SECTION_ORDER.indexOf(label);
-    return index === -1 ? DIGEST_SECTION_ORDER.length : index;
-  };
-  return [...byDomain.values()].sort(
-    (a, b) =>
-      order(sectionDomain(a)) - order(sectionDomain(b)) ||
-      sectionDomain(a).localeCompare(sectionDomain(b), "zh-CN"),
-  );
+  return [...byDomain.values()];
 }
 
 type DigestCounts = {
@@ -146,7 +142,7 @@ function digestSummaryText(data: DigestData, sectionCount: number): string {
   const counts = digestCounts(data);
   const parts = [`共 ${fmtCount(counts.total)} 条`];
   if (counts.editorial > 0) parts.push(`新闻 ${fmtCount(counts.editorial)}`);
-  if (counts.research > 0) parts.push(`研究进展 ${fmtCount(counts.research)}`);
+  if (counts.research > 0) parts.push(`${RESEARCH_DOMAIN} ${fmtCount(counts.research)}`);
   if (counts.hot > 0) parts.push(`热榜 ${fmtCount(counts.hot)}`);
   parts.push(`${fmtCount(sectionCount)} 个领域`);
   if (data.period === "weekly") {
@@ -182,7 +178,7 @@ function buildDigestMarkdown(
   lines.push(`- 周期：${periodLabel}`);
   lines.push(`- 时间范围：${startDate} 至 ${endDate}${data.period === "weekly" ? "（含首尾，共 7 天）" : ""}`);
   lines.push(
-    `- 规模：共 ${fmtCount(counts.total)} 条（普通新闻 ${fmtCount(counts.editorial)} · 研究进展 ${fmtCount(counts.research)} · 热榜 ${fmtCount(counts.hot)}），${fmtCount(sections.length)} 个领域`,
+    `- 规模：共 ${fmtCount(counts.total)} 条（普通新闻 ${fmtCount(counts.editorial)} · ${RESEARCH_DOMAIN} ${fmtCount(counts.research)} · 热榜 ${fmtCount(counts.hot)}），${fmtCount(sections.length)} 个领域`,
   );
   if (counts.candidateRows !== null) {
     lines.push(`- 候选池：${fmtCount(counts.candidateRows)} 行`);

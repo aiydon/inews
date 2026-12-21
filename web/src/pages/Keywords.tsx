@@ -68,8 +68,9 @@ export default function Keywords() {
     recent: "近 24 小时暂无新增关联词。",
   };
 
+  const domainCount = graph?.roots.length ?? graph?.stats.roots ?? 0;
   const stats = [
-    { label: "领域", value: graph?.stats.roots },
+    { label: "领域", value: domainCount },
     { label: "词条", value: graph?.stats.terms },
     { label: "关系", value: graph?.stats.links },
     { label: "事件", value: graph?.stats.stories },
@@ -86,7 +87,7 @@ export default function Keywords() {
     <div className="page keywords-page">
       <PageHeader
         title="关键词"
-        dek="从 11 个领域向下派生，查看共现关系与近期新增联想。"
+        dek={`从 ${domainCount} 个领域向下派生，查看共现关系与近期新增联想。`}
         meta={
           <span>
             {stats.map((s) => `${s.label} ${s.value ?? 0}`).join(" · ")}

@@ -18,10 +18,10 @@ class SnapshotMismatch(Exception):
         self.expected = expected
         self.actual = actual
         super().__init__(f"snapshot_version mismatch: expected {expected}, actual {actual}")
-GENERIC_ORG_WORDS = set(db.ROOT_TERMS) | {
+GENERIC_ORG_WORDS = set(db.ROOT_TERMS) | set(taxonomy.LEGACY_ROOT_MAP) | set(taxonomy.LEGACY_ROOT_MAP.values()) | {
     "人工智能", "大模型", "AI", "ai", "模型发布", "产品应用", "研究论文", "开源项目",
     "硬件算力", "公司商业", "政策监管", "政治", "经济", "文化", "观点分析", "其他",
-    "热榜", "科技", "财经", "社会", "科学", "数学", "区域", "军事",
+    "研究进展", "前沿", "热榜", "科技", "财经", "社会", "科学", "数学", "区域", "军事",
 }
 ORG_ALIASES: list[tuple[tuple[str, ...], str]] = [
     (("openai", "chatgpt", "gpt-", "sora"), "OpenAI"),
@@ -65,9 +65,8 @@ def _normalize_topic(raw: str | None) -> str | None:
     value = str(raw or "").strip()
     if not value or value.lower() in {"all", "*"}:
         return None
-    if value.lower() == "ai":
-        return "AI"
-    return value
+    canonical = taxonomy.canonical_domain(value)
+    return canonical if canonical is not None else value
 
 
 def _normalize_sort(raw: str | None) -> str:
@@ -229,9 +228,14 @@ def _story_base(
     keywords = [str(k) for k in keywords]
     title = str(row.get("title_zh") or row.get("title") or "")
     summary = str(row.get("summary_zh") or row.get("summary") or "")
-    topic = str(topic_hint or "").strip() or digest._domain_for(
-        title, summary, keywords, str(row.get("category") or ""), term_domains
-    )
+    hint = str(topic_hint or "").strip()
+    if hint:
+        topic = str(taxonomy.canonical_domain(hint, "社会") or "社会")
+    else:
+        topic = str(taxonomy.canonical_domain(
+            digest._domain_for(title, summary, keywords, str(row.get("category") or ""), term_domains),
+            "社会",
+        ) or "社会")
     story_date = dates.aggregate_story_date(items, str(row.get("first_seen") or ""))
     if row.get("reliable_at"):
         story_date["published_at"] = str(row["reliable_at"])
@@ -767,7 +771,8 @@ def _hot_stats(
             ],
         )
         topic_count = sum(
-            1 for cls in classes if str(cls.get("domain") or "社会") == topic
+            1 for cls in classes
+            if taxonomy.canonical_domain(str(cls.get("domain") or "社会"), "社会") == topic
         )
     return {"hot_items_window": len(rows), "hot_topic_count": topic_count}
 

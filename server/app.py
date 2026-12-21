@@ -26,6 +26,7 @@ from . import (
     queries,
     source_audit,
     source_registry,
+    taxonomy,
     vectors,
     verify,
     wordcloud,
@@ -219,15 +220,33 @@ def _activity(conn) -> list[dict[str, Any]]:
 def _topics(conn) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
     rows = conn.execute(
-        f"""SELECT category name, COUNT(*) count,
-                  SUM(CASE WHEN status IN {queries.TRUSTED_SQL} THEN 1 ELSE 0 END) verified
-           FROM stories
-           WHERE COALESCE(NULLIF(first_published_at,''), first_seen)>=?
-             AND COALESCE(category,'')!=''
-           GROUP BY category ORDER BY count DESC LIMIT 8""",
+        f"""SELECT s.category category, sv.domain vector_domain,
+                  COUNT(*) count,
+                  SUM(CASE WHEN s.status IN {queries.TRUSTED_SQL} THEN 1 ELSE 0 END) verified
+           FROM stories s
+           LEFT JOIN story_vectors sv ON sv.story_id=s.id
+           WHERE COALESCE(NULLIF(s.first_published_at,''), s.first_seen)>=?
+           GROUP BY s.category, sv.domain""",
         (cutoff,),
     ).fetchall()
-    return [{"name": r["name"], "count": int(r["count"]), "verified": int(r["verified"] or 0)} for r in rows]
+    totals: dict[str, dict[str, int]] = {}
+    for r in rows:
+        domain = taxonomy.canonical_domain(r["vector_domain"]) if r["vector_domain"] else None
+        if domain not in taxonomy.DOMAIN_ORDER:
+            domain = taxonomy.category_domain(r["category"])
+        if domain not in taxonomy.DOMAIN_ORDER:
+            domain = "社会"
+        entry = totals.setdefault(domain, {"count": 0, "verified": 0})
+        entry["count"] += int(r["count"])
+        entry["verified"] += int(r["verified"] or 0)
+    ordered = sorted(
+        totals,
+        key=lambda name: (-totals[name]["count"], taxonomy.DOMAIN_ORDER.index(name)),
+    )
+    return [
+        {"name": name, "count": totals[name]["count"], "verified": totals[name]["verified"]}
+        for name in ordered
+    ]
 
 
 def _stats(conn) -> dict[str, Any]:

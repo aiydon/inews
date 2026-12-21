@@ -3,14 +3,8 @@ import type { KeywordGraph, KeywordGraphNode } from "../api";
 // @ts-ignore Bun inlines the stylesheet as text so the bundle stays self-contained.
 import graphStyles from "../keyword-graph.css" with { type: "text" };
 
-const ROOT_FALLBACK = [
-  "AI", "数学", "政治", "经济", "财经", "文化", "科技", "科学", "社会", "区域", "军事",
-];
-const PALETTE = [
-  "#4e7388", "#537e67", "#a27f42", "#766284", "#9a606a",
-  "#4f7f7a", "#727b4e", "#9b6b4a", "#64758e", "#8a6d57",
-  "#5f747c",
-];
+const ROOT_FALLBACK = ["AI", "科技", "财经", "政治", "社会", "文化"];
+const PALETTE = ["#4e7388", "#537e67", "#a27f42", "#766284", "#9a606a", "#4f7f7a"];
 const VIEW_W = 900;
 const VIEW_H = 560;
 const CENTER_X = 450;

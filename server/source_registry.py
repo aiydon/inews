@@ -13,7 +13,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-REGISTRY_VERSION = "2026-12-21-source-registry-v9"
+from . import taxonomy
+
+REGISTRY_VERSION = "2026-12-21-source-registry-v10"
 DEFAULT_INTERVAL_MIN = 30
 LOW_FREQUENCY_INTERVAL_MIN = 180
 HIGH_FREQUENCY_INTERVAL_MIN = 30
@@ -136,12 +138,27 @@ def default_interval_min(source_key: str, kind: str) -> int:
     return DEFAULT_INTERVAL_MIN
 
 
+def _canonical_source_topic(value: Any, default: str = "AI") -> str:
+    raw = str(value or "").strip() or default
+    return str(taxonomy.canonical_domain(raw, "社会") or "社会")
+
+
 def source_defaults(raw: dict[str, Any], country: str = "") -> dict[str, Any]:
     key = str(raw["key"])
     kind = str(raw.get("kind") or "rss")
     is_primary = int(raw.get("is_primary") or 0)
-    topic = str(raw.get("topic") or "AI")
-    topics = [topic] + [t for t in (raw.get("subtopics") or []) if t and t != topic]
+    topic = _canonical_source_topic(raw.get("topic"))
+    raw_subtopics = raw.get("subtopics") or []
+    if isinstance(raw_subtopics, str):
+        raw_subtopics = raw_subtopics.split(",")
+    subtopics: list[str] = []
+    for sub in raw_subtopics:
+        if not str(sub or "").strip():
+            continue
+        canonical = _canonical_source_topic(sub, "社会")
+        if canonical != topic and canonical not in subtopics:
+            subtopics.append(canonical)
+    topics = [topic, *subtopics]
     pub_key = str(raw.get("publisher_key") or publisher_key_for(key))
     role = str(raw.get("channel_role") or channel_role(key, kind))
     scope = str(raw.get("evidence_scope") or evidence_scope(key, kind, is_primary))
@@ -153,6 +170,7 @@ def source_defaults(raw: dict[str, Any], country: str = "") -> dict[str, Any]:
         "channel_role": role,
         "content_types": ",".join(content_types(key, kind, is_primary)),
         "evidence_scope": scope,
+        "topic": topic,
         "topics": ",".join(topics),
         "status": status,
         "review_reason": str(raw.get("review_reason") or f"registry {REGISTRY_VERSION}; role={role}; scope={scope}"),
@@ -254,6 +272,7 @@ def registry_specs(seed_sources: list[dict[str, Any]], country_map: dict[str, st
     out: list[dict[str, Any]] = []
     for raw in seed_sources:
         merged = {**raw, **source_defaults(raw, country_map.get(str(raw["key"]), ""))}
+        merged["topic"] = _canonical_source_topic(merged.get("topic"))
         # keep raw fields used by db seed (country, enabled, etc.)
         merged["country"] = country_map.get(str(raw["key"]), merged.get("country", ""))
         merged["enabled"] = int(raw.get("enabled", 1))

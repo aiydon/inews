@@ -16,9 +16,9 @@ PERIODS = {
     "daily": ("每日", 24),
     "weekly": ("每周", 24 * 7),
 }
-DOMAIN_ORDER = ("AI", "科技", "财经", "政治", "社会", "文化", "研究进展", "热榜")
-RESEARCH_DOMAIN = "研究进展"
-HOT_DOMAIN = "热榜"
+DOMAIN_ORDER = taxonomy.SECTION_ORDER
+RESEARCH_DOMAIN = taxonomy.RESEARCH_DOMAIN
+HOT_DOMAIN = taxonomy.HOT_DOMAIN
 TZ = ZoneInfo("Asia/Shanghai")
 HOT_PLATFORM_ORDER = ("baidu", "toutiao", "bilibili", "douyin", "163", "juejin", "zhihu")
 HOT_PLATFORM_CAP = 2
@@ -723,7 +723,7 @@ def build_digest(
         selected.extend(hot_entries)
         selected = event_dedupe.dedupe_digest_items(selected)
 
-        # Research progress collection: papers, projects and models tracked in
+        # Frontier section collection: papers, projects and models tracked in
         # this window. Curated sources are ranked by public signal; raw preprint
         # firehose items only enter when independently verified; release-note
         # bots are excluded; each tracked record appears in one issue only.
@@ -1028,13 +1028,7 @@ def build_digest(
     for topic, stories in grouped.items():
         if not stories:
             continue
-        kind = (
-            "research"
-            if topic == RESEARCH_DOMAIN
-            else "hot"
-            if topic == HOT_DOMAIN
-            else "topic"
-        )
+        kind = taxonomy.section_kind(topic)
         section: dict[str, Any] = {
             "topic": topic,
             "domain": topic,
@@ -1060,7 +1054,7 @@ def build_digest(
         for term, count in kw_counts.most_common(25)
     ]
     anchor_date = win["anchor"].isoformat()
-    editorial_topics = set(DOMAIN_ORDER) - {RESEARCH_DOMAIN, HOT_DOMAIN}
+    editorial_topics = set(taxonomy.DOMAIN_ORDER)
     editorial_count = sum(
         len(section["stories"])
         for section in sections

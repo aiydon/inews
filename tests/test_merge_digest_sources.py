@@ -129,7 +129,7 @@ def test_digest_includes_research_progress_section(fresh_db):
     finally:
         conn.close()
     data = digest.build_digest("daily", "2026-12-21")
-    section_found = next((s for s in data["sections"] if s["domain"] == "研究进展"), None)
+    section_found = next((s for s in data["sections"] if s["domain"] == "前沿"), None)
     assert section_found is not None
     assert section_found["kind"] == "research"
     by_id = {s["id"]: s for s in section_found["stories"]}
@@ -199,7 +199,7 @@ def test_research_progress_ranks_curated_signal_and_filters_bot_releases(fresh_d
     finally:
         conn.close()
     data = digest.build_digest("daily", "2026-12-21")
-    section = next(s for s in data["sections"] if s["domain"] == "研究进展")
+    section = next(s for s in data["sections"] if s["domain"] == "前沿")
     by_id = {x["id"]: x for x in section["stories"]}
     assert project in by_id
     assert release not in by_id

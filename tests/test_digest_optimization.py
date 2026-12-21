@@ -332,7 +332,7 @@ def test_trusted_research_has_claims_and_media_while_unverified_curated_stays_em
         conn.close()
 
     data = digest.build_digest("daily", "2026-12-18")
-    section = next(section for section in data["sections"] if section["domain"] == "研究进展")
+    section = next(section for section in data["sections"] if section["domain"] == "前沿")
     by_id = {story["id"]: story for story in section["stories"]}
     assert trusted_id in by_id and curated_id in by_id
 
@@ -376,7 +376,7 @@ def test_research_signal_uses_repo_checks_when_raw_is_truncated(fresh_db):
     expected = digest._research_signal({"stargazers_count": 1200, "forks_count": 80})
     assert expected > 0
     data = digest.build_digest("daily", "2026-12-18")
-    section = next(section for section in data["sections"] if section["domain"] == "研究进展")
+    section = next(section for section in data["sections"] if section["domain"] == "前沿")
     story = next(story for story in section["stories"] if story["id"] == sid)
     assert story["research_signal"] == expected
 
@@ -402,12 +402,12 @@ def test_research_total_limits_daily_and_weekly(fresh_db):
         conn.close()
 
     daily = digest.build_digest("daily", "2026-12-18")
-    daily_section = next(section for section in daily["sections"] if section["domain"] == "研究进展")
+    daily_section = next(section for section in daily["sections"] if section["domain"] == "前沿")
     assert len(daily_section["stories"]) == 12
     assert daily["research_count"] == 12
 
     weekly = digest.build_digest("weekly", "2026-12-18")
-    weekly_section = next(section for section in weekly["sections"] if section["domain"] == "研究进展")
+    weekly_section = next(section for section in weekly["sections"] if section["domain"] == "前沿")
     assert len(weekly_section["stories"]) == 30
     assert weekly["research_count"] == 30
 
@@ -438,7 +438,7 @@ def test_research_tracked_at_falls_back_and_ties_break_descending(fresh_db):
 
     assert high_id > low_id
     data = digest.build_digest("daily", "2026-12-18")
-    section = next(section for section in data["sections"] if section["domain"] == "研究进展")
+    section = next(section for section in data["sections"] if section["domain"] == "前沿")
     rows = section["stories"]
     by_id = {story["id"]: story for story in rows}
     fallback = by_id[fallback_id]

@@ -7,7 +7,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from . import config, source_registry
+from . import config, source_registry, taxonomy
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -468,7 +468,7 @@ SEED_KEYWORDS = [
     ("图像生成", "应用"),
     ("世界模型", "前沿"),
     ("数据中心", "基础设施"),
-    ("数学", "顶层主题"),
+    ("数学", "子领域"),
     ("反问题", "基础学科"),
     ("mathematics", "基础学科"),
     ("inverse problem", "基础学科"),
@@ -498,9 +498,9 @@ SEED_KEYWORDS = [
     ("选举", "政治"),
     ("外交", "政治"),
     ("立法", "政治"),
-    ("军事", "顶层主题"),
+    ("军事", "子领域"),
     ("公共治理", "政治"),
-    ("经济", "顶层主题"),
+    ("经济", "子领域"),
     ("创业投资", "经济"),
     ("消费", "经济"),
     ("供应链", "经济"),
@@ -527,7 +527,7 @@ SEED_KEYWORDS = [
     ("云计算", "科技"),
     ("机器人", "科技"),
     ("计算机", "科技"),
-    ("科学", "顶层主题"),
+    ("科学", "子领域"),
     ("物理", "科学"),
     ("化学", "科学"),
     ("生物", "科学"),
@@ -548,7 +548,7 @@ SEED_KEYWORDS = [
     ("南方科技大学", "高校"),
     ("南科大", "高校"),
     ("SUSTech", "高校"),
-    ("区域", "顶层主题"),
+    ("区域", "子领域"),
     ("山东", "区域"),
     ("济南", "区域"),
     ("北京", "区域"),
@@ -620,9 +620,9 @@ SEED_KEYWORDS = [
     ("大宗商品", "财经"),
 ]
 
-ROOT_TERMS = ("AI", "数学", "政治", "经济", "财经", "文化", "科技", "科学", "社会", "区域", "军事")
+ROOT_TERMS = taxonomy.DOMAIN_ORDER
 
-# root term -> derived children
+# root term -> derived children (legacy roots remain as derived alias terms)
 KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
     "AI": (
         "人工智能", "大模型", "LLM", "OpenAI", "Anthropic", "DeepSeek", "Google DeepMind",
@@ -630,37 +630,39 @@ KEYWORD_PARENTS: dict[str, tuple[str, ...]] = {
         "AI 芯片", "具身智能", "AI 监管", "推理模型", "AI 安全", "AI 对齐", "AI 评测",
         "AI 编程", "视频生成", "图像生成", "世界模型", "数据中心",
     ),
-    "数学": (
+    "科技": (
+        "数学", "科学",
+        "半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人", "计算机",
         "反问题", "mathematics", "inverse problem", "统计学", "统计", "statistics",
         "数值计算", "优化理论", "偏微分方程", "概率论", "图论", "算子理论",
         "数学系", "南科大数学系", "南方科技大学数学系", "SUSTech Mathematics",
-    ),
-    "政治": ("政策", "国际关系", "地缘政治", "选举", "外交", "立法", "公共治理"),
-    "经济": (
-        "招聘就业", "招聘", "就业", "hiring", "jobs", "recruiting",
-        "创业投资", "消费", "供应链", "货币政策", "房地产",
+        "物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑",
     ),
     "财经": (
+        "经济",
         "财经新闻", "金融", "量化金融", "量化投资", "量化交易", "量化私募",
         "量化研究", "量化策略", "因子投资", "统计套利", "高频交易", "算法交易", "对冲基金",
         "投资组合", "风险管理", "金融市场", "A股", "港股", "美股",
         "债券", "期货", "期权", "基金", "券商", "财报", "IPO",
         "央行", "降息", "降准", "汇率", "黄金", "大宗商品",
+        "招聘就业", "招聘", "就业", "hiring", "jobs", "recruiting",
+        "创业投资", "消费", "供应链", "货币政策", "房地产",
     ),
-    "文化": ("影视", "音乐", "艺术", "游戏", "出版", "文学", "动漫", "设计", "短视频", "博物馆"),
-    "科技": ("半导体", "消费电子", "通信", "航天", "量子计算", "网络安全", "云计算", "机器人", "计算机"),
-    "科学": ("物理", "化学", "生物", "医学研究", "天文", "气候", "神经科学", "基因编辑"),
+    "政治": (
+        "军事",
+        "政策", "国际关系", "地缘政治", "选举", "外交", "立法", "公共治理",
+        "国防", "军队", "军工", "武器装备", "国防预算", "国际冲突", "核武器", "军事演习", "军售",
+    ),
     "社会": (
+        "区域",
         "教育", "健康", "医疗", "环境", "法律", "人口", "城市", "公共安全",
         "南方科技大学", "南科大", "SUSTech",
-    ),
-    "区域": (
         "山东", "济南", "北京", "上海", "广东", "广州", "深圳",
         "湖北", "武汉", "吉林", "长春", "成都", "重庆", "西安",
         "杭州", "南京", "苏州", "天津", "郑州", "合肥", "长沙",
         "青岛", "沈阳", "大连", "厦门", "哈尔滨", "昆明",
     ),
-    "军事": ("国防", "军队", "军工", "武器装备", "国防预算", "国际冲突", "核武器", "军事演习", "军售"),
+    "文化": ("影视", "音乐", "艺术", "游戏", "出版", "文学", "动漫", "设计", "短视频", "博物馆"),
 }
 
 # kind: rss | html_links | markdown_updates | hackernews | arxiv | github
@@ -1653,6 +1655,16 @@ def seed(conn: sqlite3.Connection) -> None:
         f"UPDATE keywords SET note='顶层主题', parent='', tier='root' WHERE term IN ({','.join('?' * len(ROOT_TERMS))})",
         ROOT_TERMS,
     )
+    # Fold legacy root topics into canonical roots for existing databases.
+    for legacy_root, canonical_root in taxonomy.LEGACY_ROOT_MAP.items():
+        conn.execute(
+            "UPDATE keywords SET parent=?, tier='derived' WHERE parent=?",
+            (canonical_root, legacy_root),
+        )
+        conn.execute(
+            "UPDATE keywords SET parent=?, tier='derived', note='子领域' WHERE term=?",
+            (canonical_root, legacy_root),
+        )
     for root, children in KEYWORD_PARENTS.items():
         conn.executemany(
             "UPDATE keywords SET parent=?, tier='derived' WHERE term=?",

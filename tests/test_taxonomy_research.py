@@ -114,8 +114,8 @@ def test_digest_kaoyan_story_goes_to_society_and_research_keeps_all_statuses(fre
     by_domain = {s["domain"]: {x["id"] for x in s["stories"]} for s in data["sections"]}
     assert kaoyan in by_domain.get("社会", set())
     assert kaoyan not in by_domain.get("科技", set())
-    assert research in by_domain.get("研究进展", set())
-    research_section = next(s for s in data["sections"] if s["domain"] == "研究进展")
+    assert research in by_domain.get("前沿", set())
+    research_section = next(s for s in data["sections"] if s["domain"] == "前沿")
     research_row = next(x for x in research_section["stories"] if x["id"] == research)
     assert research_section["kind"] == "research"
     assert "project" in research_row["research_types"]

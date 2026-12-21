@@ -9,7 +9,30 @@ import numpy as np
 
 from . import config
 
-DOMAINS = ("AI", "科技", "财经", "政治", "社会", "文化")
+DOMAIN_ORDER = ("AI", "科技", "财经", "政治", "社会", "文化")
+DOMAINS = DOMAIN_ORDER
+RESEARCH_DOMAIN = "前沿"
+HOT_DOMAIN = "热榜"
+SECTION_ORDER = (*DOMAIN_ORDER, RESEARCH_DOMAIN, HOT_DOMAIN)
+LEGACY_ROOT_MAP = {
+    "数学": "科技",
+    "科学": "科技",
+    "经济": "财经",
+    "军事": "政治",
+    "区域": "社会",
+}
+_DOMAIN_ALIASES = {
+    "ai": "AI",
+    "人工智能": "AI",
+    "数学": "科技",
+    "科学": "科技",
+    "经济": "财经",
+    "军事": "政治",
+    "区域": "社会",
+    "其他": "社会",
+    "研究进展": "前沿",
+}
+_CANONICAL_BY_KEY = {name.casefold(): name for name in SECTION_ORDER}
 CATEGORY_PRIOR = {
     "模型发布": "AI",
     "产品应用": "AI",
@@ -27,6 +50,41 @@ CATEGORY_PRIOR = {
     "军事": "政治",
     "文化": "文化",
 }
+
+
+def canonical_domain(value: Any, fallback: str | None = None) -> str | None:
+    """Normalize a topic/domain label to the shared taxonomy.
+
+    Known aliases resolve to canonical names. Unknown values are preserved
+    verbatim when no fallback is supplied, and otherwise return ``fallback``.
+    """
+    raw = str(value if value is not None else "").strip()
+    if not raw:
+        return fallback
+    key = raw.casefold()
+    canonical = _CANONICAL_BY_KEY.get(key) or _DOMAIN_ALIASES.get(key)
+    if canonical is not None:
+        return canonical
+    return fallback if fallback is not None else raw
+
+
+def category_domain(category: str | None, fallback: str = "社会") -> str:
+    value = str(category or "").strip()
+    prior = CATEGORY_PRIOR.get(value)
+    if prior:
+        return canonical_domain(prior, fallback) or fallback
+    return canonical_domain(value, fallback) or fallback
+
+
+def section_kind(topic: str | None) -> str:
+    canonical = canonical_domain(topic)
+    if canonical == RESEARCH_DOMAIN:
+        return "research"
+    if canonical == HOT_DOMAIN:
+        return "hot"
+    return "topic"
+
+
 # Concise orthogonal taxonomy prototypes. Each domain has several examples so
 # embeddings describe the subject of the story rather than a single brand term.
 PROTOTYPES: dict[str, tuple[str, ...]] = {
@@ -201,9 +259,12 @@ def _term_weight(term: str, text_title: str, text_body: str) -> float:
 
 
 ROOT_DOMAIN = {
-    "AI": "AI", "科技": "科技", "科学": "科技", "数学": "科技",
-    "财经": "财经", "经济": "财经", "政治": "政治", "军事": "政治",
-    "文化": "文化", "社会": "社会",
+    "AI": "AI", "人工智能": "AI", "ai": "AI",
+    "科技": "科技", "科学": "科技", "数学": "科技",
+    "财经": "财经", "经济": "财经",
+    "政治": "政治", "军事": "政治",
+    "社会": "社会", "区域": "社会", "其他": "社会",
+    "文化": "文化",
 }
 
 
