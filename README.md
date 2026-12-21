@@ -194,11 +194,12 @@ scripts/          start / stop / status
 
 ## API
 
-当前精简为 19 个只读 JSON 接口，不再保留重复别名、冗余热榜/列表和远端存储接口：
+当前精简为 20 个只读 JSON 接口，不再保留重复别名、冗余热榜/列表和远端存储接口：
 
 - 公共调试入口：`/docs`、`/redoc`、`/openapi.json`。所有错误统一为 `{detail,error:{code,message,field,retryable,request_id}}`。
 - 候选接口支持 `publisher`、`subject`、`product` 过滤；分页可携带 `snapshot_version`，过期返回 409。
 
+- `GET /api/search?q=...&limit=20` 全站搜索:事件、原始报道、声明与信源。
 - `GET /api/feed` 统一信息流（事件 + GitHub 项目 + 热榜；支持 `status category keyword country q window sort min_importance min_confidence limit offset`；列表只带媒体摘要）。
   - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库、完整本地 `media` 与核验状态；`detail_url`/`url` 明确区分 API 与网页入口）。
   - `GET /api/stories/batch?ids=...&view=list|full` 批量读取最多 20 个事件；`view=list` 为轻量字段，不返回完整 claims/media。
