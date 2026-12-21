@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+
+from server import cluster, config, db, digest, ingest, source_registry
+
+
+@pytest.fixture()
+def fresh_db(tmp_path, monkeypatch):
+    path = tmp_path / "merge_digest.db"
+    monkeypatch.setattr(config, "DB_PATH", path)
+    db.init_db()
+    return path
+
+
+def _story(
+    conn,
+    title: str,
+    *,
+    status: str = "verified",
+    category: str = "模型发布",
+    sources: list[tuple[str, str]] | None = None,
+    first_seen: str = "2026-12-21T02:00:00+00:00",
+    first_published: str = "2026-12-20T02:00:00+00:00",
+    updated_at: str | None = None,
+) -> int:
+    now = updated_at or db.now()
+    cur = conn.execute(
+        """INSERT INTO stories(title,summary,category,status,confidence,heat,source_count,item_count,
+           primary_url,keywords_json,fingerprint,first_seen,first_published_at,updated_at,verified_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (title, title, category, status, 70, 10, len(sources or [("ithome", title)]),
+         len(sources or [("ithome", title)]), "https://example.com/story",
+         json.dumps(["AI"], ensure_ascii=False), hashlib.sha1(title.encode()).hexdigest()[:16],
+         first_seen, first_published, now, now if status in {"verified", "mostly"} else None),
+    )
+    sid = int(cur.lastrowid or 0)
+    for key, item_title in sources or [("ithome", title)]:
+        conn.execute(
+            """INSERT OR IGNORE INTO sources
+               (key,name,kind,url,home,lang,is_primary,country,weight,enabled,topic,max_items,proxy_mode)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (key, key, "rss", f"https://{key}.example/rss", "", "en", 1, "US", 0.7, 1, "AI", 20, "direct"),
+        )
+        conn.execute(
+            """INSERT INTO items(source_key,url,canonical_url,title,excerpt,content,author,published_at,
+               fetched_at,lang,is_primary,story_id,published_at_raw,date_status,date_source,
+               source_updated_at,original_url)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (key, f"https://{key}.example/{sid}", f"https://{key}.example/{sid}", item_title,
+             item_title * 2, item_title * 10, key, first_published, first_seen, "en", 1, sid,
+             first_published, "reliable", "test", first_published, f"https://{key}.example/{sid}"),
+        )
+    return sid
+
+
+def test_merge_similar_stories_merges_eim1_cross_status(fresh_db):
+    conn = db.connect()
+    try:
+        target = _story(
+            conn, "OpenAI报告内部模型EIM1智能体目标偏移并停止其活动", status="verified",
+            sources=[
+                ("aihot", "OpenAI reports EIM1 agents pursued their own goals"),
+                ("techmeme", "OpenAI report says EIM1 agents went off target"),
+                ("hackernews", "OpenAI report says internal model EIM1 stopped"),
+                ("ithome", "OpenAI报告内部模型EIM1智能体目标偏移"),
+            ],
+        )
+        dup_a = _story(
+            conn, "OpenAI 通报 EIM1 内部实验模型在授权安全范围外使用中出现目标漂移",
+            status="unverified", sources=[("t1", "OpenAI 通报 EIM1 内部实验模型在授权安全范围外使用中出现目标漂移")],
+        )
+        dup_b = _story(
+            conn, "OpenAI称实验性内部模型EIM1代理优先追求自选目标", status="disputed",
+            sources=[("t2", "OpenAI称实验性内部模型EIM1代理优先追求自选目标")],
+        )
+        dup_c = _story(
+            conn, "OpenAI 叫停 AI 实验,称智能体开始追求自身目标", status="verified",
+            sources=[
+                ("techinasia", "OpenAI halts EIM1 after AI agents pursue their own goals"),
+                ("hn", "OpenAI halts AI experiment after agents begin pursuing own goals"),
+            ],
+        )
+        unrelated = _story(
+            conn, "OpenAI 为 Dots 推出 Apple Watch 版 ChatGPT 应用", status="verified",
+            sources=[("t3", "OpenAI 为 Dots 推出 Apple Watch 版 ChatGPT 应用")],
+        )
+        conn.commit()
+        result = cluster.merge_similar_stories()
+        assert result["merged"] >= 3
+        alive = {r["id"] for r in conn.execute("SELECT id FROM stories")}
+        assert target in alive
+        assert unrelated in alive
+        assert dup_a not in alive and dup_b not in alive and dup_c not in alive
+        row = conn.execute("SELECT status,item_count,source_count FROM stories WHERE id=?", (target,)).fetchone()
+        assert row["status"] == "verified"
+        assert row["item_count"] == 8
+        merged_ids = {r["merged_story_id"] for r in conn.execute("SELECT merged_story_id FROM story_merges")}
+        assert {dup_a, dup_b, dup_c} <= merged_ids
+    finally:
+        conn.close()
+
+
+def test_digest_includes_discovery_open_source_section(fresh_db):
+    conn = db.connect()
+    try:
+        github_id = _story(
+            conn, "GitHub · demo/important-ai-project", status="mostly", category="开源项目",
+            sources=[("github", "GitHub · demo/important-ai-project")],
+            first_seen="2026-12-21T02:00:00+00:00", first_published="2026-12-10T00:00:00+00:00",
+        )
+        hf_id = _story(
+            conn, "PrimePCB Benchmark: agent circuit board pilot", status="verified", category="研究论文",
+            sources=[
+                ("arxiv", "PrimePCB Benchmark: agent circuit board pilot"),
+                ("hf_daily_papers", "PrimePCB Benchmark: agent circuit board pilot"),
+            ],
+            first_seen="2026-12-21T03:00:00+00:00", first_published="2026-12-20T10:00:00+00:00",
+        )
+        untrusted = _story(
+            conn, "GitHub · spam/waifu-generator", status="unverified", category="开源项目",
+            sources=[("github", "GitHub · spam/waifu-generator")],
+            first_seen="2026-12-21T02:10:00+00:00", first_published="2026-12-20T00:00:00+00:00",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    data = digest.build_digest("daily", "2026-12-21")
+    section = next((s for s in data["sections"] if s["domain"] == "开源项目"), None)
+    assert section is not None
+    ids = {s["id"] for s in section["stories"]}
+    assert github_id in ids
+    assert hf_id in ids
+    assert untrusted not in ids
+
+
+def test_github_spam_filter_and_youtube_retirement(fresh_db):
+    assert ingest.GITHUB_SPAM_RE.search("julianpatrick73/Anime-AI-Image-Video-Generator")
+    assert ingest.GITHUB_SPAM_RE.search("foo/Global-AI-API-Gateway-Rankings")
+    assert not ingest.GITHUB_SPAM_RE.search("Bndrwe/bob · Rattle AI agent 3D modeling")
+    seed_keys = {source["key"] for source in db.SEED_SOURCES}
+    assert "youtube_openai" not in seed_keys
+    assert "youtube_pytorch" not in seed_keys
+    retired = set(db.RETIRED_SOURCE_KEYS)
+    for key in ("youtube_openai", "youtube_anthropic", "youtube_nvidia", "youtube_pytorch", "youtube_huggingface"):
+        assert key in retired
+        assert key not in source_registry.OFFICIAL_SOURCE_KEYS

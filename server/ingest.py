@@ -31,6 +31,11 @@ ZH_TERMS = [
 ]
 
 FILTER_SOURCES = source_registry.FILTER_SOURCES
+GITHUB_SPAM_RE = re.compile(
+    r"(waifu|futa|hentai|nsfw|porn|uncensored|onlyfans|anime[-_ ]?ai[-_ ]?(?:image|video)"
+    r"|image[-_ ]?video[-_ ]?generator|global-ai-api-gateway-rankings)",
+    re.I,
+)
 
 # Official / first-hand sites without a usable feed. Each entry is a path fragment
 # that identifies an article link on the index page (source -> patterns).
@@ -1341,7 +1346,9 @@ async def fetch_github(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     async def one(repo: dict[str, Any]) -> dict[str, Any] | None:
         name = repo.get("full_name", "")
         desc = repo.get("description") or ""
-        if not name or not is_relevant(f"{name} {desc} {repo.get('topics', '')}"):
+        topics = " ".join(str(x) for x in (repo.get("topics") or [])) if isinstance(repo.get("topics"), list) else str(repo.get("topics") or "")
+        repo_text = f"{name} {desc} {topics}"
+        if not name or not is_relevant(repo_text) or GITHUB_SPAM_RE.search(repo_text):
             return None
         html_url = repo["html_url"]
         published = parse_date(repo.get("created_at"))

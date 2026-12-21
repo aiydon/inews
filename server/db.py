@@ -686,7 +686,7 @@ SEED_SOURCES: list[dict[str, Any]] = [
     {
         "key": "aihot_hot", "name": "AIHOT · 热点榜", "kind": "aihot_hot",
         "url": "https://aihot.news/api/v1/hot-topics",
-        "home": "https://aihot.news/hot", "lang": "zh", "is_primary": 0, "weight": 0.30,
+        "home": "https://aihot.news/hot", "lang": "zh", "is_primary": 0, "weight": 0.20,
         "max_items": 10,
     },
     {
@@ -1129,36 +1129,6 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "weight": 0.55, "topic": "军事", "max_items": 10,
  },
  {
- "key": "youtube_openai", "name": "OpenAI · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A",
- "home": "https://www.youtube.com/@OpenAI", "lang": "en", "is_primary": 1,
- "weight": 0.8, "topic": "AI", "max_items": 10, "proxy_mode": "proxy",
- },
- {
- "key": "youtube_deepmind", "name": "Google DeepMind · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCP7jMXSY2xbc3KCAE0MHQ-A",
- "home": "https://www.youtube.com/@GoogleDeepMind", "lang": "en", "is_primary": 1,
- "weight": 0.8, "topic": "AI", "max_items": 10, "proxy_mode": "proxy",
- },
- {
- "key": "youtube_anthropic", "name": "Anthropic · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCrDwWp7EBBv4NwvScIpBDOA",
- "home": "https://www.youtube.com/@anthropic-ai", "lang": "en", "is_primary": 1,
- "weight": 0.8, "topic": "AI", "max_items": 10, "proxy_mode": "proxy",
- },
- {
- "key": "youtube_nvidia", "name": "NVIDIA · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHuiy8bXnmK5nisYHUd1J5g",
- "home": "https://www.youtube.com/@NVIDIA", "lang": "en", "is_primary": 1,
- "weight": 0.75, "topic": "科技", "max_items": 10, "proxy_mode": "proxy",
- },
- {
- "key": "youtube_msr", "name": "Microsoft Research · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCCb9_Kn8F_Opb3UCGm-lILQ",
- "home": "https://www.youtube.com/@MicrosoftResearch", "lang": "en", "is_primary": 1,
- "weight": 0.75, "topic": "科技", "max_items": 10, "proxy_mode": "proxy",
- },
- {
  "key": "anthropic_research", "name": "Anthropic Research", "kind": "html_links",
  "url": "https://www.anthropic.com/research", "home": "https://www.anthropic.com/research",
  "lang": "en", "is_primary": 1, "weight": 0.90, "topic": "AI", "max_items": 20,
@@ -1196,18 +1166,6 @@ SEED_SOURCES: list[dict[str, Any]] = [
  "url": "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=50",
  "home": "https://huggingface.co/models", "lang": "en", "is_primary": 0, "weight": 0.70,
  "topic": "AI", "max_items": 12, "proxy_mode": "proxy",
- },
- {
- "key": "youtube_pytorch", "name": "PyTorch · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCWXI5YeOsh03QvJ59PMaXFw",
- "home": "https://www.youtube.com/@PyTorch", "lang": "en", "is_primary": 1, "weight": 0.80,
- "topic": "AI", "max_items": 15, "proxy_mode": "proxy",
- },
- {
- "key": "youtube_huggingface", "name": "Hugging Face · 视频", "kind": "rss",
- "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHlNU7kIZhRgSbhHvFoy72w",
- "home": "https://www.youtube.com/@huggingface", "lang": "en", "is_primary": 1, "weight": 0.65,
- "topic": "AI", "max_items": 15, "proxy_mode": "proxy",
  },
  {
  "key": "vllm_blog", "name": "vLLM Blog", "kind": "rss",
@@ -1370,13 +1328,10 @@ SOURCE_COUNTRY = {
     "twz": "US", "defensenews": "US",
     "fortune": "US", "france24": "FR", "zdnet": "US", "androidauthority": "US",
     "macrumors": "US", "hollywoodreporter": "US", "sixthtone": "CN",
- "youtube_openai": "US", "youtube_deepmind": "US", "youtube_anthropic": "US",
- "youtube_nvidia": "US", "youtube_msr": "US",
     "anthropic_research": "US", "mistral_news": "FR", "google_research": "US",
     "meta_newsroom_tech": "US", "together_blog": "US",
     "hf_daily_papers": "US", "hf_models_trending": "US",
-    "youtube_pytorch": "US", "youtube_huggingface": "US",
-    "vllm_blog": "US", "pytorch_blog": "US", "tensorflow_blog": "US",
+       "vllm_blog": "US", "pytorch_blog": "US", "tensorflow_blog": "US",
     "langchain_blog": "US", "simonwillison_ai": "GB", "interconnects": "US",
     "latent_space_rss": "US", "gh_vllm": "US", "gh_pytorch": "US",
     "bbc_tech": "GB", "register_home": "GB", "heise_ai": "DE",
@@ -1388,7 +1343,8 @@ SOURCE_COUNTRY = {
 
 RETIRED_SOURCE_KEYS = (
     "phys_ai", "npr_business", "npr_culture", "npr_politics", "variety", "youtube_meta_ai",
-    "bilibili_chanpinjun",
+    "bilibili_chanpinjun", "youtube_openai", "youtube_deepmind", "youtube_anthropic",
+    "youtube_nvidia", "youtube_msr", "youtube_pytorch", "youtube_huggingface",
 )
 
 
@@ -1427,23 +1383,42 @@ def _purge_retired_sources(conn: sqlite3.Connection) -> None:
             conn.execute("DELETE FROM stories WHERE id=?", (sid,))
             continue
         conn.execute(
-            "DELETE FROM evidence WHERE claim_id IN (SELECT id FROM claims WHERE story_id=?)",
-            (sid,),
-        )
-        conn.execute("DELETE FROM claims WHERE story_id=?", (sid,))
-        conn.execute("DELETE FROM repo_checks WHERE story_id=?", (sid,))
-        conn.execute(
-            """UPDATE stories SET title=?, summary=?, title_zh='', summary_zh='',
-               translated_at=NULL, status='unverified', confidence=20, verified_at=NULL,
-               primary_url=?, source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
+            """UPDATE stories SET primary_url=?,
+               source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
                item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
                first_published_at=COALESCE(
                  (SELECT MIN(COALESCE(NULLIF(published_at,''), stories.first_seen))
                   FROM items WHERE story_id=stories.id), first_seen),
                updated_at=? WHERE id=?""",
-            (remaining["title"], remaining["excerpt"] or "", remaining["url"],
-             sid, sid, stamp, sid),
+            (remaining["url"], sid, sid, stamp, sid),
         )
+        try:
+            from . import verify as verify_mod
+
+            verify_mod._refresh_claim_verdicts(conn, sid)
+            verdict = verify_mod.evaluate_story(conn, sid)
+            status = str(verdict.get("status") or "unverified")
+            conn.execute(
+                """UPDATE stories SET status=?, confidence=?, verified_at=?,
+                   independent_source_count=?, verification_reason=?, verification_kind=?
+                   WHERE id=?""",
+                (
+                    status,
+                    int(verdict.get("confidence") or 20),
+                    stamp if status == "verified" else None,
+                    int(verdict.get("independent_sources") or 0),
+                    str(verdict.get("reason") or ""),
+                    str(verdict.get("verification_kind") or ""),
+                    sid,
+                ),
+            )
+        except Exception:
+            conn.execute(
+                """UPDATE stories SET status='unverified', confidence=20, verified_at=NULL,
+                   verification_reason='retired_source_review', verification_kind=''
+                   WHERE id=?""",
+                (sid,),
+            )
     orphan = conn.execute(
         "SELECT id, local_path FROM media WHERE id NOT IN (SELECT media_id FROM item_media)"
     ).fetchall()
@@ -1680,9 +1655,9 @@ def seed(conn: sqlite3.Connection) -> None:
         ("xinhua_politics",), ("xinhua_economy",), ("xinhua_culture",),
         ("xinhua_tech",), ("zhipu_research",),
     ])
-    if meta_get(conn, "retired_sources_purged_2026_12_21", "") != "1":
+    if meta_get(conn, "retired_sources_purged_2026_12_21_v2", "") != "1":
         _purge_retired_sources(conn)
-        meta_set(conn, "retired_sources_purged_2026_12_20", "1")
+        meta_set(conn, "retired_sources_purged_2026_12_21_v2", "1")
     registry_changed = meta_get(conn, "source_registry_version", "") != source_registry.REGISTRY_VERSION
     specs = source_registry.registry_specs(SEED_SOURCES, SOURCE_COUNTRY)
     existing_keys = {r[0] for r in conn.execute("SELECT key FROM sources")}

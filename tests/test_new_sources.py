@@ -41,8 +41,6 @@ NEW_SOURCE_FIELDS = {
     "together_blog": ("rss", "direct", "AI", 30, 1),
     "hf_daily_papers": ("hf_daily_papers", "proxy", "AI", 50, 0),
     "hf_models_trending": ("hf_models", "proxy", "AI", 12, 0),
-    "youtube_pytorch": ("rss", "proxy", "AI", 15, 1),
-    "youtube_huggingface": ("rss", "proxy", "AI", 15, 1),
     "vllm_blog": ("rss", "direct", "AI", 20, 1),
     "pytorch_blog": ("rss", "direct", "AI", 15, 1),
     "tensorflow_blog": ("rss", "proxy", "AI", 15, 1),
@@ -69,8 +67,7 @@ def test_seed_sources_are_unique_and_have_expected_proxy_modes():
     by_key = {source["key"]: source for source in db.SEED_SOURCES}
     blocked = {
         "gnews_shandong", "gnews_beijing", "gnews_shanghai", "gnews_south",
-        "gnews_central", "youtube_openai", "youtube_deepmind", "youtube_anthropic",
-        "youtube_nvidia", "youtube_msr", "gemini_api_changelog",
+        "gnews_central", "gemini_api_changelog",
     }
     for key in blocked:
         assert by_key[key].get("proxy_mode") == "proxy", key
@@ -105,8 +102,6 @@ def test_new_sources_publishers_and_official_verification_keys():
         "together_blog": "together",
         "hf_daily_papers": "huggingface",
         "hf_models_trending": "huggingface",
-        "youtube_pytorch": "pytorch",
-        "youtube_huggingface": "huggingface",
         "vllm_blog": "vllm",
         "pytorch_blog": "pytorch",
         "tensorflow_blog": "google",
@@ -130,7 +125,7 @@ def test_new_sources_publishers_and_official_verification_keys():
     expected_official = {
         "anthropic_research", "google_research", "tensorflow_blog", "mistral_news",
         "meta_newsroom_tech", "together_blog", "vllm_blog", "gh_vllm", "pytorch_blog",
-        "youtube_pytorch", "gh_pytorch", "youtube_huggingface", "langchain_blog",
+        "gh_pytorch", "langchain_blog",
     }
     assert expected_official <= verify.SOLO_OFFICIAL_KEYS
 

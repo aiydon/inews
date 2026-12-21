@@ -279,6 +279,7 @@ def build_digest(
         rows = conn.execute(
             f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
                 s.category, s.status, s.confidence,
+                s.verification_kind, s.independent_source_count,
                 ({db.IMPORTANCE_SQL}) AS importance,
                 {story_rel} AS reliable_at,
                 s.source_count, s.first_published_at, s.first_seen,
@@ -490,6 +491,101 @@ def build_digest(
             })
         selected.extend(hot_entries)
         selected = event_dedupe.dedupe_digest_items(selected)
+
+        # Discovery section: high-confidence GitHub projects and Hugging Face
+        # papers/models that entered the system in this issue's window. These
+        # are dated by first_seen because repository/paper timestamps can be
+        # older than their discovery, and only verified/mostly entries qualify.
+        discovery_cap = 8 if period == "daily" else 15
+        seen_ids = {int(item["id"]) for item in selected if isinstance(item.get("id"), int)}
+        discovery_rows = conn.execute(
+            f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
+                s.category, s.status, s.confidence,
+                s.verification_kind, s.independent_source_count,
+                ({db.IMPORTANCE_SQL}) AS importance,
+                s.source_count, s.first_published_at, s.first_seen,
+                s.keywords_json, s.primary_url,
+                {queries.source_names_sql("s")} AS source_names,
+                {queries.publisher_names_sql("s")} AS publisher_names,
+                {queries.source_keys_sql("s")} AS source_keys,
+                {queries.primary_source_sql("s")} AS primary_source_key
+            FROM stories s
+            WHERE s.first_seen>=? AND s.first_seen<?
+              AND s.status IN {queries.TRUSTED_SQL}
+              AND (
+                EXISTS (SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github')
+                OR EXISTS (SELECT 1 FROM items i WHERE i.story_id=s.id
+                           AND i.source_key IN ('hf_daily_papers','hf_models_trending'))
+              )
+            ORDER BY importance DESC, s.first_seen DESC
+            LIMIT 120""",
+            (start_iso, end_iso),
+        ).fetchall()
+        discovery_infos: list[dict[str, Any]] = []
+        for r in discovery_rows:
+            sid = int(r["id"])
+            if sid in seen_ids:
+                continue
+            keywords = db.json_load(r["keywords_json"], [])
+            if not isinstance(keywords, list):
+                keywords = []
+            title = str(r["title_zh"] or r["title"] or "")
+            summary = str(r["summary_zh"] or r["summary"] or "")
+            source_keys = [x for x in str(r["source_keys"] or "").split("|") if x]
+            source_names = _source_names(r["source_names"])
+            profile = subjects.classify_subject(
+                f"{r['title'] or ''} {r['title_zh'] or ''}".strip(),
+                keywords, source_keys, source_names, [], summary,
+            )
+            discovery_infos.append({
+                "row": r,
+                "keywords": keywords,
+                "title": title,
+                "summary": summary,
+                "source_keys": source_keys,
+                "source_names": source_names,
+                "publisher_names": _source_names(r["publisher_names"]),
+                "subject_org_key": profile["subject_org_key"],
+                "product_key": profile["product_key"],
+                "primary_source_key": str(r["primary_source_key"] or ""),
+                "importance": float(r["importance"] or 0),
+            })
+        discovery_infos.sort(
+            key=lambda x: (-x["importance"], -int(x["row"]["source_count"] or 0), str(x["row"]["first_seen"] or "")),
+        )
+        for info in discovery_infos[:discovery_cap]:
+            r = info["row"]
+            sid = int(r["id"])
+            if sid in seen_ids:
+                continue
+            seen_ids.add(sid)
+            selected.append({
+                "id": sid,
+                "title": info["title"],
+                "summary": info["summary"],
+                "topic": "开源项目",
+                "domain": "开源项目",
+                "category": str(r["category"] or "开源项目"),
+                "status": r["status"],
+                "verification_kind": str(r["verification_kind"] or ""),
+                "independent_source_count": int(r["independent_source_count"] or 0),
+                "confidence": r["confidence"],
+                "importance": round(float(r["importance"] or 0), 1),
+                "rank_score": round(float(r["importance"] or 0), 2),
+                "primary_source_weight": 0.8,
+                "source_count": r["source_count"],
+                "published_at": r["first_published_at"] or r["first_seen"],
+                "url": f"/story/{sid}",
+                "primary_url": r["primary_url"] or "",
+                "source_names": info["source_names"],
+                "publisher_names": info.get("publisher_names", []),
+                "subject_org_key": info.get("subject_org_key", ""),
+                "product_key": info.get("product_key", ""),
+                "keywords": [str(k) for k in info["keywords"][:8]],
+                "claims": [],
+                "media": [],
+            })
+
         final_ids: list[int] = []
         for item in selected:
             raw_sid = item.get("id")

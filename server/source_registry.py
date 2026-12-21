@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-REGISTRY_VERSION = "2026-12-21-source-registry-v7"
+REGISTRY_VERSION = "2026-12-21-source-registry-v9"
 DEFAULT_INTERVAL_MIN = 30
 LOW_FREQUENCY_INTERVAL_MIN = 180
 HIGH_FREQUENCY_INTERVAL_MIN = 30
@@ -35,8 +35,8 @@ MODEL_PLATFORM_KEYS = frozenset({"hf_models_trending"})
 OFFICIAL_SOURCE_KEYS = frozenset({
     "openai", "anthropic_news", "anthropic_research", "google_ai", "google_research",
     "tensorflow_blog", "deepmind", "mistral_news", "meta_newsroom_tech",
-    "together_blog", "vllm_blog", "gh_vllm", "pytorch_blog", "youtube_pytorch",
-    "gh_pytorch", "youtube_huggingface", "langchain_blog", "kimi_blog",
+    "together_blog", "vllm_blog", "gh_vllm", "pytorch_blog", "gh_pytorch",
+    "langchain_blog", "kimi_blog",
     "minimax_blog", "deepseek_updates", "nvidia_blog", "aws_ml", "huggingface",
     "sustech_news", "sustech_math", "runway_dev", "cursor_changelog", "seed_blog",
     "gemini_api_changelog", "zcode_changelog", "siliconflow_updates", "kexue",
@@ -61,8 +61,7 @@ LOW_FREQUENCY_KEYS = frozenset({
     "cursor_changelog", "qwen_blog", "kimi_blog", "minimax_blog", "deepseek_updates",
     "zcode_changelog", "siliconflow_updates", "arxiv_math", "arxiv_stat",
     "ollama_releases", "transformers_releases", "gh_vllm", "gh_pytorch",
-    "youtube_openai", "youtube_deepmind", "youtube_anthropic", "youtube_nvidia",
-    "youtube_msr", "youtube_pytorch", "youtube_huggingface",
+
  "stats_cn", "bair", "ai_snake_oil", "openai_codex", "elevenlabs",
 })
 
@@ -123,8 +122,7 @@ def evidence_scope(source_key: str, kind: str = "", is_primary: int | bool = 0) 
 
 
 def content_types(source_key: str, kind: str, is_primary: int | bool = 0) -> tuple[str, ...]:
-    if kind == "rss" and source_key.startswith("youtube_"):
-        return ("video",)
+
     if kind == "rss" and source_key in {"cursor_changelog", "runway_dev"}:
         return ("release_note",)
     return KIND_CONTENT_TYPES.get(kind, ("article",))

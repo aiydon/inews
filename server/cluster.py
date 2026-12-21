@@ -249,67 +249,133 @@ def shingles(text: str, n: int = 5, cap: int = 800) -> set[str]:
     return {hashlib.md5(t[i : i + n].encode()).hexdigest()[:10] for i in range(0, len(t) - n + 1, step)}
 
 
+def _parse_dt(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _story_priority(row: Any) -> tuple[int, int, int, int]:
+    rank = {"verified": 0, "mostly": 1, "disputed": 2, "unverified": 3}.get(
+        str(row["status"] or ""), 4
+    )
+    return (rank, -(int(row["source_count"] or 0)), -(int(row["item_count"] or 0)), int(row["id"]))
+
+
 def merge_similar_stories() -> dict[str, int]:
-    """Merge already-created stories that share a distinctive entity set (e.g. GPT-6.3 Astra)."""
+    """Merge recent stories describing the same event, including cross-status duplicates."""
     conn = db.connect()
     merged = 0
     try:
+        from . import event_dedupe
+
         cutoff = (datetime.now(UTC) - timedelta(days=4)).isoformat(timespec="seconds")
-        for _ in range(3):
+        for _ in range(4):
             rows = conn.execute(
                 "SELECT * FROM stories WHERE updated_at>=? ORDER BY source_count DESC, heat DESC LIMIT 300",
                 (cutoff,),
             ).fetchall()
+            texts: dict[int, str] = {}
+            seen_at: dict[int, datetime] = {}
+            for row in rows:
+                sid = int(row["id"])
+                item_titles = [
+                    str(x["title"] or "")
+                    for x in conn.execute(
+                        "SELECT title FROM items WHERE story_id=? ORDER BY id LIMIT 16", (sid,)
+                    ).fetchall()
+                ]
+                texts[sid] = " ".join([str(row["title"] or ""), *item_titles])
+                seen_at[sid] = (
+                    _parse_dt(row["first_seen"])
+                    or _parse_dt(row["first_published_at"])
+                    or datetime.now(UTC)
+                )
             dead: set[int] = set()
             for i, a in enumerate(rows):
-                if a["id"] in dead:
+                aid = int(a["id"])
+                if aid in dead:
                     continue
                 for b in rows[i + 1:]:
-                    if b["id"] in dead:
+                    bid = int(b["id"])
+                    if bid in dead:
                         continue
-                    if str(a["status"]) != str(b["status"]):
-                        continue
-                    score, shared = event_sim(a["title"], b["title"])
-                    if not (score >= 0.5 or (score >= 0.12 and shared >= 3) or (score >= 0.24 and shared >= 2)):
+                    title_score, title_shared = event_sim(a["title"], b["title"])
+                    same_status = str(a["status"]) == str(b["status"])
+                    old_ok = same_status and (
+                        title_score >= 0.5
+                        or (title_score >= 0.12 and title_shared >= 3)
+                        or (title_score >= 0.24 and title_shared >= 2)
+                    )
+                    rare_a = set(event_dedupe.rare_terms(texts[aid]))
+                    rare_b = set(event_dedupe.rare_terms(texts[bid]))
+                    time_ok = abs((seen_at[aid] - seen_at[bid]).total_seconds()) <= 72 * 3600
+                    # A distinctive numbered entity (e.g. EIM1) shared across story/item titles,
+                    # plus a genuinely similar headline within 24h, identifies cross-status duplicates.
+                    specific_shared = {
+                        t for t in (rare_a & rare_b) if any(ch.isdigit() for ch in t)
+                    }
+                    title_jac = jaccard(tokens(a["title"]), tokens(b["title"]))
+                    entity_ok = (
+                        bool(specific_shared)
+                        and time_ok
+                        and title_score >= 0.2
+                        and title_jac >= 0.12
+                    )
+                    if not (old_ok or entity_ok):
                         continue
                     src_a = conn.execute(
-                        "SELECT DISTINCT source_key FROM items WHERE story_id=?", (a["id"],)
+                        "SELECT DISTINCT source_key FROM items WHERE story_id=?", (aid,)
                     ).fetchall()
                     src_b = conn.execute(
-                        "SELECT DISTINCT source_key FROM items WHERE story_id=?", (b["id"],)
+                        "SELECT DISTINCT source_key FROM items WHERE story_id=?", (bid,)
                     ).fetchall()
                     if len({r["source_key"] for r in src_a} | {r["source_key"] for r in src_b}) < 2:
                         continue
-                    target, other = (a, b) if (a["source_count"] or 0) >= (b["source_count"] or 0) else (b, a)
-                    conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (target["id"], other["id"]))
-                    for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (other["id"],)).fetchall():
+                    target, other = (a, b) if _story_priority(a) <= _story_priority(b) else (b, a)
+                    tid, oid = int(target["id"]), int(other["id"])
+                    conn.execute("UPDATE items SET story_id=? WHERE story_id=?", (tid, oid))
+                    for c in conn.execute("SELECT id FROM claims WHERE story_id=?", (oid,)).fetchall():
                         conn.execute("DELETE FROM evidence WHERE claim_id=?", (c["id"],))
-                    conn.execute("DELETE FROM claims WHERE story_id=?", (other["id"],))
-                    conn.execute("DELETE FROM repo_checks WHERE story_id=?", (other["id"],))
-                    conn.execute("DELETE FROM stories WHERE id=?", (other["id"],))
+                    conn.execute("DELETE FROM claims WHERE story_id=?", (oid,))
+                    conn.execute("DELETE FROM repo_checks WHERE story_id=?", (oid,))
+                    conn.execute("DELETE FROM stories WHERE id=?", (oid,))
                     conn.execute(
                         "INSERT OR IGNORE INTO story_merges(target_story_id,merged_story_id,reason,merged_at) VALUES(?,?,?,?)",
-                        (target["id"], other["id"], "similar_title", db.now()),
+                        (tid, oid, "similar_title" if old_ok else "same_event_entity", db.now()),
                     )
                     reliable_sql = dates.reliable_date_sql("i")
+                    target_seen = _parse_dt(target["first_seen"])
+                    other_seen = _parse_dt(other["first_seen"])
+                    first_seen = min(
+                        [x for x in (target_seen, other_seen) if x is not None] or [datetime.now(UTC)]
+                    ).isoformat(timespec="seconds")
                     conn.execute(
                         f"""UPDATE stories SET item_count=(SELECT COUNT(*) FROM items WHERE story_id=?),
                            source_count=(SELECT COUNT(DISTINCT source_key) FROM items WHERE story_id=?),
-                           updated_at=?,
+                           first_seen=?, updated_at=?,
                            first_published_at=COALESCE(
                              (SELECT MIN({reliable_sql}) FROM items i WHERE i.story_id=?), '')
                            WHERE id=?""",
-                        (target["id"], target["id"], db.now(), target["id"], target["id"]),
+                        (tid, tid, first_seen, db.now(), tid, tid),
                     )
-                    dead.add(other["id"])
+                    texts[tid] = f"{texts[aid]} {texts[bid]}"
+                    seen_at[tid] = min(seen_at[aid], seen_at[bid])
+                    dead.add(oid)
                     merged += 1
+                    if oid == aid:
+                        break
             conn.commit()
             if not dead:
                 break
     finally:
         conn.close()
     return {"merged": merged}
-
 
 def _merge_ids(conn, ids: list[int]) -> int:
     stories = [conn.execute("SELECT * FROM stories WHERE id=?", (i,)).fetchone() for i in ids]
