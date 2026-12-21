@@ -18,7 +18,7 @@ make stop       # 停止全部后台进程（含 pi 子进程）
 - `/` 总览：全球覆盖、已核实、词云、趋势四个标签，默认显示地图与多国报道。
 - 词云：按 1 小时 / 6 小时 / 24 小时 / 7 天统计可见事件的标题、摘要和标签，使用 `jieba` 分词与仓库内置停用词表，点击热词可筛选信息流。
 - `/feed` 信息流：统一展示新闻事件、GitHub 开源项目和可持续追踪的多平台热榜条目；新闻与热榜使用一致卡片与 API 字段（含媒体摘要，封面图缓存地址相对 API Base URL 解析）；GitHub 项目以 README 摘要作为正文摘要；支持状态、时间、分类、关键词、国家、重要度/可信度阈值筛选。
-- `/digest` 简报：默认按前一天（Asia/Shanghai）汇总，可切换每日 / 每周、日期、领域和完整/紧凑阅读；领域按语义分类为 AI、科技、财经、政治、社会、文化，另有「研究进展」汇集论文、项目与模型来源；研究进展由后端筛选排序，排除机器人版号与 release note，未核实条目仅保留高信号 curated 来源并限量，按首次收录/趋势记录时间归期，每条只出现一次；支持分享、复制 Markdown/链接。
+- `/digest` 简报：默认按前一天（Asia/Shanghai）汇总，可切换每日 / 每周、日期、领域和完整/紧凑阅读。日报覆盖锚点当天自然日；周报覆盖以锚点为终点（省略日期时默认当天）的最近 7 个自然日，`start_date=date-6`、`end_date=date`、`window_hours=168`。领域按语义分类为 AI、科技、财经、政治、社会、文化，另有「研究进展」汇集论文、项目与模型来源，以及独立「热榜」分组；热榜条目带抓取时间 `captured_at`，历史刊期读取日期快照（周报起止日期均包含），每平台最多 2 条、总计最多 12 条并合并跨平台重复标题。AI 分组只保留核心事件；低置信度边缘 AI 误分类或仅由通用 AI 标签造成的边缘事件会改归最佳非 AI 领域而不丢弃，真实 AI 边缘事件仍在候选池以 `relevance=edge` 审计。研究进展由后端筛选排序，排除机器人版号与 release note，未核实条目仅保留高信号 curated 来源并限量，按首次收录/趋势记录时间归期，每条只出现一次；可信（verified/mostly）研究条目与普通编辑条目一样附带支持 claims、完整本地媒体和媒体摘要字段，未核实 curated 条目这些字段保持为空。顶层计数包含 `story_count`（全部展示条目）、`editorial_count`（前六个编辑领域）、`research_count` 和 `hot_count`；支持分享、复制 Markdown/链接。
 - `/agent` 提示词：统一列出全部数据接口和输出规范，由 agent 自行决定数据范围与输出形式。
 - `/keywords` 关键词：只读知识图谱，11 个领域向下派生，每个领域和词条支持一步、多步、实时联想；点击节点或联想词进入信息流筛选。
 - `/story/<id>` 详情：声明、代码仓库、聚合来源分标签查看；含最多 24 项图片/视频媒体轮播；左侧全局导航固定，侧栏显示下一轮时间。
@@ -203,7 +203,7 @@ scripts/          start / stop / status
 - `GET /api/feed` 统一信息流（事件 + GitHub 项目 + 热榜；支持 `status category keyword country q window sort min_importance min_confidence limit offset`；列表只带媒体摘要）。
   - `GET /api/stories/{id}` 事件详情（声明、证据、来源、仓库、完整本地 `media` 与核验状态；`detail_url`/`url` 明确区分 API 与网页入口）。
   - `GET /api/stories/batch?ids=...&view=list|full` 批量读取最多 20 个事件；`view=list` 为轻量字段，不返回完整 claims/media。
-- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周简报。省略 `date` 时日报默认 Asia/Shanghai 前一自然日；**不再按条数截断**：AI 只保留核心事件，主题内按 `rank_score`（重要度、来源权重、机构/来源多样性、GitHub/Hugging Face 优先位）排序；返回该窗口全部符合条件事件、全部支持 claims 和每个事件的完整本地媒体；历史热榜读取每日快照。
+- `GET /api/digest?period=daily|weekly&date=YYYY-MM-DD` 每日/每周简报。省略 `date` 时日报默认 Asia/Shanghai 前一自然日、周报默认当天；日报为当天自然日，周报为以 `date` 为锚点的最近 7 个自然日（含锚点，`start_date=date-6`、`end_date=date`、`window_hours=168`，`label`/`range_label` 为 `YYYY-MM-DD ~ YYYY-MM-DD`）。**不再按条数截断**：AI 只保留核心事件（低置信度或仅通用 AI 标签的边缘误分类回退到非 AI 领域，真实 AI 边缘语义保留在候选接口审计），主题内按 `rank_score`（重要度、来源权重、机构/来源多样性、GitHub/Hugging Face 优先位）排序；返回该窗口全部符合条件事件、全部支持 claims 和每个事件的完整本地媒体及媒体摘要字段。`sections` 固定顺序为 AI、科技、财经、政治、社会、文化、研究进展、热榜并省略空分组，顶层返回 `story_count`、`editorial_count`、`research_count`、`hot_count` 等计数；可信研究条目附带 claims/媒体/摘要，未核实 curated 条目保持空；热榜为独立 `kind=hot` 分组，条目带 `captured_at` 抓取时间与 `hot:<platform>:<id>` 身份，历史刊期（含周报起止日期）读取对应每日快照。
 - `GET /api/digest/candidates` 完整选题候选池（分页、去重/公告分组、快照版本、统计；`mode=date_review` 获取日期待查，不再另设端点）。详见 [docs/DIGEST_CANDIDATES.md](docs/DIGEST_CANDIDATES.md)。
 - `GET /api/bootstrap` 首页聚合（事件、统计、信源、预算、热榜摘要）。
 - `GET /api/sources` 信源状态、质量分和媒体统计。

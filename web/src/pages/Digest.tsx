@@ -13,16 +13,21 @@ import MediaCarousel, { summarizeMedia } from "../components/MediaCarousel";
 import {
   beijingDateKey,
   defaultDigestDate,
+  digestRangeLabel,
   fmtFullDate,
   formatIssueDate,
   formatSourceSummary,
+  isValidIsoDate,
   isTodayBeijing,
   shiftIsoDate,
   statusLabel,
   timeAgo,
+  verificationKindLabel,
 } from "../ui";
 
 const RESEARCH_DOMAIN = "研究进展";
+const HOT_DOMAIN = "热榜";
+const DIGEST_SECTION_ORDER = ["AI", "科技", "财经", "政治", "社会", "文化", RESEARCH_DOMAIN, HOT_DOMAIN];
 const RESEARCH_TYPE_LABEL: Record<string, string> = {
   paper: "论文",
   project: "项目",
@@ -35,9 +40,10 @@ const PERIODS = [
 ];
 
 type ReadingMode = "full" | "compact";
+type SectionKind = "topic" | "research" | "hot";
 
 function validDate(value: string | null): string | null {
-  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  return isValidIsoDate(value) ? value : null;
 }
 
 function initialPeriod(): "daily" | "weekly" {
@@ -49,7 +55,9 @@ function initialPeriodForDate(): "daily" | "weekly" {
 }
 
 function initialDate(period: "daily" | "weekly"): string {
-  return validDate(new URLSearchParams(window.location.search).get("date")) || defaultDigestDate(period);
+  const fromUrl = validDate(new URLSearchParams(window.location.search).get("date"));
+  if (fromUrl && fromUrl <= beijingDateKey()) return fromUrl;
+  return defaultDigestDate(period);
 }
 
 function initialDomain(): string {
@@ -64,6 +72,13 @@ function sectionDomain(section: Pick<DigestSection, "domain" | "topic">): string
   return section.domain || section.topic || "其他";
 }
 
+function sectionKindOf(section: Pick<DigestSection, "kind" | "domain" | "topic">): SectionKind {
+  const label = sectionDomain(section);
+  if (section.kind === "hot" || label === HOT_DOMAIN) return "hot";
+  if (section.kind === "research" || label === RESEARCH_DOMAIN) return "research";
+  return "topic";
+}
+
 function fmtCount(n: number | null | undefined): string {
   return (n ?? 0).toLocaleString("zh-CN");
 }
@@ -72,18 +87,75 @@ function groupSections(data: DigestData): DigestSection[] {
   const byDomain = new Map<string, DigestSection>();
   for (const section of data.sections ?? []) {
     const domain = sectionDomain(section);
+    const kind = sectionKindOf(section);
     const stories = section.stories ?? [];
     const existing = byDomain.get(domain);
     if (existing) {
       existing.stories.push(...stories);
       existing.importance = Math.max(existing.importance ?? 0, section.importance ?? 0);
+      if (existing.kind !== kind && kind !== "topic") existing.kind = kind;
     } else {
-      byDomain.set(domain, { ...section, domain, topic: domain, stories: [...stories] });
+      byDomain.set(domain, { ...section, domain, topic: domain, kind, stories: [...stories] });
     }
   }
+  const order = (label: string) => {
+    const index = DIGEST_SECTION_ORDER.indexOf(label);
+    return index === -1 ? DIGEST_SECTION_ORDER.length : index;
+  };
   return [...byDomain.values()].sort(
-    (a, b) => Number(sectionDomain(b) === "AI") - Number(sectionDomain(a) === "AI"),
+    (a, b) =>
+      order(sectionDomain(a)) - order(sectionDomain(b)) ||
+      sectionDomain(a).localeCompare(sectionDomain(b), "zh-CN"),
   );
+}
+
+type DigestCounts = {
+  total: number;
+  editorial: number;
+  research: number;
+  hot: number;
+  candidateRows: number | null;
+};
+
+function digestCounts(data: DigestData): DigestCounts {
+  let editorial = 0;
+  let research = 0;
+  let hot = 0;
+  for (const section of data.sections ?? []) {
+    const count = section.stories?.length ?? 0;
+    const kind = sectionKindOf(section);
+    if (kind === "hot") hot += count;
+    else if (kind === "research") research += count;
+    else editorial += count;
+  }
+  const apiEditorial = data.editorial_count ?? data.eligible_count;
+  const finalEditorial = apiEditorial ?? editorial;
+  const finalResearch = data.research_count ?? research;
+  const finalHot = data.hot_count ?? hot;
+  const total = data.story_count ?? finalEditorial + finalResearch + finalHot;
+  return {
+    total,
+    editorial: finalEditorial,
+    research: finalResearch,
+    hot: finalHot,
+    candidateRows: typeof data.candidate_row_count === "number" ? data.candidate_row_count : null,
+  };
+}
+
+function digestSummaryText(data: DigestData, sectionCount: number): string {
+  const counts = digestCounts(data);
+  const parts = [`共 ${fmtCount(counts.total)} 条`];
+  if (counts.editorial > 0) parts.push(`新闻 ${fmtCount(counts.editorial)}`);
+  if (counts.research > 0) parts.push(`研究进展 ${fmtCount(counts.research)}`);
+  if (counts.hot > 0) parts.push(`热榜 ${fmtCount(counts.hot)}`);
+  parts.push(`${fmtCount(sectionCount)} 个领域`);
+  if (data.period === "weekly") {
+    const range = digestRangeLabel(data.period, data.date, data.range_label, data.start_date, data.end_date);
+    parts.push(`${range}（北京时间，近 7 天）`);
+  } else {
+    parts.push("北京时间自然日");
+  }
+  return parts.join(" · ");
 }
 
 function absoluteUrl(url: string): string {
@@ -99,28 +171,81 @@ function buildDigestMarkdown(
   shareUrl: string,
 ): string {
   const lines: string[] = [];
-  const periodLabel = data.period === "weekly" ? "每周" : "每日";
-  lines.push(`# inews 简报 · ${data.range_label || data.label || data.date}`);
+  const counts = digestCounts(data);
+  const rangeLabel = digestRangeLabel(data.period, data.date, data.range_label, data.start_date, data.end_date);
+  const startDate = data.start_date || data.start?.slice(0, 10) || data.date;
+  const endDate = data.end_date || data.end?.slice(0, 10) || data.date;
+  const canonicalLink = absoluteUrl(shareUrl);
+  const periodLabel = data.period === "weekly" ? "每周（北京时间近 7 天）" : "每日（北京时间自然日）";
+  lines.push(`# inews 简报 · ${rangeLabel}`);
   lines.push("");
-  lines.push(`- 周期：${periodLabel}（${data.date}）`);
-  lines.push(`- 时间范围：${data.start_date || data.start} 至 ${data.end_date || data.end}`);
-  lines.push(`- 规模：${data.story_count} 条事件，${data.eligible_count} 条候选，${sections.length} 个领域`);
-  lines.push(`- 链接：${shareUrl}`);
+  lines.push(`- 周期：${periodLabel}`);
+  lines.push(`- 时间范围：${startDate} 至 ${endDate}${data.period === "weekly" ? "（含首尾，共 7 天）" : ""}`);
+  lines.push(
+    `- 规模：共 ${fmtCount(counts.total)} 条（普通新闻 ${fmtCount(counts.editorial)} · 研究进展 ${fmtCount(counts.research)} · 热榜 ${fmtCount(counts.hot)}），${fmtCount(sections.length)} 个领域`,
+  );
+  if (counts.candidateRows !== null) {
+    lines.push(`- 候选池：${fmtCount(counts.candidateRows)} 行`);
+  }
+  lines.push(`- 链接：${canonicalLink}`);
   for (const section of sections) {
+    const kind = sectionKindOf(section);
     lines.push("", `## ${sectionDomain(section)}（${section.stories.length} 条）`);
+    if (kind === "hot") {
+      lines.push("", "> 热榜为抓取时点快照，仅表示榜单热度，不代表事件已经独立核实。");
+    }
     section.stories.forEach((story, index) => {
       const title = story.title || "未命名事件";
       const link = absoluteUrl(story.url || story.primary_url || "");
       lines.push("", `### ${index + 1}. ${title}`);
-      const meta = [
-        `状态：${statusLabel(story.status)}`,
-        story.verification_kind ? `核实方式：${story.verification_kind === "official_self_report" ? "官方自述" : story.verification_kind === "independent_verification" ? "独立验证" : story.verification_kind}` : "",
-        `报道渠道：${fmtCount(story.source_count)}`,
-      ].filter(Boolean);
-      lines.push(`- ${meta.join(" · ")}`);
-      if (story.source_names?.length) lines.push(`- 信源：${story.source_names.join("、")}`);
+      const meta: string[] = [];
+      if (kind === "hot") {
+        const captured = story.captured_at || story.last_seen || "";
+        const platform = story.platform_name || story.source_names?.filter(Boolean).join("、");
+        if (platform) meta.push(`平台：${platform}`);
+        if (typeof story.rank === "number") meta.push(`第 ${story.rank} 位`);
+        if (captured) meta.push(`热榜快照：${fmtFullDate(captured)}`);
+      } else if (kind === "research") {
+        meta.push(
+          `状态：${
+            story.status === "unverified"
+              ? "来源收录（尚未完成声明级独立核查）"
+              : statusLabel(story.status)
+          }`,
+        );
+        const verification = verificationKindLabel(story.verification_kind);
+        if (verification) meta.push(`核实方式：${verification}`);
+        if (story.research_types?.length) {
+          meta.push(
+            `研究类型：${story.research_types
+              .map((kindName) => RESEARCH_TYPE_LABEL[kindName] || kindName)
+              .join("、")}`,
+          );
+        }
+        if (typeof story.research_signal === "number") meta.push(`研究信号：${story.research_signal}`);
+        if (story.tracked_at) meta.push(`首次收录：${fmtFullDate(story.tracked_at)}`);
+      } else {
+        meta.push(`状态：${statusLabel(story.status)}`);
+        const verification = verificationKindLabel(story.verification_kind);
+        if (verification) meta.push(`核实方式：${verification}`);
+        meta.push(`报道渠道：${fmtCount(story.source_count)}`);
+      }
+      if (meta.length) lines.push(`- ${meta.join(" · ")}`);
+      if (kind !== "hot" && story.source_names?.length) {
+        lines.push(`- 信源：${story.source_names.join("、")}`);
+      }
+      const mediaCount = story.media_count ?? story.media?.length ?? 0;
+      if (kind !== "hot" && mediaCount > 0) {
+        const videoCount = story.video_count ?? 0;
+        const imageCount = Math.max(0, mediaCount - videoCount);
+        const mediaParts = [
+          imageCount > 0 ? `${imageCount} 张图片` : "",
+          videoCount > 0 ? `${videoCount} 个视频` : "",
+        ].filter(Boolean);
+        if (mediaParts.length) lines.push(`- 媒体：${mediaParts.join(" · ")}`);
+      }
       if (story.summary) lines.push("", story.summary);
-      const claims = (story.claims ?? []).filter(Boolean);
+      const claims = kind === "hot" ? [] : (story.claims ?? []).filter(Boolean);
       if (claims.length > 0) {
         lines.push("", "**核心依据**");
         claims.forEach((claim) => lines.push(`- ${claim}`));
@@ -268,14 +393,22 @@ const ResearchItem = memo(function ResearchItem({
   const url = story.url || story.primary_url || "";
   const external = story.external ?? /^https?:\/\//.test(url);
   const tracked = story.tracked_at || story.published_at;
-  const sourceLabel = formatSourceSummary(
-    story.publisher_names,
-    story.source_names,
-    story.source_count,
-  );
+  const sourceNames = (story.source_names ?? []).filter(Boolean);
+  const sourceCount = Math.max(story.source_count ?? 0, sourceNames.length);
+  const sourceLabel = formatSourceSummary(undefined, sourceNames, sourceCount);
   const types = story.research_types ?? [];
+  const claims = (story.claims ?? []).filter(Boolean);
+  const visibleClaims = compact ? [] : claims.slice(0, 3);
+  const hiddenClaims = compact ? 0 : Math.max(0, claims.length - visibleClaims.length);
+  const mediaSummary = useMemo(() => summarizeMedia(story.media), [story.media]);
+  const { items: media, total: mediaCount, videos: videoCount } = mediaSummary;
+  const images = mediaCount - videoCount;
+  const researchSignal =
+    typeof story.research_signal === "number" && Number.isFinite(story.research_signal)
+      ? story.research_signal
+      : null;
   return (
-    <article className="research-item">
+    <article className={`research-item${compact ? " is-compact" : ""}`}>
       <div className="research-item-meta">
         {story.status === "unverified" ? (
           <span className="research-status-indexed" title="按研究来源收录，尚未完成声明级独立核查">
@@ -290,6 +423,11 @@ const ResearchItem = memo(function ResearchItem({
             {RESEARCH_TYPE_LABEL[kind] || kind}
           </span>
         ))}
+        {researchSignal !== null && (
+          <span className="research-signal" title="由来源权重、引用与公开关注信号计算">
+            研究信号 {researchSignal}
+          </span>
+        )}
         {story.category && story.category !== "其他" && (
           <span className="research-category">{story.category}</span>
         )}
@@ -306,7 +444,43 @@ const ResearchItem = memo(function ResearchItem({
           {title}
         </Link>
       )}
-      {!compact && story.summary && <p className="research-summary">{story.summary}</p>}
+      {story.summary && <p className="research-summary">{story.summary}</p>}
+
+      {visibleClaims.length > 0 && (
+        <div className="digest-evidence">
+          <span className="digest-evidence-label">关键事实</span>
+          <ul className="digest-claims">
+            {visibleClaims.map((claim, idx) => (
+              <li key={idx}>{claim}</li>
+            ))}
+          </ul>
+          {hiddenClaims > 0 && (
+            <details className="digest-more-claims">
+              <summary>另有 {hiddenClaims} 条关键事实</summary>
+              <ul className="digest-claims">
+                {claims.slice(3).map((claim, idx) => (
+                  <li key={idx}>{claim}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
+      {!compact && media.length > 0 && (
+        <details className="digest-media">
+          <summary>
+            图片与视频
+            <span>
+              {images > 0 ? `${images} 张图片` : ""}
+              {images > 0 && videoCount > 0 ? " · " : ""}
+              {videoCount > 0 ? `${videoCount} 个视频` : ""}
+            </span>
+          </summary>
+          <MediaCarousel media={media} compact />
+        </details>
+      )}
+
       <div className="research-foot">
         <span>{sourceLabel}</span>
         {url && (
@@ -323,23 +497,107 @@ const ResearchItem = memo(function ResearchItem({
   );
 });
 
+const HotItem = memo(function HotItem({
+  story,
+  rank,
+  compact,
+}: {
+  story: DigestStory;
+  rank: number;
+  compact: boolean;
+}) {
+  const title = story.title || "未命名热榜条目";
+  const url = story.url || story.primary_url || "";
+  const external = story.external ?? /^https?:\/\//.test(url);
+  const capturedAt = story.captured_at || story.last_seen || "";
+  const platform = story.platform_name || (story.source_names ?? []).filter(Boolean).join("、");
+  const snapshotLabel = capturedAt ? `热榜快照：${fmtFullDate(capturedAt)}` : "热榜快照";
+  const rankText = typeof story.rank === "number" ? `第 ${story.rank} 位` : "";
+  const summary = (story.summary ?? "").trim();
+  const summaryIsMeta =
+    !!summary &&
+    ((!!platform && (summary === `${platform} ${rankText}` || summary === `${platform} 第${story.rank}位`)) ||
+      (!platform && !!rankText && summary === rankText));
+  return (
+    <article className={`hot-item digest-item${compact ? " is-compact" : ""}`}>
+      <div className="digest-rank" aria-label={`热榜第 ${rank} 条`}>
+        {String(rank).padStart(2, "0")}
+      </div>
+      <div className="digest-item-body">
+        {!url ? (
+          <span className="digest-title">{title}</span>
+        ) : external ? (
+          <a href={url} target="_blank" rel="noreferrer" className="digest-title">
+            {title}
+          </a>
+        ) : (
+          <Link to={url} className="digest-title">
+            {title}
+          </Link>
+        )}
+        {summary && !summaryIsMeta && <p className="digest-summary hot-summary">{summary}</p>}
+        <div className="hot-item-meta">
+          {platform && <span className="hot-platform">{platform}</span>}
+          {rankText && <span className="hot-rank">{rankText}</span>}
+          <span
+            className="hot-snapshot"
+            title={capturedAt ? fmtFullDate(capturedAt) : "仅表示热榜抓取时点"}
+          >
+            {snapshotLabel}
+          </span>
+        </div>
+        {url && (
+          <div className="hot-item-foot">
+            {external ? (
+              <a href={url} target="_blank" rel="noreferrer">打开榜单原文 ↗</a>
+            ) : (
+              <Link to={url}>查看详情 →</Link>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+});
+
 export default function Digest() {
   const [period, setPeriod] = useState<"daily" | "weekly">(initialPeriodForDate);
   const [date, setDate] = useState(() => initialDate(initialPeriodForDate()));
+  const [dateDraft, setDateDraft] = useState(() => initialDate(initialPeriodForDate()));
+  const [dateError, setDateError] = useState("");
   const [domain, setDomain] = useState(initialDomain);
   const [mode, setMode] = useState<ReadingMode>(initialMode);
   const [copyMsg, setCopyMsg] = useState("");
+  const [urlSync, setUrlSync] = useState(0);
   const menuRef = useRef<HTMLDetailsElement>(null);
-  const { data, error, reload } = useApi<DigestData>(
+  const { data, error, errorDetail, reload } = useApi<DigestData>(
     `/api/digest?period=${period}&date=${date}`,
     60000,
   );
   const ready = data && data.period === period && data.date === date ? data : null;
   const sections = useMemo(() => (ready ? groupSections(ready) : []), [ready]);
+  const summaryText = useMemo(
+    () => (ready ? digestSummaryText(ready, sections.length) : ""),
+    [ready, sections.length],
+  );
+  const rangeText = ready
+    ? digestRangeLabel(ready.period, ready.date, ready.range_label, ready.start_date, ready.end_date)
+    : digestRangeLabel(period, date);
+  const errorMessage = useMemo(() => {
+    const detailText = errorDetail?.detail || error || "";
+    const meta = [
+      errorDetail?.code ? `错误代码：${errorDetail.code}` : "",
+      errorDetail?.requestId ? `请求 ID：${errorDetail.requestId}` : "",
+    ].filter(Boolean);
+    const text = [detailText, ...meta].filter(Boolean).join(" · ");
+    return text || "请稍后重试。";
+  }, [error, errorDetail]);
   const activeDomain = useMemo(() => {
     if (sections.some((section) => sectionDomain(section) === domain)) return domain;
-    return sections[0] ? sectionDomain(sections[0]) : domain || "AI";
-  }, [sections, domain]);
+    if (sections[0]) return sectionDomain(sections[0]);
+    if (ready) return "AI";
+    return domain || "AI";
+  }, [sections, domain, ready]);
   const visibleSections = useMemo(
     () => sections.filter((section) => sectionDomain(section) === activeDomain),
     [sections, activeDomain],
@@ -355,20 +613,31 @@ export default function Digest() {
     return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
   }, [period, date, activeDomain, compact]);
   const isToday = isTodayBeijing(date);
-  const isDefaultDate = date === defaultDigestDate(period);
+  const today = beijingDateKey();
+  const weeklyEnd = ready?.end_date || date;
+  const isCurrentWeekly = period === "weekly" && weeklyEnd === today;
+  const isCurrentIssue = period === "daily" ? isToday : isCurrentWeekly;
+  const shiftedNext = shiftIsoDate(date, step);
+  const nextDate = shiftedNext > today ? today : shiftedNext;
+
+  useEffect(() => {
+    setDateDraft(date);
+    setDateError("");
+  }, [date, period]);
 
   useEffect(() => {
     const params = new URLSearchParams();
     params.set("period", period);
     params.set("date", date);
-    if (domain) params.set("domain", domain);
+    const canonicalDomain = ready ? activeDomain : domain || "AI";
+    params.set("domain", canonicalDomain);
     if (compact) params.set("view", "compact");
     const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (nextUrl !== currentUrl) {
       window.history.replaceState(window.history.state, "", nextUrl);
     }
-  }, [period, date, domain, compact]);
+  }, [period, date, domain, activeDomain, ready, compact, urlSync]);
 
   useEffect(() => {
     if (!copyMsg) return;
@@ -400,10 +669,16 @@ export default function Digest() {
       if (window.location.pathname !== "/digest") return;
       const params = new URLSearchParams(window.location.search);
       const nextPeriod = params.get("period") === "weekly" ? "weekly" : "daily";
+      const nextDateParam = validDate(params.get("date"));
       setPeriod(nextPeriod);
-      setDate(validDate(params.get("date")) || defaultDigestDate(nextPeriod));
+      setDate(
+        nextDateParam && nextDateParam <= beijingDateKey()
+          ? nextDateParam
+          : defaultDigestDate(nextPeriod),
+      );
       setDomain(params.get("domain") || "AI");
       setMode(params.get("view") === "compact" ? "compact" : "full");
+      setUrlSync((n) => n + 1);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -411,8 +686,23 @@ export default function Digest() {
 
   function switchPeriod(next: "daily" | "weekly") {
     setPeriod(next);
-    setDate(defaultDigestDate(next));
-    setDomain("AI");
+  }
+
+  function commitDateInput() {
+    const raw = dateDraft.trim();
+    if (!isValidIsoDate(raw)) {
+      setDateError("请输入有效日期（YYYY-MM-DD）");
+      setDateDraft(date);
+      return;
+    }
+    if (raw > beijingDateKey()) {
+      setDateError("不能选择未来日期");
+      setDateDraft(date);
+      return;
+    }
+    setDateError("");
+    setDateDraft(raw);
+    if (raw !== date) setDate(raw);
   }
 
   async function copyMarkdown() {
@@ -430,13 +720,17 @@ export default function Digest() {
 
   async function shareDigest() {
     if (!ready) return;
-    const title = `inews 简报 · ${ready.range_label || ready.date}`;
+    const shareTitle = `inews 简报 · ${rangeText}`;
+    const shareText =
+      ready.period === "weekly"
+        ? `每周简报 ${rangeText}（北京时间近 7 天）`
+        : `每日简报 ${formatIssueDate(ready.date)}`;
     const nav = navigator as Navigator & {
       share?: (payload: { title: string; text: string; url: string }) => Promise<void>;
     };
     if (typeof nav.share === "function") {
       try {
-        await nav.share({ title, text: ready.label || ready.range_label, url: shareLink });
+        await nav.share({ title: shareTitle, text: shareText, url: shareLink });
         return;
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;
@@ -470,12 +764,19 @@ export default function Digest() {
 
       <div className="issue-bar">
         <div className="issue-date">
-          <h2>{formatIssueDate(date)}</h2>
+          <h2>{period === "weekly" ? rangeText : formatIssueDate(ready?.date || date)}</h2>
           <span className="issue-meta">
-            {period === "daily" ? "Asia/Shanghai 自然日" : "Asia/Shanghai 自然周"}
-            {isToday && period === "daily" && " · 今日简报，持续更新"}
-            {!isDefaultDate && " · 历史刊期"}
+            {period === "daily" ? "Asia/Shanghai 自然日" : "Asia/Shanghai 近 7 天（含结束日，北京时间）"}
+            {period === "weekly" && ` · 截至 ${weeklyEnd}`}
+            {period === "daily" && isToday && " · 今日简报，持续更新"}
+            {isCurrentWeekly && " · 当前刊期，持续更新"}
+            {!isCurrentIssue && " · 历史刊期"}
           </span>
+          {dateError && (
+            <span className="issue-date-error" role="alert">
+              {dateError}
+            </span>
+          )}
         </div>
         <div className="issue-controls">
           <button
@@ -491,16 +792,24 @@ export default function Digest() {
             <input
               type="text"
               inputMode="numeric"
-              value={date}
+              value={dateDraft}
               maxLength={10}
               placeholder="YYYY-MM-DD"
               aria-label="选择简报日期，格式为年-月-日"
+              aria-invalid={dateError ? true : undefined}
               onChange={(e) => {
-                const value = e.target.value.trim();
-                if (validDate(value)) setDate(value);
+                setDateDraft(e.target.value);
+                if (dateError) setDateError("");
               }}
-              onBlur={(e) => {
-                if (!validDate(e.target.value.trim())) e.target.value = date;
+              onBlur={commitDateInput}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitDateInput();
+                } else if (e.key === "Escape") {
+                  setDateDraft(date);
+                  setDateError("");
+                }
               }}
             />
           </label>
@@ -508,16 +817,16 @@ export default function Digest() {
             type="button"
             className="btn-quiet issue-next"
             aria-label="下一期"
-            disabled={date >= beijingDateKey()}
-            onClick={() => setDate(shiftIsoDate(date, step))}
+            disabled={date >= today}
+            onClick={() => setDate(nextDate)}
           >
             <span className="btn-label">下一期</span> ›
           </button>
-          {!isDefaultDate && (
+          {!isCurrentIssue && (
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setDate(defaultDigestDate(period))}
+              onClick={() => setDate(today)}
             >
               最新一期
             </button>
@@ -527,9 +836,7 @@ export default function Digest() {
 
       <div className="digest-subbar">
         {ready ? (
-          <p className="digest-summary-line">
-            {fmtCount(ready.story_count)} 条事件 · {sections.length} 个领域 · 北京时间自然日
-          </p>
+          <p className="digest-summary-line">{summaryText}</p>
         ) : (
           <span className="digest-summary-line">正在整理简报</span>
         )}
@@ -596,7 +903,7 @@ export default function Digest() {
       )}
 
       {error && (
-        <ErrorState title="暂时无法生成简报" message="请稍后重试。" onRetry={reload} />
+        <ErrorState title="暂时无法生成简报" message={errorMessage} onRetry={reload} />
       )}
       {!ready && !error && <Loading label="正在生成简报" />}
       {ready && sections.length === 0 && (
@@ -607,11 +914,43 @@ export default function Digest() {
         <div className="digest-sections">
           {visibleSections.map((section) => {
             const label = sectionDomain(section);
-            const isResearch = section.kind === "research" || label === RESEARCH_DOMAIN;
+            const kind = sectionKindOf(section);
+            const isResearch = kind === "research";
+            const isHot = kind === "hot";
             const allStories = section.stories;
+            const latestCaptured = isHot
+              ? allStories
+                  .map((story) => story.captured_at || story.last_seen || "")
+                  .filter(Boolean)
+                  .sort()
+                  .at(-1) || ""
+              : "";
             return (
-              <section key={label} className={`digest-section${isResearch ? " research-section" : ""}`}>
-                {isResearch ? (
+              <section
+                key={label}
+                className={`digest-section${isResearch ? " research-section" : ""}${isHot ? " hot-section" : ""}`}
+              >
+                {isHot ? (
+                  <>
+                    <div className="hot-list-head">
+                      <span>
+                        热榜快照 · 抓取时点热度，不代表事件已核实
+                        {latestCaptured ? ` · 最近抓取 ${fmtFullDate(latestCaptured)}` : ""}
+                      </span>
+                      <span>共 {fmtCount(allStories.length)} 条</span>
+                    </div>
+                    <div className="hot-list">
+                      {allStories.map((story, index) => (
+                        <HotItem
+                          key={story.id}
+                          story={story}
+                          rank={index + 1}
+                          compact={compact}
+                        />
+                      ))}
+                    </div>
+                  </>
+                ) : isResearch ? (
                   <>
                     <div className="research-list-head">
                       <span>按可信度与来源信号筛选排序 · 每条只记录一次</span>

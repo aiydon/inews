@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import config, dates, db, digest, event_dedupe, provenance, ranking, subjects
+from . import cluster, config, dates, db, digest, event_dedupe, provenance, ranking, subjects, taxonomy
 from . import media as media_mod
 
 STORY_STATUSES = config.STORY_STATUSES
@@ -221,6 +221,7 @@ def _story_base(
     items: list[dict[str, Any]],
     term_domains: dict[str, str],
     now: datetime | None = None,
+    topic_hint: str | None = None,
 ) -> dict[str, Any]:
     keywords = db.json_load(row.get("keywords_json"), [])
     if not isinstance(keywords, list):
@@ -228,7 +229,7 @@ def _story_base(
     keywords = [str(k) for k in keywords]
     title = str(row.get("title_zh") or row.get("title") or "")
     summary = str(row.get("summary_zh") or row.get("summary") or "")
-    topic = digest._domain_for(
+    topic = str(topic_hint or "").strip() or digest._domain_for(
         title, summary, keywords, str(row.get("category") or ""), term_domains
     )
     story_date = dates.aggregate_story_date(items, str(row.get("first_seen") or ""))
@@ -395,6 +396,63 @@ def _merge_duplicate(primary: dict[str, Any], other: dict[str, Any]) -> None:
     )
 
 
+def _event_dedupe_union(pool: list[dict[str, Any]], find, union) -> None:
+    """Merge same-status same-topic event variants with the digest deduper."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in pool:
+        title = str(item.get("title") or "")
+        if not title:
+            continue
+        key = (_status_class(str(item.get("status") or "")), str(item.get("topic") or ""))
+        groups.setdefault(key, []).append(item)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        features: list[tuple[int, dict[str, Any]]] = []
+        rare_buckets: dict[str, list[int]] = {}
+        token_buckets: dict[str, list[int]] = {}
+        for idx, item in enumerate(group):
+            title = str(item.get("title") or "")
+            features.append((int(item["id"]), item))
+            for term in event_dedupe.rare_terms(title):
+                rare_buckets.setdefault(term, []).append(idx)
+            for token in set(cluster.tokens(title)):
+                if token[:1].isdigit():
+                    continue
+                token_buckets.setdefault(token, []).append(idx)
+        max_freq = max(12, min(60, len(group) // 5))
+        token_index = {
+            token: bucket for token, bucket in token_buckets.items()
+            if 2 <= len(bucket) <= max_freq
+        }
+        seen: set[tuple[int, int]] = set()
+        for bucket in [*rare_buckets.values(), *token_index.values()]:
+            if len(bucket) < 2:
+                continue
+            for pos, i in enumerate(bucket):
+                for j in bucket[pos + 1:]:
+                    pair = (i, j) if i < j else (j, i)
+                    if pair in seen:
+                        continue
+                    seen.add(pair)
+                    sid_a, a = features[pair[0]]
+                    sid_b, b = features[pair[1]]
+                    if find(sid_a) == find(sid_b):
+                        continue
+                    if event_dedupe.same_event(
+                        str(a.get("title") or ""), str(a.get("topic") or ""),
+                        str(a.get("published_at") or ""),
+                        str(b.get("title") or ""), str(b.get("topic") or ""),
+                        str(b.get("published_at") or ""),
+                        allow_hot=False,
+                        subject_a=str(a.get("subject_org_key") or ""),
+                        subject_b=str(b.get("subject_org_key") or ""),
+                        product_a=str(a.get("product_key") or ""),
+                        product_b=str(b.get("product_key") or ""),
+                    ):
+                        union(sid_a, sid_b)
+
+
 def _dedupe(pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
     parent = {int(x["id"]): int(x["id"]) for x in pool}
 
@@ -417,6 +475,7 @@ def _dedupe(pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 union(seen[scoped], int(item["id"]))
             else:
                 seen[scoped] = int(item["id"])
+    _event_dedupe_union(pool, find, union)
     grouped: dict[int, list[dict[str, Any]]] = {}
     for item in pool:
         grouped.setdefault(find(int(item["id"])), []).append(item)
@@ -511,12 +570,19 @@ def _load_pool(
 ) -> dict[str, Any]:
     rows = _window_rows(conn, win, mode)
     items_by_story = _fetch_items(conn, [int(r["id"]) for r in rows])
+    usable_rows = [r for r in rows if items_by_story.get(int(r["id"]))]
+    # Batch, persistent-cache classification shared with digest; no per-row
+    # embedding calls.
+    classes = taxonomy.classify_story_rows(conn, usable_rows)
     dated_rows = []
-    for row in rows:
+    for row, cls in zip(usable_rows, classes, strict=False):
         items = items_by_story.get(int(row["id"]), [])
         if not items:
             continue
-        candidate = _story_base(row, items, term_domains, now=now)
+        candidate = _story_base(
+            row, items, term_domains, now=now,
+            topic_hint=str(cls.get("domain") or ""),
+        )
         if topic is not None and candidate["topic"] != topic:
             continue
         if not _matches_entity(candidate, publisher, subject, product):
@@ -692,9 +758,16 @@ def _hot_stats(
     if topic is None:
         topic_count = len(rows)
     else:
+        titles = [str(r["title"] or "") for r in rows]
+        classes = taxonomy.classify_entries_cached(
+            conn,
+            [
+                {"title": title, "summary": "", "text": title, "keywords": [], "category": ""}
+                for title in titles
+            ],
+        )
         topic_count = sum(
-            1 for r in rows
-            if digest._domain_for_title(str(r["title"] or ""), term_domains) == topic
+            1 for cls in classes if str(cls.get("domain") or "社会") == topic
         )
     return {"hot_items_window": len(rows), "hot_topic_count": topic_count}
 

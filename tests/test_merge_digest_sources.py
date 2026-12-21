@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from server import cluster, config, db, digest, ingest, source_registry
+from server import cluster, config, db, digest, event_dedupe, ingest, source_registry
 
 
 @pytest.fixture()
@@ -210,3 +210,61 @@ def test_research_progress_ranks_curated_signal_and_filters_bot_releases(fresh_d
     assert paper_ids[0][0] not in by_id
     assert len(selected_scores) >= 4
     assert selected_scores == sorted(selected_scores, reverse=True)
+
+
+def test_dedupe_keeps_distinct_nasa_and_g20_stories_apart():
+    stamp = "2026-12-20T02:00:00+00:00"
+    assert not event_dedupe.same_event(
+        "NASA发布TWTR1倾转机翼试验台性能数据", "科技", stamp,
+        "NASA宣布新一代火星探测器发射时间", "科技", stamp,
+    )
+    assert not event_dedupe.same_event(
+        "习近平出席G20峰会开幕式并发表主旨讲话", "政治", stamp,
+        "习近平在G20峰会期间会见法国总统马克龙", "政治", stamp,
+        subject_a="person:xi", subject_b="person:xi",
+    )
+    items = [
+        {"id": 1, "title": "NASA发布TWTR1倾转机翼试验台性能数据", "topic": "科技",
+         "published_at": stamp, "status": "verified"},
+        {"id": 2, "title": "NASA宣布新一代火星探测器发射时间", "topic": "科技",
+         "published_at": stamp, "status": "verified"},
+        {"id": 3, "title": "习近平出席G20峰会开幕式并发表主旨讲话", "topic": "政治",
+         "published_at": stamp, "status": "verified", "subject_org_key": "person:xi"},
+        {"id": 4, "title": "习近平在G20峰会期间会见法国总统马克龙", "topic": "政治",
+         "published_at": stamp, "status": "verified", "subject_org_key": "person:xi"},
+    ]
+    kept = event_dedupe.dedupe_digest_items(items)
+    assert sorted(item["id"] for item in kept) == [1, 2, 3, 4]
+
+
+def test_dedupe_merges_high_similarity_chinese_duplicates_including_hot_variants():
+    stamp = "2026-12-20T02:00:00+00:00"
+    assert event_dedupe.same_event(
+        "习近平总书记对做好三农工作作出重要指示", "政治", stamp,
+        "中央农村工作会议部署明年三农工作，习近平作出重要指示", "政治", stamp,
+    )
+    assert event_dedupe.same_event(
+        "四部门就病猪非法屠宰事件约谈哈尔滨市政府主要负责人", "政治", stamp,
+        "国务院食安办等四部门约谈哈尔滨市政府主要负责人", "政治", stamp,
+    )
+    items = [
+        {"id": 1, "title": "习近平总书记对做好三农工作作出重要指示", "topic": "政治",
+         "published_at": stamp, "status": "verified"},
+        {"id": 2, "title": "中央农村工作会议部署明年三农工作，习近平作出重要指示", "topic": "政治",
+         "published_at": stamp, "status": "verified"},
+        {"id": 3, "title": "四部门就病猪非法屠宰事件约谈哈尔滨市政府主要负责人", "topic": "政治",
+         "published_at": stamp, "status": "verified"},
+        {"id": 4, "title": "国务院食安办等四部门约谈哈尔滨市政府主要负责人", "topic": "政治",
+         "published_at": stamp, "status": "verified"},
+    ]
+    kept = event_dedupe.dedupe_digest_items(items)
+    by_id = {item["id"]: item for item in kept}
+    assert set(by_id) == {1, 3}
+    assert by_id[1]["related_ids"] == [2]
+    assert by_id[3]["related_ids"] == [4]
+
+    assert event_dedupe.same_event(
+        "濒死病猪事件60人被采取刑事强制措施", "热榜", stamp,
+        "60人涉宰销病猪被采取强制措施", "热榜", stamp,
+        allow_hot=True,
+    )

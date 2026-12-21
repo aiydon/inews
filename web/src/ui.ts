@@ -124,6 +124,28 @@ export function shiftIsoDate(iso: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
+export function isValidIsoDate(value: string | null | undefined): boolean {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function digestRangeLabel(
+  period: "daily" | "weekly",
+  anchorDate: string,
+  rangeLabel?: string | null,
+  startDate?: string | null,
+  endDate?: string | null,
+): string {
+  if (rangeLabel && rangeLabel.trim()) return rangeLabel.trim();
+  if (period === "daily") return anchorDate;
+  const end = isValidIsoDate(endDate) ? (endDate as string) : anchorDate;
+  const start = isValidIsoDate(startDate) ? (startDate as string) : shiftIsoDate(end, -6);
+  return `${start} ~ ${end}`;
+}
+
 export function defaultDigestDate(period: "daily" | "weekly"): string {
   const today = beijingDateKey();
   return period === "daily" ? shiftIsoDate(today, -1) : today;

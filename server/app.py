@@ -588,6 +588,15 @@ def digest_view(
     date: str | None = None,
 ) -> dict[str, Any]:
     try:
+        digest.normalize_period(period)
+    except ValueError as e:
+        raise ApiError(422, "invalid_parameter", str(e), field="period") from None
+    if date:
+        try:
+            dates.parse_iso_day(date)
+        except ValueError as e:
+            raise ApiError(422, "invalid_parameter", str(e), field="date") from None
+    try:
         return digest.build_digest(period, date)
     except ValueError as e:
         raise ApiError(422, "invalid_parameter", str(e), field="period") from None
@@ -625,7 +634,9 @@ def digest_candidates_view(
             headers={"x-current-snapshot": exc.actual},
         ) from None
     except ValueError as e:
-        raise ApiError(422, "invalid_parameter", str(e)) from None
+        message = str(e)
+        field = "date" if message.lower().startswith("date ") else None
+        raise ApiError(422, "invalid_parameter", message, field=field) from None
 
 
 @app.get("/api/agent/prompt")

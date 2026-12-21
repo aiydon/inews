@@ -5,7 +5,6 @@ import math
 import re
 from collections import Counter
 from datetime import UTC, datetime, time, timedelta
-from datetime import date as day_cls
 from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -17,9 +16,26 @@ PERIODS = {
     "daily": ("每日", 24),
     "weekly": ("每周", 24 * 7),
 }
-DOMAIN_ORDER = ("AI", "科技", "财经", "政治", "社会", "文化", "研究进展")
+DOMAIN_ORDER = ("AI", "科技", "财经", "政治", "社会", "文化", "研究进展", "热榜")
 RESEARCH_DOMAIN = "研究进展"
+HOT_DOMAIN = "热榜"
 TZ = ZoneInfo("Asia/Shanghai")
+HOT_PLATFORM_ORDER = ("baidu", "toutiao", "bilibili", "douyin", "163", "juejin", "zhihu")
+HOT_PLATFORM_CAP = 2
+HOT_TOTAL_CAP = 12
+HOT_SNAPSHOT_QUERY_LIMIT = 600
+RESEARCH_LIMITS = {"daily": 12, "weekly": 30}
+RESEARCH_TYPE_QUOTAS = {
+    "daily": {"paper": 6, "project": 4, "model": 2},
+    "weekly": {"paper": 14, "project": 9, "model": 7},
+}
+RESEARCH_TYPE_CATEGORY = {
+    "paper": "研究论文",
+    "project": "开源项目",
+    "model": "模型发布",
+}
+GENERIC_ROOT_TERMS = {"区域"}
+LOW_CONFIDENCE_AI_FALLBACK = 0.08
 AI_CATEGORIES = {"模型发布", "产品应用", "硬件算力", "开源项目"}
 FINANCE_CATEGORIES = {"财经", "经济", "公司商业"}
 TECH_CATEGORIES = {"研究论文", "科技", "科学", "数学"}
@@ -96,30 +112,30 @@ def _window(period: str, date: str | None = None) -> dict[str, Any]:
     period = normalize_period(period)
     _, hours = PERIODS[period]
     if date:
-        try:
-            anchor = day_cls.fromisoformat(date)
-        except ValueError as exc:
-            raise ValueError("date must be YYYY-MM-DD") from exc
+        anchor = dates.parse_iso_day(date)
     else:
-        today = datetime.now(TZ).date()
+        today = dates.today_shanghai()
         anchor = today - timedelta(days=1) if period == "daily" else today
     if period == "daily":
         start_day = anchor
-        end_day = anchor + timedelta(days=1)
+        end_day = anchor
     else:
-        start_day = anchor - timedelta(days=anchor.weekday())
-        end_day = start_day + timedelta(days=7)
+        start_day = anchor - timedelta(days=6)
+        end_day = anchor
     start_local = datetime.combine(start_day, time.min, tzinfo=TZ)
-    end_local = datetime.combine(end_day, time.min, tzinfo=TZ)
+    end_local = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=TZ)
     start_utc = start_local.astimezone(UTC)
     end_utc = end_local.astimezone(UTC)
-    last_day = end_day - timedelta(days=1)
-    label = start_day.isoformat() if period == "daily" else f"{start_day.isoformat()} ~ {last_day.isoformat()}"
+    label = (
+        start_day.isoformat()
+        if period == "daily"
+        else f"{start_day.isoformat()} ~ {end_day.isoformat()}"
+    )
     return {
         "period": period,
         "anchor": anchor,
         "start_day": start_day,
-        "end_day": last_day,
+        "end_day": end_day,
         "start_utc": start_utc,
         "end_utc": end_utc,
         "hours": hours,
@@ -171,8 +187,8 @@ def _keyword_domains(rows: list[Any]) -> dict[str, str]:
         while cur and cur not in seen:
             seen.add(cur)
             if cur in db.ROOT_TERMS:
-                resolved[term] = cur
-                return cur
+                resolved[term] = "" if cur in GENERIC_ROOT_TERMS else cur
+                return resolved[term]
             cur = parent_by_term.get(cur, "")
         resolved[term] = ""
         return ""
@@ -275,6 +291,146 @@ def _source_names(raw: str | None) -> list[str]:
     return [x for x in (raw or "").split("|") if x]
 
 
+def _best_non_ai_domain(
+    title: str,
+    summary: str,
+    keywords: list[Any],
+    category: str,
+    term_domains: dict[str, str],
+    default: str = "社会",
+) -> str:
+    prior = taxonomy.CATEGORY_PRIOR.get(str(category or "").strip())
+    if prior and prior != "AI":
+        return prior
+    scores = taxonomy.rule_scores(title, summary, keywords, category, term_domains)
+    candidates = [d for d in taxonomy.DOMAINS if d != "AI"]
+    best = max(
+        candidates,
+        key=lambda d: (float(scores.get(d, 0.0)), -candidates.index(d)),
+    )
+    return best if float(scores.get(best, 0.0)) > 0 else default
+
+
+def _signal_from_raw(raw: str) -> float:
+    text = str(raw or "").strip()
+    if not text:
+        return 0.0
+    try:
+        data = json.loads(text)
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        return _research_signal(data)
+    # GitHub search payloads stored in raw may be truncated; recover leading
+    # numeric metadata so a partial JSON blob still contributes a signal.
+    recovered: dict[str, float] = {}
+    for key in ("upvotes", "likes", "downloads", "stargazers_count", "forks_count"):
+        match = re.search(rf'"{key}"\s*:\s*(-?\d+(?:\.\d+)?)', text)
+        if match:
+            recovered[key] = float(match.group(1))
+    return _research_signal(recovered) if recovered else 0.0
+
+
+def _hot_platform(entry: dict[str, Any]) -> str:
+    parts = str(entry.get("id") or "").split(":")
+    return parts[1] if len(parts) >= 3 and parts[0] == "hot" else ""
+
+
+def _hot_platform_rank(platform: str) -> int:
+    try:
+        return HOT_PLATFORM_ORDER.index(platform)
+    except ValueError:
+        return len(HOT_PLATFORM_ORDER)
+
+
+def _hot_title_key(title: str) -> str:
+    return re.sub(r"[\s\W_]+", "", str(title or "").casefold())
+
+
+def _sort_hot_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    entries.sort(key=lambda e: str(e.get("captured_at") or ""), reverse=True)
+    entries.sort(
+        key=lambda e: (
+            _hot_platform_rank(_hot_platform(e)),
+            -float(e.get("importance") or 0.0),
+        )
+    )
+    return entries
+
+
+def _dedupe_hot_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse duplicate hot titles, then reuse the shared similarity dedupe."""
+    by_id = {str(e.get("id") or ""): e for e in entries}
+    exact: dict[str, dict[str, Any]] = {}
+    for entry in _sort_hot_entries(list(entries)):
+        key = _hot_title_key(str(entry.get("title") or "")) or f"id:{entry.get('id')}"
+        primary = exact.get(key)
+        if primary is None:
+            exact[key] = entry
+            continue
+        related = list(primary.get("related_ids") or [])
+        other_id = str(entry.get("id") or "")
+        if other_id and other_id != str(primary.get("id") or "") and other_id not in related:
+            related.append(other_id)
+        for rid in entry.get("related_ids") or []:
+            if str(rid) and str(rid) != str(primary.get("id") or "") and rid not in related:
+                related.append(rid)
+        if related:
+            primary["related_ids"] = sorted(set(related), key=str)
+        names = list(primary.get("source_names") or [])
+        for name in entry.get("source_names") or []:
+            if name and name not in names:
+                names.append(name)
+        primary["source_names"] = names
+    deduped = event_dedupe.dedupe_digest_items(list(exact.values()))
+    for entry in deduped:
+        ids = [str(entry.get("id") or ""), *(str(x) for x in entry.get("related_ids") or [])]
+        platforms = {
+            _hot_platform(by_id[i]) for i in ids if i in by_id and _hot_platform(by_id[i])
+        }
+        names = list(entry.get("source_names") or [])
+        for item_id in ids:
+            source = by_id.get(item_id)
+            if not source:
+                continue
+            for name in source.get("source_names") or []:
+                if name and name not in names:
+                    names.append(name)
+        entry["source_names"] = names
+        entry["source_count"] = max(1, len(platforms)) if platforms else 1
+    return _sort_hot_entries(deduped)
+
+
+def _cap_hot_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    per_platform: dict[str, int] = {}
+    capped: list[dict[str, Any]] = []
+    for entry in _sort_hot_entries(list(entries)):
+        platform = _hot_platform(entry) or "unknown"
+        if per_platform.get(platform, 0) >= HOT_PLATFORM_CAP:
+            continue
+        if len(capped) >= HOT_TOTAL_CAP:
+            break
+        per_platform[platform] = per_platform.get(platform, 0) + 1
+        capped.append(entry)
+    return capped
+
+
+def _sort_research_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    status_order = {"verified": 0, "mostly": 1, "unverified": 2}
+    candidates.sort(
+        key=lambda c: (dates.canonical_iso(c["row"]["tracked_at"]), int(c["sid"])),
+        reverse=True,
+    )
+    candidates.sort(
+        key=lambda c: (
+            status_order.get(str(c["row"]["status"] or ""), 3),
+            -float(c.get("signal") or 0.0),
+            -float(c.get("importance") or 0.0),
+        )
+    )
+    return candidates
+
+
 def build_digest(
     period: str = "daily",
     date: str | None = None,
@@ -339,7 +495,7 @@ def build_digest(
                 now_utc + timedelta(hours=2),
             ).isoformat(timespec="seconds")
             rows = [r for r in rows if str(r["reliable_at"] or "") <= future_limit]
-        eligible = len(rows)
+        candidate_row_count = len(rows)
         story_classes = taxonomy.classify_story_rows(conn, rows)
 
         term_domains = _keyword_domains(
@@ -357,17 +513,54 @@ def build_digest(
             title = str(r["title_zh"] or r["title"] or "")
             summary = str(r["summary_zh"] or r["summary"] or "")
             source_keys = [x for x in str(r["source_keys"] or "").split("|") if x]
-            topic = str(story_classes[idx].get("domain") or "社会")
+            story_class = story_classes[idx]
+            topic = str(story_class.get("domain") or "社会")
+            classification_confidence = float(story_class.get("confidence") or 0.0)
+            category = str(r["category"] or "")
             if topic != "AI" and set(source_keys) & AI_OFFICIAL_SOURCES:
                 topic = "AI"
             relevance = {"relevance": "core", "reasons": []}
             if topic == "AI":
                 relevance = assess_relevance(
-                    title, summary, keywords, str(r["category"] or ""), term_domains, topic,
+                    title, summary, keywords, category, term_domains, topic,
                     source_keys=source_keys,
                 )
                 if relevance["relevance"] != "core":
-                    continue
+                    reasons = set(relevance.get("reasons") or [])
+                    weak_tag_edge = (
+                        relevance["relevance"] == "edge"
+                        and "generic_ai_tag" in reasons
+                        and all(
+                            r == "generic_ai_tag"
+                            or r == "ai_domain_keyword"
+                            or r.startswith("broad_category:")
+                            for r in reasons
+                        )
+                    )
+                    if (
+                        relevance["relevance"] == "none"
+                        or classification_confidence < LOW_CONFIDENCE_AI_FALLBACK
+                    ):
+                        topic = _best_non_ai_domain(
+                            title, summary, keywords, category, term_domains
+                        )
+                        relevance = {
+                            "relevance": "core",
+                            "reasons": [f"reassigned_non_ai:{topic}"],
+                        }
+                    elif weak_tag_edge:
+                        reassigned = _best_non_ai_domain(
+                            title, summary, keywords, category, term_domains, default=""
+                        )
+                        if not reassigned:
+                            continue
+                        topic = reassigned
+                        relevance = {
+                            "relevance": "core",
+                            "reasons": [f"reassigned_non_ai:{topic}"],
+                        }
+                    else:
+                        continue
             source_names = _source_names(r["source_names"])
             profile = subjects.classify_subject(
                 f"{r['title'] or ''} {r['title_zh'] or ''}".strip(),
@@ -451,7 +644,7 @@ def build_digest(
                 "claims": [],
                 "media": [],
             })
-        if win["anchor"] >= today_bj:
+        if win["anchor"] == today_bj:
             hot_rows = conn.execute(
                 """SELECT h.* FROM hot_items h
                    JOIN (SELECT platform, MAX(last_seen) ls FROM hot_items GROUP BY platform) m
@@ -464,13 +657,14 @@ def build_digest(
                    LIMIT 160""",
                 (start_iso, end_iso),
             ).fetchall()
-        else:
+            hot_rows = [dict(r) for r in hot_rows]
+        elif win["anchor"] < today_bj:
             if period == "daily":
                 date_args: tuple[Any, ...] = (win["anchor"].isoformat(),)
                 date_where = "snapshot_date=?"
             else:
                 date_args = (win["start_day"].isoformat(), win["end_day"].isoformat())
-                date_where = "snapshot_date>=? AND snapshot_date<?"
+                date_where = "snapshot_date>=? AND snapshot_date<=?"
             hot_rows = conn.execute(
                 f"""SELECT h.rowid id,h.* FROM hot_snapshots h
                     WHERE {date_where} AND h.rank<=8
@@ -478,53 +672,44 @@ def build_digest(
                         WHEN 'baidu' THEN 1 WHEN 'toutiao' THEN 2 WHEN 'bilibili' THEN 3
                         WHEN 'douyin' THEN 4 WHEN '163' THEN 5 WHEN 'juejin' THEN 6
                         WHEN 'zhihu' THEN 7 ELSE 9 END, h.rank, h.rowid
-                    LIMIT 160""",
-                date_args,
+                    LIMIT ?""",
+                (*date_args, HOT_SNAPSHOT_QUERY_LIMIT),
             ).fetchall()
-            hot_rows = [dict(r) | {"last_seen": r["captured_at"]} for r in hot_rows]
-        hot_term_domains = term_domains
-        hot_classes = taxonomy.classify_entries_cached(
-            conn,
-            [
-                {"title": str(h["title"] or ""), "summary": "", "text": str(h["title"] or ""),
-                 "keywords": [], "category": ""}
-                for h in hot_rows
-            ],
-        )
-        hot_domain_by_title = {
-            str(h["title"] or ""): str(cls.get("domain") or "社会")
-            for h, cls in zip(hot_rows, hot_classes, strict=False)
-        }
-        hot_by_platform: dict[str, int] = {}
-        hot_entries: list[dict[str, Any]] = []
+            hot_rows = [dict(r) for r in hot_rows]
+        else:
+            hot_rows = []
+        hot_candidates: list[dict[str, Any]] = []
         for h in hot_rows:
-            platform = str(h["platform"])
-            if hot_by_platform.get(platform, 0) >= 2:
+            platform = str(h.get("platform") or "")
+            title = str(h.get("title") or "").strip()
+            if not platform or not title:
                 continue
-            hot_by_platform[platform] = hot_by_platform.get(platform, 0) + 1
-            title = str(h["title"] or "")
-            domain = hot_domain_by_title.get(title) or taxonomy.fallback_domain(title)
-            if domain == "AI":
-                hot_rel = assess_relevance(title, "", [], "", hot_term_domains, "AI")
-                if hot_rel["relevance"] != "core":
-                    continue
-            hot_entries.append({
-                "id": f"hot:{platform}:{int(h['id'])}",
+            rank = int(h.get("rank") or 0)
+            captured_at = str(h.get("last_seen") or h.get("captured_at") or "")
+            platform_name = str(h.get("platform_name") or platform)
+            hot_id = int(h.get("id") or 0)
+            hot_candidates.append({
+                "id": f"hot:{platform}:{hot_id}",
+                "kind": "hot",
                 "story_id": None,
-                "hot_id": int(h["id"]),
+                "hot_id": hot_id,
+                "platform": platform,
+                "platform_name": platform_name,
+                "rank": rank,
                 "title": title,
-                "summary": f"{h['platform_name']} 第 {h['rank']} 位",
-                "topic": domain,
-                "domain": domain,
+                "summary": f"{platform_name} 第 {rank} 位",
+                "topic": HOT_DOMAIN,
+                "domain": HOT_DOMAIN,
                 "category": "热榜",
                 "status": "hot",
                 "confidence": 0,
-                "importance": round(max(5.0, 25.0 - float(h["rank"])), 1),
+                "importance": round(max(5.0, 25.0 - float(rank)), 1),
                 "source_count": 1,
-                "published_at": h["last_seen"],
-                "url": h["url"] or "",
-                "primary_url": h["url"] or "",
-                "source_names": [str(h["platform_name"] or "热榜")],
+                "published_at": captured_at,
+                "captured_at": captured_at,
+                "url": str(h.get("url") or ""),
+                "primary_url": str(h.get("url") or ""),
+                "source_names": [platform_name],
                 "keywords": [],
                 "claims": [],
                 "media": [],
@@ -534,6 +719,7 @@ def build_digest(
                 "cover_kind": "",
                 "external": True,
             })
+        hot_entries = _cap_hot_entries(_dedupe_hot_entries(hot_candidates))
         selected.extend(hot_entries)
         selected = event_dedupe.dedupe_digest_items(selected)
 
@@ -566,6 +752,7 @@ def build_digest(
                     f" AND ci.source_key IN ({cmarks}))"
                 )
                 curated_args = tuple(curated_research_keys)
+            tracked_expr = "COALESCE(NULLIF(rt.tracked_at,''), NULLIF(s.first_seen,''), '')"
             research_rows = conn.execute(
                 f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
                     s.category, s.status, s.confidence,
@@ -577,20 +764,20 @@ def build_digest(
                     {queries.publisher_names_sql("s")} AS publisher_names,
                     {queries.source_keys_sql("s")} AS source_keys,
                     {queries.primary_source_sql("s")} AS primary_source_key,
-                    rt.tracked_at AS tracked_at
+                    {tracked_expr} AS tracked_at
                 FROM stories s
                 JOIN (
                     SELECT i.story_id,
-                           MIN(COALESCE(NULLIF(i.fetched_at,''), '')) AS tracked_at
+                           COALESCE(MIN(NULLIF(i.fetched_at,'')), '') AS tracked_at
                     FROM items i
                     WHERE i.story_id IS NOT NULL
                       AND i.source_key IN ({marks})
                     GROUP BY i.story_id
                 ) rt ON rt.story_id=s.id
-                WHERE rt.tracked_at>=? AND rt.tracked_at<?
-                  AND rt.tracked_at!=''
+                WHERE {tracked_expr}>=? AND {tracked_expr}<?
+                  AND {tracked_expr}!=''
                   AND (s.status IN {queries.TRUSTED_SQL}{curated_clause})
-                ORDER BY rt.tracked_at DESC,
+                ORDER BY {tracked_expr} DESC,
                     CASE s.status
                     WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
                     WHEN 'disputed' THEN 2 ELSE 3 END,
@@ -608,26 +795,30 @@ def build_digest(
             ).fetchall():
                 if str(it["source_key"] or "") not in research_source_types:
                     continue
-                raw = str(it["raw"] or "")
-                if not raw:
-                    continue
-                try:
-                    data = json.loads(raw)
-                except Exception:
-                    continue
-                if not isinstance(data, dict):
-                    continue
-                sig = _research_signal(data)
                 sid = int(it["story_id"])
+                sig = _signal_from_raw(str(it["raw"] or ""))
                 research_signals[sid] = max(research_signals.get(sid, 0.0), sig)
-        seen_ids = {int(item["id"]) for item in selected if isinstance(item.get("id"), int)}
+            for rc in conn.execute(
+                f"""SELECT story_id, COALESCE(MAX(stars), 0) stars,
+                           COALESCE(MAX(forks), 0) forks
+                    FROM repo_checks WHERE story_id IN ({placeholders})
+                    GROUP BY story_id""",
+                tuple(chunk),
+            ).fetchall():
+                sid = int(rc["story_id"])
+                sig = _research_signal({
+                    "stargazers_count": rc["stars"],
+                    "forks_count": rc["forks"],
+                })
+                research_signals[sid] = max(research_signals.get(sid, 0.0), sig)
+        seen_ids = {
+            int(item["id"])
+            for item in selected
+            if isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool)
+        }
         trusted_statuses = set(queries.TRUSTED_STATUSES)
-        research_limit = 12 if period == "daily" else 30
-        type_quota = (
-            {"paper": 6, "project": 4, "model": 3}
-            if period == "daily"
-            else {"paper": 14, "project": 8, "model": 7}
-        )
+        research_limit = RESEARCH_LIMITS[period]
+        type_quota = RESEARCH_TYPE_QUOTAS[period]
         candidates: list[dict[str, Any]] = []
         for r in research_rows:
             sid = int(r["id"])
@@ -663,10 +854,16 @@ def build_digest(
                 "types": types, "primary_type": primary_type, "trusted": trusted,
                 "signal": signal, "importance": float(r["importance"] or 0),
             })
-        trusted_candidates = [c for c in candidates if c["trusted"]]
-        untrusted_candidates = sorted(
-            [c for c in candidates if not c["trusted"]],
-            key=lambda c: (-c["signal"], -c["importance"], str(c["row"]["tracked_at"] or "")),
+        trusted_candidates = _sort_research_candidates(
+            [c for c in candidates if c["trusted"]]
+        )[:research_limit]
+        untrusted_candidates = [c for c in candidates if not c["trusted"]]
+        untrusted_candidates.sort(
+            key=lambda c: (dates.canonical_iso(c["row"]["tracked_at"]), int(c["sid"])),
+            reverse=True,
+        )
+        untrusted_candidates.sort(
+            key=lambda c: (-float(c["signal"]), -float(c["importance"]))
         )
         selected_candidates = trusted_candidates[:]
         remaining = max(0, research_limit - len(selected_candidates))
@@ -682,23 +879,16 @@ def build_digest(
             selected_candidates.append(c)
             type_counts[tp] = type_counts.get(tp, 0) + 1
             remaining -= 1
-        status_order = {"verified": 0, "mostly": 1, "unverified": 2}
-        selected_candidates.sort(
-            key=lambda c: (
-                status_order.get(str(c["row"]["status"] or ""), 3),
-                -c["signal"],
-                -c["importance"],
-                str(c["row"]["tracked_at"] or ""),
-            )
-        )
-        research_ids: set[int] = set()
+        selected_candidates = _sort_research_candidates(selected_candidates)
+        unverified_research_ids: set[int] = set()
         for c in selected_candidates:
             r = c["row"]
             sid = c["sid"]
             if sid in seen_ids:
                 continue
             seen_ids.add(sid)
-            research_ids.add(sid)
+            if not c["trusted"]:
+                unverified_research_ids.add(sid)
             title = str(r["title_zh"] or r["title"] or "")
             summary = str(r["summary_zh"] or r["summary"] or "")
             source_names = _source_names(r["source_names"])
@@ -712,7 +902,9 @@ def build_digest(
                 "summary": summary,
                 "topic": RESEARCH_DOMAIN,
                 "domain": RESEARCH_DOMAIN,
-                "category": str(r["category"] or ""),
+                "category": RESEARCH_TYPE_CATEGORY.get(
+                    c["primary_type"], str(r["category"] or "")
+                ),
                 "status": r["status"],
                 "verification_kind": str(r["verification_kind"] or ""),
                 "independent_source_count": int(r["independent_source_count"] or 0),
@@ -745,11 +937,19 @@ def build_digest(
         final_ids: list[int] = []
         for item in selected:
             raw_sid = item.get("id")
-            sid = int(raw_sid) if isinstance(raw_sid, int) else 0
-            if 0 <= sid < 1_000_000_000 and sid not in research_ids:
-                final_ids.append(sid)
+            if (
+                isinstance(raw_sid, int)
+                and not isinstance(raw_sid, bool)
+                and 0 < raw_sid < 1_000_000_000
+                and raw_sid not in unverified_research_ids
+            ):
+                final_ids.append(raw_sid)
             for rid in item.get("related_ids") or []:
-                if isinstance(rid, int) and 0 <= rid < 1_000_000_000:
+                if (
+                    isinstance(rid, int)
+                    and not isinstance(rid, bool)
+                    and 0 < rid < 1_000_000_000
+                ):
                     final_ids.append(rid)
         final_ids = sorted(set(final_ids))
         claims_by_story: dict[int, list[str]] = {}
@@ -765,21 +965,41 @@ def build_digest(
                 claims_by_story.setdefault(int(c["story_id"]), []).append(str(c["text"]))
         for item in selected:
             raw_sid = item.get("id")
-            sid = int(raw_sid) if isinstance(raw_sid, int) else 0
-            if 0 <= sid < 1_000_000_000 and sid not in research_ids:
-                related = [int(x) for x in (item.get("related_ids") or []) if isinstance(x, int) and x < 1_000_000_000]
+            if (
+                isinstance(raw_sid, int)
+                and not isinstance(raw_sid, bool)
+                and 0 < raw_sid < 1_000_000_000
+                and raw_sid not in unverified_research_ids
+            ):
+                related = [
+                    int(x)
+                    for x in (item.get("related_ids") or [])
+                    if isinstance(x, int)
+                    and not isinstance(x, bool)
+                    and 0 < x < 1_000_000_000
+                ]
                 item["claims"] = [
-                    text for k in [sid, *related] for text in claims_by_story.get(k, [])
+                    text for k in [raw_sid, *related] for text in claims_by_story.get(k, [])
                 ]
         media_by_story = media_mod.for_stories_bulk(conn, final_ids, max_items=0)
         for item in selected:
             raw_sid = item.get("id")
-            sid = int(raw_sid) if isinstance(raw_sid, int) else 0
-            if 0 <= sid < 1_000_000_000 and sid not in research_ids:
-                related = [int(x) for x in (item.get("related_ids") or []) if isinstance(x, int) and x < 1_000_000_000]
+            if (
+                isinstance(raw_sid, int)
+                and not isinstance(raw_sid, bool)
+                and 0 < raw_sid < 1_000_000_000
+                and raw_sid not in unverified_research_ids
+            ):
+                related = [
+                    int(x)
+                    for x in (item.get("related_ids") or [])
+                    if isinstance(x, int)
+                    and not isinstance(x, bool)
+                    and 0 < x < 1_000_000_000
+                ]
                 media_items: list[dict[str, Any]] = []
                 seen_media: set[int] = set()
-                for k in [sid, *related]:
+                for k in [raw_sid, *related]:
                     for m in media_by_story.get(k, []):
                         mid = int(m.get("id") or 0)
                         if mid in seen_media:
@@ -788,7 +1008,15 @@ def build_digest(
                         media_items.append(m)
                 item["media"] = media_items
         media_mod.attach_media_summaries(
-            conn, [item for item in selected if item.get("id") not in research_ids]
+            conn,
+            [
+                item
+                for item in selected
+                if not (
+                    isinstance(item.get("id"), int)
+                    and item.get("id") in unverified_research_ids
+                )
+            ],
         )
     finally:
         conn.close()
@@ -796,18 +1024,32 @@ def build_digest(
     grouped: dict[str, list[dict[str, Any]]] = {}
     for story in selected:
         grouped.setdefault(story["domain"], []).append(story)
-    sections: list[dict[str, Any]] = [
-        {
+    sections: list[dict[str, Any]] = []
+    for topic, stories in grouped.items():
+        if not stories:
+            continue
+        kind = (
+            "research"
+            if topic == RESEARCH_DOMAIN
+            else "hot"
+            if topic == HOT_DOMAIN
+            else "topic"
+        )
+        section: dict[str, Any] = {
             "topic": topic,
             "domain": topic,
-            "kind": "research" if topic == RESEARCH_DOMAIN else "topic",
+            "kind": kind,
             "stories": stories,
             "importance": round(sum(float(s["importance"]) for s in stories), 1),
         }
-        for topic, stories in grouped.items()
-    ]
+        if topic == HOT_DOMAIN:
+            section["captured_at"] = max(
+                (str(story.get("captured_at") or "") for story in stories),
+                default="",
+            )
+        sections.append(section)
     order_index = {name: idx for idx, name in enumerate(DOMAIN_ORDER)}
-    sections.sort(key=lambda s: (order_index.get(s["topic"], 99), -s["importance"], s["topic"]))
+    sections.sort(key=lambda s: (order_index.get(s["topic"], 99), s["topic"]))
 
     kw_counts: Counter[str] = Counter()
     for story in selected:
@@ -818,6 +1060,23 @@ def build_digest(
         for term, count in kw_counts.most_common(25)
     ]
     anchor_date = win["anchor"].isoformat()
+    editorial_topics = set(DOMAIN_ORDER) - {RESEARCH_DOMAIN, HOT_DOMAIN}
+    editorial_count = sum(
+        len(section["stories"])
+        for section in sections
+        if section["topic"] in editorial_topics
+    )
+    research_count = sum(
+        len(section["stories"])
+        for section in sections
+        if section["topic"] == RESEARCH_DOMAIN
+    )
+    hot_count = sum(
+        len(section["stories"])
+        for section in sections
+        if section["topic"] == HOT_DOMAIN
+    )
+    story_count = sum(len(section["stories"]) for section in sections)
     return {
         "period": period,
         "date": anchor_date,
@@ -829,8 +1088,12 @@ def build_digest(
         "start_date": win["start_day"].isoformat(),
         "end_date": win["end_day"].isoformat(),
         "generated_at": db.now(),
-        "story_count": len(selected),
-        "eligible_count": eligible,
+        "story_count": story_count,
+        "eligible_count": editorial_count,
+        "editorial_count": editorial_count,
+        "research_count": research_count,
+        "hot_count": hot_count,
+        "candidate_row_count": candidate_row_count,
         "sections": sections,
         "keywords": top_words,
         "api_url": f"/api/digest?period={period}&date={anchor_date}",

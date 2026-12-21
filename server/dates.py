@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Asia/Shanghai")
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RELIABLE = "reliable"
 UPDATED_ONLY = "updated_only"
 MISSING = "missing"
@@ -25,12 +26,19 @@ def today_shanghai(now: datetime | None = None) -> date:
     return now_shanghai(now).date()
 
 
+def parse_iso_day(value: str) -> date:
+    text = str(value or "").strip()
+    if not DAY_RE.fullmatch(text):
+        raise ValueError("date must be YYYY-MM-DD")
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError("date must be YYYY-MM-DD") from exc
+
+
 def parse_day(value: str | None, *, default_previous: bool = False, now: datetime | None = None) -> date:
     if value:
-        try:
-            return date.fromisoformat(value.strip())
-        except ValueError as exc:
-            raise ValueError("date must be YYYY-MM-DD") from exc
+        return parse_iso_day(value)
     today = today_shanghai(now)
     return today - timedelta(days=1) if default_previous else today
 

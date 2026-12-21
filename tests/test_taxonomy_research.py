@@ -144,3 +144,86 @@ def test_agent_meta_examples_use_current_data(fresh_db):
     assert f"/api/stories/{sid}" in joined
     assert f"date={yesterday}" in joined
     assert "/api/stories/40" not in joined
+
+
+def test_taxonomy_residual_cases_route_to_expected_domains(fresh_db, monkeypatch):
+    monkeypatch.setattr(taxonomy, "_embed_similarities", lambda *a, **k: None)
+    cases = [
+        ("NASA发布TWTR1倾转机翼试验台性能数据", "", "研究论文", [], {"科技"}),
+        ("三部门联合调查组通报尊界V800制动踏板支架断裂原因",
+         "工信部、中央网信办、市场监管总局通报尊界V800汽车制动踏板总成支架断裂问题",
+         "其他", [], {"科技", "财经"}),
+        ("江淮汽车因制动踏板设计问题召回25321辆尊界", "召回尊界S800、尊界V800和尊界V680三款车型",
+         "其他", [], {"科技", "财经"}),
+        ("问界新M7正式上市，售价28.98万元起", "提供增程与纯电双动力",
+         "其他", [], {"科技", "财经"}),
+        ("首列锂电池通用集装箱专列从宁德经厦门海运发往德国", "", "公司商业", [], {"财经"}),
+        ("Nvidia与以色列Sheba医疗中心合作建设AI健康中心", "", "公司商业", [], {"AI"}),
+        ("专家称80后死亡超千万等说法源于AI推算幻觉", "", "其他", ["AI"], {"社会"}),
+        ("冰雪天多地骑手仍上路送单，缺勤者被限制加入小队", "", "其他", [], {"社会"}),
+        ("武汉电务段启动315组道岔智能融雪装置应对雨雪冰冻",
+         "中新网报道，武汉15日迎来今冬首场大范围雨雪冰冻天气，中国铁路武汉局集团有限公司"
+         "武汉电务段全域启动315组道岔智能融雪装置。武汉当日出现大到暴雪，局地积雪达10厘米以上，"
+         "全市幼儿园、中小学16日继续停课。",
+         "产品应用", ["武汉暴雪", "铁路运输", "道岔融雪", "科技"], {"社会"}),
+        ("信息通信行业反诈中心曝光一批网络博彩类高风险App",
+         "以“导师带赚”“高赔率投注”“彩票跟单”为幌子诱导用户下载网络博彩类高风险App，"
+         "已安装相关App并遭受财产损失应及时向公安机关报案。",
+         "政策监管", ["反诈", "高风险App", "网络博彩", "诱导下载"], {"社会"}),
+    ]
+    conn = db.connect()
+    try:
+        entries = [
+            {"title": title, "summary": summary, "text": f"{title}\n{summary}",
+             "category": category, "keywords": keywords}
+            for title, summary, category, keywords, _ in cases
+        ]
+        results = taxonomy.classify_entries_cached(conn, entries)
+        for (title, _, _, _, expected), result in zip(cases, results, strict=True):
+            assert result["domain"] in expected, (title, result["domain"], expected)
+    finally:
+        conn.close()
+
+
+def test_digest_does_not_drop_apple_ceo_story_with_only_generic_ai_tag(fresh_db, monkeypatch):
+    def fake_classify(conn, rows, *, client=None):
+        return [{"domain": "AI", "confidence": 0.9, "method": "embedding+lexical"} for _ in rows]
+
+    monkeypatch.setattr(taxonomy, "classify_story_rows", fake_classify)
+    conn = db.connect()
+    try:
+        sid = _add_story(
+            conn,
+            "苹果新任CEO特努斯称不会急于大刀阔斧调整战略",
+            summary="苹果新任 CEO 特努斯接任后首次到访伦敦，并表示不会立即对战略进行大刀阔斧的调整。",
+            category="公司商业",
+            status="verified",
+            published="2026-12-18T04:00:00+00:00",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    data = digest.build_digest("daily", "2026-12-18")
+    found = [
+        (section["domain"], story)
+        for section in data["sections"]
+        for story in section["stories"]
+        if story["id"] == sid
+    ]
+    assert len(found) == 1
+    domain, story = found[0]
+    assert story["domain"] != "AI"
+    assert domain != "AI"
+    assert domain in {"科技", "财经"}
+    assert domain == "财经"
+
+
+@pytest.mark.parametrize("bad_date", ["2026-02-31", "2026-13-01", "not-a-date"])
+def test_api_digest_invalid_date_returns_422_field_date(fresh_db, bad_date):
+    with TestClient(app) as client:
+        response = client.get("/api/digest", params={"period": "daily", "date": bad_date})
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"]["code"] == "invalid_parameter"
+    assert body["error"]["field"] == "date"

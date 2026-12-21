@@ -471,6 +471,7 @@ export type HotFeedItem = {
   rank: number;
   first_seen: string;
   last_seen: string;
+  captured_at?: string;
   times_seen: number;
 };
 
@@ -500,7 +501,7 @@ export type FeedResponse = {
 };
 
 export type DigestStory = {
-  id: number;
+  id: number | string;
   title: string;
   summary: string;
   topic: string;
@@ -521,12 +522,23 @@ export type DigestStory = {
   publisher_names?: string[];
   source_keys?: string[];
   research_types?: string[];
+  research_signal?: number;
   keywords: string[];
   claims: string[];
   media?: Media[];
   external?: boolean;
   rank_score?: number;
   primary_source_weight?: number;
+  hot_id?: number;
+  story_id?: number | null;
+  platform?: string;
+  platform_name?: string;
+  heat?: string;
+  rank?: number;
+  captured_at?: string;
+  last_seen?: string;
+  first_seen?: string;
+  times_seen?: number;
 } & StoryMediaSummary;
 
 export type DigestSection = {
@@ -551,6 +563,10 @@ export type DigestData = {
   generated_at: string;
   story_count: number;
   eligible_count: number;
+  editorial_count?: number;
+  research_count?: number;
+  hot_count?: number;
+  candidate_row_count?: number;
   sections: DigestSection[];
   keywords: { term: string; weight: number; count: number }[];
   api_url: string;
@@ -837,7 +853,13 @@ export function useApi<T>(path: string | null, pollMs = 0): {
   const reload = useCallback(() => setTick((x) => x + 1), []);
 
   useEffect(() => {
-    if (!path) return;
+    if (!path) {
+      setError(null);
+      setErrorDetail(null);
+      return;
+    }
+    setError(null);
+    setErrorDetail(null);
     let disposed = false;
     let controller: AbortController | null = null;
     let inFlight = false;

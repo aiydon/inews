@@ -32,12 +32,12 @@ CATEGORY_PRIOR = {
 PROTOTYPES: dict[str, tuple[str, ...]] = {
     "AI": (
         "人工智能大模型发布与更新，OpenAI、Anthropic、Google DeepMind、Meta、DeepSeek 等公司推出语言模型、多模态模型、推理模型和智能体产品。",
-        "机器学习研究、神经网络训练、AI 芯片与算力基础设施、GitHub 开源 AI 项目、Hugging Face 模型与论文、AI 应用和行业落地。",
+        "机器学习研究、神经网络训练、Nvidia 等 AI 芯片与算力基础设施、GitHub 开源 AI 项目、Hugging Face 模型与论文、AI 医疗健康应用和行业落地。",
         "ChatGPT、Claude、Gemini、Copilot、Codex 等 AI 助手的功能变化、价格、安全政策与 AI 公司动态。",
     ),
     "科技": (
         "半导体芯片制造、光刻机、晶圆代工、处理器、量子计算、量子通信、消费电子与硬件产品发布。",
-        "通信网络、6G、卫星互联网、航天发射、火箭、空间站、大科学装置、机器人硬件与先进制造。",
+        "通信网络、6G、卫星互联网、航天航空试验、风洞、飞行器、空间站、大科学装置、新能源汽车、智能汽车与先进制造。",
         "网络安全漏洞、云计算基础设施、计算机工程、材料科学、物理化学与工程技术突破。",
     ),
     "财经": (
@@ -55,7 +55,7 @@ PROTOTYPES: dict[str, tuple[str, ...]] = {
     ),
     "文化": (
         "电影电视剧、音乐、综艺、演出、文学出版、动漫游戏、艺术展览、博物馆与文化遗产。",
-        "流行文化、明星娱乐、体育赛事、网络文化、设计创意与大众传媒。",
+        "流行文化、明星娱乐、体育赛事、网络文化与大众传媒。",
     ),
 }
 # Weighted lexical evidence. The list is a taxonomy vocabulary (configuration),
@@ -70,15 +70,29 @@ DOMAIN_TERMS: dict[str, tuple[tuple[str, float], ...]] = {
         ("gemini", 1.5), ("claude", 1.5), ("deepmind", 1.5), ("chatgpt", 1.5),
         ("copilot", 1.5), ("codex", 1.5), ("llm", 1.0), ("gpt", 1.0), ("ai", 0.5),
         ("hugging face", 1.5), ("huggingface", 1.5), ("模型更新", 1.5), ("模型", 0.6),
+        ("nvidia", 1.5), ("英伟达", 1.8), ("gpu", 1.0), ("算力", 1.2),
+        ("ai医疗", 2.0), ("ai健康", 2.2), ("智慧医疗", 1.5), ("智能医疗", 1.5),
+        ("医疗ai", 1.6), ("医疗大模型", 2.0), ("ai制药", 1.5), ("ai辅助", 1.2),
     ),
     "科技": (
         ("半导体", 2.0), ("芯片", 1.5), ("光刻", 2.0), ("晶圆", 2.0),
-        ("处理器", 1.5), ("量子计算", 2.0), ("量子", 1.2), ("通信", 1.2),
-        ("6g", 1.5), ("卫星", 1.2), ("航天", 1.5), ("火箭", 1.5), ("飞船", 1.5),
+        ("处理器", 1.5), ("量子计算", 2.0), ("量子", 1.2),
+        ("通信网络", 1.8), ("通信技术", 1.8), ("卫星通信", 1.8), ("6g", 1.5),
+        ("卫星", 1.2), ("航天", 1.5), ("火箭", 1.5), ("飞船", 1.5),
         ("空间站", 1.5), ("机器人", 1.0), ("网络安全", 1.2), ("云计算", 1.2),
         ("超级计算", 1.2), ("加速器", 1.2), ("物理", 1.0), ("化学", 1.0),
         ("材料", 1.0), ("天文", 1.0), ("系外行星", 1.5), ("m5", 1.0),
         ("macbook", 1.0), ("iphone", 1.0), ("苹果发布", 1.2), ("大科学装置", 1.2),
+        ("显示面板", 2.0), ("显示", 1.2), ("面板", 1.0), ("显示屏", 1.8),
+        ("amoled", 2.0), ("oled", 1.8),
+        ("nasa", 1.5), ("航空航天", 1.8), ("航空", 1.4), ("风洞", 2.0),
+        ("倾转机翼", 2.0), ("机翼", 1.2), ("试验台", 1.2), ("飞行器", 1.5),
+        ("航天器", 1.8), ("太空", 1.2), ("无人机", 1.5), ("通信", 1.0),
+        ("科研", 0.8), ("新能源汽车", 2.0), ("汽车", 1.0), ("新车上市", 1.8),
+        ("新车", 1.2), ("车型", 1.0), ("车企", 1.4), ("召回", 1.5),
+        ("汽车质量", 1.8), ("制动踏板", 1.8), ("制动", 1.0), ("智能驾驶", 1.8),
+        ("自动驾驶", 1.8), ("增程", 1.2), ("纯电", 1.2), ("续航", 1.0),
+        ("电池", 0.6), ("苹果", 1.2), ("apple", 1.0),
     ),
     "财经": (
         ("财经", 1.5), ("金融", 1.2), ("量化投资", 1.5), ("量化交易", 1.5),
@@ -89,35 +103,60 @@ DOMAIN_TERMS: dict[str, tuple[tuple[str, float], ...]] = {
         ("融资", 1.0), ("并购", 1.2), ("估值", 1.0), ("股价", 1.5), ("市值", 1.2),
         ("证券", 1.2), ("银行", 1.0), ("保险", 1.0), ("经济", 0.6),
         ("房价", 1.8), ("楼市", 1.8), ("房地产", 1.6), ("地产", 1.2), ("房贷", 1.2), ("消费", 0.8),
+        ("出口", 1.5), ("外贸", 1.5), ("进出口", 1.5), ("海关", 1.2), ("海运", 1.5),
+        ("航运", 1.4), ("物流", 1.2), ("集装箱", 1.2), ("专列", 1.0),
+        ("多式联运", 1.2), ("供应链", 1.4), ("货运", 1.2), ("贸易", 1.2),
+        ("订单", 1.0), ("销量", 1.2), ("售价", 0.5), ("交付", 0.6),
     ),
     "政治": (
         ("政策", 1.0), ("监管", 0.8), ("政府", 1.2), ("国务院", 1.5), ("人大", 1.2),
         ("政协", 1.2), ("外交", 1.5), ("选举", 1.8), ("议会", 1.2), ("国防", 1.5),
         ("军队", 1.5), ("军事", 1.5), ("地缘", 1.5), ("国际关系", 1.5),
         ("领导人", 1.2), ("习近平", 1.5), ("特朗普", 1.5), ("白宫", 1.5),
-        ("制裁", 1.2), ("关税", 1.2), ("冲突", 1.2), ("战争", 1.2), ("执法", 1.2),
+        ("制裁", 1.2), ("关税", 1.2), ("冲突", 0.4), ("战争", 1.0), ("执法", 1.2),
+        ("军事冲突", 1.8), ("武装冲突", 1.8), ("地缘冲突", 1.8), ("全球冲突", 1.5),
+        ("地区冲突", 1.5), ("军事演习", 1.8), ("军演", 1.5), ("军工", 1.2),
+        ("导弹", 1.2), ("航母", 1.2), ("战机", 1.2), ("武器", 0.8),
         ("联合巡逻", 1.2), ("宪法", 1.2), ("总理", 1.2),
+        ("被查", 2.2), ("落马", 2.2), ("双开", 2.2), ("违纪违法", 2.2),
+        ("违纪", 1.8), ("腐败", 2.0), ("反腐", 2.2), ("受贿", 2.0),
+        ("行贿", 1.8), ("纪检", 2.0), ("纪委", 2.0), ("审查调查", 2.2),
+        ("监察", 1.6), ("留置", 1.6), ("问责", 1.2), ("追责", 1.0),
+        ("巡视", 1.5),
     ),
     "社会": (
         ("地震", 1.5), ("救灾", 1.5), ("事故", 1.2), ("学校", 1.2), ("教育", 1.5),
-        ("教育部", 1.8), ("医疗", 1.2), ("健康", 1.0), ("医院", 1.2), ("环境", 0.8),
+        ("教育部", 1.8), ("医疗", 1.2), ("健康", 0.8), ("医院", 1.2), ("环境", 0.8),
         ("法律", 0.8), ("人口", 1.0), ("城市", 0.6), ("安全", 0.4), ("交通", 1.0),
         ("警方", 1.0), ("法院", 0.8), ("民生", 1.2), ("考研", 2.2), ("高考", 2.2),
         ("考试", 1.5), ("试题", 1.8), ("难度", 0.8), ("招生", 1.8), ("研究生", 1.2),
         ("高校", 1.5), ("学生", 1.2), ("校园", 1.2), ("留学", 1.2), ("就业", 1.2),
         ("招聘", 1.2), ("医保", 1.2), ("救援", 1.2), ("气象", 1.2), ("台风", 1.5),
         ("人才", 0.8), ("毕业", 1.2), ("食品安全", 2.0), ("消费者", 1.0),
-        ("食品", 0.8), ("公共安全", 1.2), ("个人信息", 1.0),
+        ("食品", 0.8), ("公共安全", 1.2), ("个人信息", 1.2),
+        ("骑手", 2.0), ("外卖", 2.0), ("外卖骑手", 2.4), ("寒潮", 1.8),
+        ("暴雪", 1.8), ("冰雪", 1.5), ("降雪", 1.5), ("天气", 1.2),
+        ("劳动权益", 2.0), ("平台规则", 1.2), ("配送", 1.0), ("送单", 1.2),
+        ("反诈", 2.2), ("网络博彩", 2.2), ("博彩", 1.5), ("高风险app", 2.0),
+        ("诈骗", 1.5), ("诱导下载", 1.2), ("铁路", 0.4), ("火车票", 2.0),
+        ("12306", 2.0), ("积分", 1.0), ("旅客", 1.2), ("出行", 0.8),
+        ("辟谣", 2.0), ("谣言", 1.8), ("网络谣言", 2.2), ("人口统计", 1.8),
+        ("人口普查", 1.8), ("自媒体", 1.2), ("年龄焦虑", 1.5), ("焦虑", 0.6),
+        ("死亡", 0.8), ("离世", 0.8), ("遇难", 1.0), ("伤亡", 1.0),
     ),
     "文化": (
         ("影视", 1.5), ("电影", 1.8), ("电视剧", 1.8), ("音乐", 1.5), ("艺术", 1.2),
-        ("游戏", 1.0), ("出版", 1.0), ("文学", 1.5), ("动漫", 1.5), ("设计", 0.8),
+        ("游戏", 0.4), ("出版", 1.0), ("文学", 1.5), ("动漫", 1.5),
         ("短视频", 1.0), ("博物馆", 1.2), ("综艺", 1.5), ("演出", 1.2),
         ("戏曲", 1.5), ("非遗", 1.2), ("明星", 1.2), ("娱乐", 1.2),
         ("体育", 1.8), ("足球", 1.8), ("篮球", 1.8), ("排球", 1.8), ("网球", 1.6),
         ("斯诺克", 1.8), ("比赛", 1.0), ("赛事", 1.2), ("夺冠", 1.8), ("冠军", 1.5),
         ("球队", 1.5), ("球员", 1.2), ("主教练", 1.5), ("联赛", 1.5), ("奥运", 1.5),
         ("亚运", 1.5), ("世界杯", 1.5), ("决赛", 1.2), ("篮协", 1.5), ("足协", 1.5),
+        ("春节", 2.0), ("除夕", 2.0), ("立春", 2.0), ("节气", 1.8),
+        ("传统节日", 2.0), ("农历", 1.5), ("民俗", 1.5), ("春晚", 2.0),
+        ("元宵", 1.8), ("端午", 1.8), ("中秋", 1.8), ("清明", 1.4),
+        ("过年", 1.4), ("节日", 1.2),
     ),
 }
 _ASCII_TERMS: dict[str, re.Pattern[str]] = {}
@@ -130,7 +169,16 @@ for _domain, _terms in DOMAIN_TERMS.items():
 
 _PROTO_LOCK = threading.Lock()
 _PROTO_CACHE: dict[str, tuple[np.ndarray, tuple[str, ...]]] = {}
-CACHE_VERSION = "taxonomy-v2"
+CACHE_VERSION = "taxonomy-v4"
+KEYWORD_CONTRIBUTION_CAP = 2.0
+EMBED_TOP_MIN = 0.35
+EMBED_MARGIN_MIN = 0.06
+LEXICAL_MIN_TOP = 0.8
+LEXICAL_MIN_MARGIN = 0.4
+PRODUCT_APP_CATEGORY_PRIOR = 0.25
+GENERIC_ROOT_KEYWORD_VALUES = {"区域"}
+GENERIC_KEYWORD_VALUES = {"区域", "设计", "游戏"}
+DEBUNK_RE = re.compile(r"辟谣|谣言|不实|虚假|幻觉|误传|澄清|打假|伪造|伪科普", re.I)
 
 
 def _normal(text: str) -> str:
@@ -155,7 +203,7 @@ def _term_weight(term: str, text_title: str, text_body: str) -> float:
 ROOT_DOMAIN = {
     "AI": "AI", "科技": "科技", "科学": "科技", "数学": "科技",
     "财经": "财经", "经济": "财经", "政治": "政治", "军事": "政治",
-    "区域": "政治", "文化": "文化", "社会": "社会",
+    "文化": "文化", "社会": "社会",
 }
 
 
@@ -168,27 +216,49 @@ def rule_scores(
 ) -> dict[str, float]:
     title_text = _normal(title)
     body_text = _normal(summary or "")
-    keyword_text = " ".join(_normal(str(k)) for k in (keywords or []))
+    keyword_list = [
+        str(k) for k in (keywords or [])
+        if isinstance(k, str) and str(k).strip()
+    ]
+    keyword_text = " ".join(_normal(k) for k in keyword_list)
     scores = {d: 0.0 for d in DOMAINS}
+    keyword_scores = {d: 0.0 for d in DOMAINS}
     for domain, terms in DOMAIN_TERMS.items():
         total = 0.0
+        kw_total = 0.0
         for term, weight in terms:
             hit = _term_weight(term, title_text, body_text)
             if hit:
                 total += weight * hit
             if keyword_text and _term_weight(term, keyword_text, "") > 0:
-                total += weight * 0.55
+                kw_total += weight * 0.55
         scores[domain] = total
-    prior = CATEGORY_PRIOR.get(str(category or "").strip())
-    if prior in scores:
-        scores[prior] += 1.2
+        keyword_scores[domain] = kw_total
+    # An explicit generic AI watchlist tag keeps a non-AI headline as an AI
+    # edge candidate (relevance decides core/edge) without letting it become a
+    # core AI story on its own.
+    if any(k.strip().casefold() == "ai" for k in keyword_list):
+        keyword_scores["AI"] += 1.5
     if term_domains:
-        for k in keywords or []:
-            if not isinstance(k, str):
+        for k in keyword_list:
+            term_domain = str(term_domains.get(k, "") or "")
+            # Generic area root tags (especially 区域 city parents) are not
+            # topical evidence.
+            if k in GENERIC_KEYWORD_VALUES or term_domain in GENERIC_ROOT_KEYWORD_VALUES:
                 continue
-            domain = ROOT_DOMAIN.get(str(term_domains.get(k, "") or ""))
+            domain = ROOT_DOMAIN.get(term_domain)
             if domain:
-                scores[domain] += 1.5
+                keyword_scores[domain] += 1.5
+    for d in DOMAINS:
+        scores[d] += min(keyword_scores[d], KEYWORD_CONTRIBUTION_CAP)
+    if DEBUNK_RE.search(" ".join([title_text, body_text, keyword_text])) and scores["AI"] > 0:
+        scores["AI"] *= 0.45
+    category_value = str(category or "").strip()
+    prior = CATEGORY_PRIOR.get(category_value)
+    if prior in scores:
+        scores[prior] += (
+            PRODUCT_APP_CATEGORY_PRIOR if category_value == "产品应用" else 1.2
+        )
     return scores
 
 
@@ -298,24 +368,54 @@ def classify_entries(entries: list[dict[str, Any]], client: Any = None) -> list[
             entry.get("keywords") or [],
             str(entry.get("category") or ""),
         )
-        max_r = max(rules.values()) or 1.0
+        rule_order = sorted(DOMAINS, key=lambda d: (-rules[d], DOMAINS.index(d)))
+        r_top, r_second = rule_order[0], rule_order[1]
+        r_top_score = float(rules[r_top])
+        r_margin = r_top_score - float(rules[r_second])
+        max_r = max(rules.values())
+        lexical_confident = r_top_score >= LEXICAL_MIN_TOP and r_margin >= LEXICAL_MIN_MARGIN
+        method = "lexical"
         if sims is not None:
-            emb = sims[i]
-            max_e = max(emb.values())
-            scores = {
-                d: emb.get(d, 0.0)
-                + 0.12 * (emb.get(d, 0.0) - max_e)
-                + 0.08 * (rules[d] / max_r)
-                for d in DOMAINS
-            }
-            method = "embedding+lexical"
+            emb = sims[i] if i < len(sims) and sims[i] else {}
+            emb_confident = False
+            if emb:
+                emb_order = sorted(DOMAINS, key=lambda d: (-float(emb.get(d, 0.0)), DOMAINS.index(d)))
+                e_top, e_second = emb_order[0], emb_order[1]
+                e_top_score = float(emb.get(e_top, 0.0))
+                e_margin = e_top_score - float(emb.get(e_second, 0.0))
+                emb_confident = e_top_score >= EMBED_TOP_MIN and e_margin >= EMBED_MARGIN_MIN
+            if emb_confident:
+                max_e = max(float(v) for v in emb.values()) or 1.0
+                # A short or noisy embedding row should not override a clear
+                # lexical diagnosis; weight lexical evidence by its strength.
+                lex_ratio = min(1.0, r_top_score / 6.0) if r_top_score > 0 else 0.0
+                lex_margin_ratio = min(1.0, r_margin / max(r_top_score, 1e-6)) if r_top_score > 0 else 0.0
+                lex_strength = max(lex_ratio, lex_margin_ratio)
+                lex_weight = 0.08 + (0.42 * lex_strength if lexical_confident else 0.0)
+                scores = {
+                    d: float(emb.get(d, 0.0))
+                    + 0.12 * (float(emb.get(d, 0.0)) - max_e)
+                    + lex_weight * ((rules[d] / max_r) if max_r > 0 else 0.0)
+                    for d in DOMAINS
+                }
+                method = "embedding+lexical"
+            elif lexical_confident or r_top_score > 0:
+                scores = rules
+                method = "lexical"
+            else:
+                scores = rules
+                method = "abstain"
         else:
             scores = rules
-            method = "lexical"
+        if method == "abstain" and max(scores.values()) <= 0:
+            out.append({"domain": "社会", "confidence": 0.0, "method": method})
+            continue
         ordered = sorted(DOMAINS, key=lambda d: (-scores[d], DOMAINS.index(d)))
         top = ordered[0]
         second = ordered[1] if len(ordered) > 1 else top
         confidence = round(max(0.0, min(1.0, scores[top] - scores[second])), 4)
+        if method == "abstain":
+            confidence = min(confidence, 0.05)
         out.append({"domain": top, "confidence": confidence, "method": method})
     return out
 

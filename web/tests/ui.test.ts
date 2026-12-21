@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   beijingDateKey,
+  digestRangeLabel,
   evidenceNaturalConclusion,
   formatIssueDate,
   formatSourceSummary,
+  isValidIsoDate,
   reviewReasonLabel,
   shiftIsoDate,
   statusLabel,
@@ -64,5 +66,31 @@ describe("UI semantic helpers", () => {
     expect(formatIssueDate("2026-12-19")).toContain("2026 年 12 月 19 日");
     expect(formatIssueDate("2026-12-19")).toContain("星期");
     expect(shiftIsoDate("2026-12-31", 1)).toBe("2027-01-01");
+  });
+
+  test("isValidIsoDate rejects impossible calendar dates", () => {
+    expect(isValidIsoDate("2026-12-21")).toBe(true);
+    expect(isValidIsoDate("2024-02-29")).toBe(true);
+    expect(isValidIsoDate("2026-02-29")).toBe(false);
+    expect(isValidIsoDate("2026-02-31")).toBe(false);
+    expect(isValidIsoDate("2026-04-31")).toBe(false);
+    expect(isValidIsoDate("2026-13-01")).toBe(false);
+    expect(isValidIsoDate("2026-1-1")).toBe(false);
+    expect(isValidIsoDate("")).toBe(false);
+    expect(isValidIsoDate(null)).toBe(false);
+  });
+
+  test("digestRangeLabel uses trailing weekly ranges and preserves explicit labels", () => {
+    expect(digestRangeLabel("weekly", "2026-12-21")).toBe("2026-12-15 ~ 2026-12-21");
+    expect(
+      digestRangeLabel("weekly", "2026-12-21", null, "2026-12-15", "2026-12-21"),
+    ).toBe("2026-12-15 ~ 2026-12-21");
+    expect(
+      digestRangeLabel("weekly", "2026-12-21", " 2026-12-15 ~ 2026-12-21 "),
+    ).toBe("2026-12-15 ~ 2026-12-21");
+    expect(
+      digestRangeLabel("weekly", "2026-12-21", null, "bad", "2026-12-21"),
+    ).toBe("2026-12-15 ~ 2026-12-21");
+    expect(digestRangeLabel("daily", "2026-12-21")).toBe("2026-12-21");
   });
 });

@@ -1166,18 +1166,94 @@ def media_summaries(conn, story_ids: list[int] | set[int]) -> dict[int, dict[str
     return out
 
 
+def _media_entries_by_story(conn, story_ids: list[int]) -> dict[int, list[tuple[int, str, str]]]:
+    out: dict[int, list[tuple[int, str, str]]] = {sid: [] for sid in story_ids}
+    if not story_ids:
+        return out
+    for start in range(0, len(story_ids), 500):
+        chunk = story_ids[start:start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""SELECT i.story_id, m.id, m.url, m.kind, m.local_path
+                FROM media m
+                JOIN item_media im ON im.media_id=m.id
+                JOIN items i ON i.id=im.item_id
+                LEFT JOIN sources src ON src.key=i.source_key
+                WHERE i.story_id IN ({placeholders})
+                  AND m.status='cached' AND COALESCE(m.local_path,'')!=''
+                ORDER BY i.story_id,
+                         CASE m.kind WHEN 'video' THEN 0 WHEN 'embed' THEN 1
+                                     WHEN 'image' THEN 2 ELSE 3 END,
+                         CASE m.status WHEN 'cached' THEN 0 WHEN 'remote' THEN 1
+                                       WHEN 'embed' THEN 2 ELSE 3 END,
+                         COALESCE(src.is_primary, 0) DESC, COALESCE(src.weight, 0) DESC,
+                         COALESCE(m.quality_score, 0) DESC, im.position, m.id""",
+            chunk,
+        ).fetchall()
+        seen: set[tuple[int, int]] = set()
+        for r in rows:
+            sid = int(r["story_id"])
+            mid = int(r["id"])
+            if (sid, mid) in seen:
+                continue
+            seen.add((sid, mid))
+            kind = r["kind"] or "image"
+            local_path = str(r["local_path"] or "")
+            url = f"/media/{local_path}" if local_path else str(r["url"] or "")
+            out[sid].append((mid, kind, url))
+    return out
+
+
+def _summary_from_entries(entries: list[tuple[int, str, str]]) -> dict[str, Any]:
+    summary = dict(EMPTY_MEDIA_SUMMARY)
+    seen_media: set[int] = set()
+    for mid, kind, url in entries:
+        if mid in seen_media:
+            continue
+        seen_media.add(mid)
+        summary["media_count"] += 1
+        if kind in {"video", "embed"}:
+            summary["video_count"] += 1
+        if kind == "image" and not summary["cover_url"]:
+            summary["cover_url"] = url
+            summary["cover_kind"] = "image"
+    return summary
+
+
 def attach_media_summaries(conn, rows: list[dict[str, Any]], id_key: str = "id") -> list[dict[str, Any]]:
-    """Attach summary media fields to story-like dict rows in place."""
-    ids: list[int] = []
-    for row in rows:
+    """Attach summary media fields to story-like dict rows in place.
+
+    A row's summary covers its own story plus `related_ids` members, deduped in
+    the same order as the digest media list, so counts and covers agree with it.
+    """
+    groups: dict[int, list[int]] = {}
+    all_ids: set[int] = set()
+    for idx, row in enumerate(rows):
+        group: list[int] = []
         raw = row.get(id_key)
-        if isinstance(raw, int) and 0 <= raw < 1_000_000_000:
-            ids.append(raw)
-    summaries = media_summaries(conn, ids)
-    for row in rows:
-        raw = row.get(id_key)
-        summary = summaries.get(raw) if isinstance(raw, int) else None
-        row.update(summary or EMPTY_MEDIA_SUMMARY)
+        if isinstance(raw, int) and 0 < raw < 1_000_000_000:
+            group.append(raw)
+        related = row.get("related_ids")
+        if isinstance(related, (list, tuple, set)):
+            for value in related:
+                if (
+                    isinstance(value, int)
+                    and 0 < value < 1_000_000_000
+                    and value not in group
+                ):
+                    group.append(value)
+        groups[idx] = group
+        all_ids.update(group)
+    by_story = _media_entries_by_story(conn, sorted(all_ids))
+    for idx, row in enumerate(rows):
+        group = groups[idx]
+        if not group:
+            row.update(EMPTY_MEDIA_SUMMARY)
+            continue
+        entries: list[tuple[int, str, str]] = []
+        for sid in group:
+            entries.extend(by_story.get(sid, ()))
+        row.update(_summary_from_entries(entries))
     return rows
 
 
