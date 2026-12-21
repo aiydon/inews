@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { SearchClaim, SearchItem, SearchResponse, SearchSource, Story } from "../api";
+import type { SearchClaim, SearchItem, SearchResponse, SearchSource, Story, WordCloudData } from "../api";
 import { timeAgo, useApi } from "../api";
 import { Empty, ErrorState, Link, Loading, PageHeader, StatusBadge, StoryCard } from "../components";
 import { ROLE_LABEL, fmtFullDate, statusLabel } from "../ui";
@@ -14,14 +14,6 @@ const SEARCH_TABS: { key: SearchTab; label: string }[] = [
   { key: "sources", label: "信源" },
 ];
 
-const EXAMPLES = [
-  "Muse Glimmer 1.5",
-  "OpenAI",
-  "数学",
-  "反问题",
-  "产品君",
-  "开源模型",
-];
 
 const CLAIM_STATUS: Record<string, string> = {
   supported: "有原文支持",
@@ -194,6 +186,18 @@ export default function Search() {
     ? `/api/search?q=${encodeURIComponent(submitted)}&limit=20`
     : null;
   const { data, error, reload } = useApi<SearchResponse>(apiPath);
+  const suggestions = useApi<WordCloudData>(
+    submitted ? null : "/api/wordcloud?hours=24&limit=10",
+    0,
+  );
+  const trendingTerms = useMemo(
+    () =>
+      (suggestions.data?.terms ?? [])
+        .map((item) => item.term.trim())
+        .filter((term) => term.length >= 2)
+        .slice(0, 6),
+    [suggestions.data],
+  );
   const terms = data?.terms ?? submitted.split(/\s+/).filter(Boolean);
   const counts = useMemo(() => ({
     all: (data?.story_count ?? 0) + (data?.item_count ?? 0) + (data?.claim_count ?? 0) + (data?.source_count ?? 0),
@@ -244,7 +248,7 @@ export default function Search() {
               className="search-input"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="输入模型名、公司、事件、关键词或来源，例如 Muse Glimmer 1.5"
+              placeholder="输入模型、机构、事件、关键词或来源"
               aria-label="搜索标题、摘要、声明和来源"
               autoComplete="off"
             />
@@ -265,10 +269,10 @@ export default function Search() {
           <button type="submit" className="btn-primary search-submit">搜索</button>
         </form>
 
-        {!submitted && (
+        {!submitted && trendingTerms.length > 0 && (
           <div className="search-examples">
-            <span>试试搜索</span>
-            {EXAMPLES.map((example) => (
+            <span>当前热词</span>
+            {trendingTerms.map((example) => (
               <button
                 key={example}
                 type="button"

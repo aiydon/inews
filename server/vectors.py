@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import numpy as np
 
-from . import config, db, digest
+from . import config, db, digest, taxonomy
 
 
 class EmbeddingError(RuntimeError):
@@ -246,14 +246,26 @@ def embed_pending(
         own_client = client is None
         active_client = client or EmbeddingClient()
         try:
-            term_domains = digest._keyword_domains(
-                conn.execute("SELECT term,parent FROM keywords").fetchall()
-            )
             texts = [c["_embedding_text"] for c in candidates]
             vectors, dim, model = active_client.embed_texts(texts)
+            knowledges = []
+            for story in candidates:
+                kws = db.json_load(story.get("keywords_json"), [])
+                if not isinstance(kws, list):
+                    kws = []
+                title = str(story.get("title_zh") or story.get("title") or "")
+                summary = str(story.get("summary_zh") or story.get("summary") or "")
+                knowledges.append({
+                    "title": title,
+                    "summary": summary,
+                    "text": f"{title}\n{summary}",
+                    "keywords": kws,
+                    "category": str(story.get("category") or ""),
+                })
+            classes = taxonomy.classify_entries_cached(conn, knowledges, client=active_client)
             now = db.now()
-            for story, vector in zip(candidates, vectors, strict=False):
-                domain = story_domain(story, term_domains)
+            for story, vector, cls in zip(candidates, vectors, classes, strict=False):
+                domain = str(cls.get("domain") or "社会")
                 conn.execute(
                     """INSERT INTO story_vectors(
                            story_id,domain,model,dim,vector,orth_vector,content_hash,

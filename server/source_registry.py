@@ -156,12 +156,36 @@ def source_defaults(raw: dict[str, Any], country: str = "") -> dict[str, Any]:
         "topics": ",".join(topics),
         "status": status,
         "review_reason": str(raw.get("review_reason") or f"registry {REGISTRY_VERSION}; role={role}; scope={scope}"),
-        "reviewed_at": str(raw.get("reviewed_at") or "2026-12-20"),
+        "reviewed_at": str(raw.get("reviewed_at") or (datetime.now(UTC) + timedelta(hours=8)).date().isoformat()),
         "fetch_interval_min": int(raw.get("fetch_interval_min") or default_interval_min(key, kind)),
         "next_run_at": str(raw.get("next_run_at") or ""),
         "country": country or str(raw.get("country") or ""),
         "proxy_mode": str(raw.get("proxy_mode") or "direct"),
     }
+
+
+def research_types_for_source(row: dict[str, Any] | Any) -> tuple[str, ...]:
+    """Classify a configured source into research-progress content types.
+
+    Uses source registry metadata rather than hardcoded source keys, so new
+    paper, repository or model feeds automatically join the research section.
+    """
+    get = row.get if hasattr(row, "get") else lambda k, d=None: row[k] if k in row.keys() else d
+    kind = str(get("kind", "") or "").strip().lower()
+    role = str(get("channel_role", "") or "").strip().lower()
+    raw_types = get("content_types", "") or ""
+    if isinstance(raw_types, (list, tuple)):
+        types = {str(x).strip().lower() for x in raw_types}
+    else:
+        types = {x.strip().lower() for x in str(raw_types).split(",") if x.strip()}
+    out: list[str] = []
+    if "repository" in types or kind == "github":
+        out.append("project")
+    if "paper" in types or role == "preprint" or kind in {"arxiv", "hf_daily_papers"}:
+        out.append("paper")
+    if "model" in types or kind == "hf_models":
+        out.append("model")
+    return tuple(dict.fromkeys(out))
 
 
 def is_official_evidence(scope: str) -> bool:

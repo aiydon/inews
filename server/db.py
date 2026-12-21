@@ -137,6 +137,14 @@ CREATE TABLE IF NOT EXISTS media (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS topic_cache (
+  cache_key TEXT PRIMARY KEY,
+  domain TEXT NOT NULL,
+  method TEXT NOT NULL DEFAULT '',
+  confidence REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS story_vectors (
   story_id INTEGER PRIMARY KEY,
   domain TEXT NOT NULL DEFAULT '其他',

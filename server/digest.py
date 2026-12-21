@@ -8,13 +8,14 @@ from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import dates, db, event_dedupe, queries, ranking, source_registry, subjects
+from . import dates, db, event_dedupe, queries, ranking, source_registry, subjects, taxonomy
 from . import media as media_mod
 
 PERIODS = {
     "daily": ("每日", 24),
     "weekly": ("每周", 24 * 7),
 }
+DOMAIN_ORDER = ("AI", "科技", "财经", "政治", "社会", "文化", "研究进展")
 TZ = ZoneInfo("Asia/Shanghai")
 AI_CATEGORIES = {"模型发布", "产品应用", "硬件算力", "开源项目"}
 FINANCE_CATEGORIES = {"财经", "经济", "公司商业"}
@@ -146,25 +147,9 @@ def _domain_for(
     category: str,
     term_domains: dict[str, str] | None = None,
 ) -> str:
-    text = (title or "").casefold()
-    values = {str(k).strip() for k in keywords if isinstance(k, str)}
-    keyword_domains = {
-        term_domains.get(k, "") for k in values
-    } if term_domains else set()
-    cat = (category or "").strip()
-    if cat in AI_CATEGORIES or _has_term(text, AI_TERMS) or "AI" in keyword_domains:
-        return "AI"
-    if cat in FINANCE_CATEGORIES or _has_term(text, FINANCE_TERMS):
-        return "财经"
-    if cat in TECH_CATEGORIES or _has_term(text, TECH_TERMS):
-        return "科技"
-    if _has_term(text, SOCIAL_TERMS):
-        return "社会"
-    if cat in POLITICS_CATEGORIES or _has_term(text, POLITICS_TERMS):
-        return "政治"
-    if cat in CULTURE_CATEGORIES or _has_term(text, CULTURE_TERMS):
-        return "文化"
-    return "社会"
+    return taxonomy.fallback_domain(
+        title, summary, keywords if isinstance(keywords, list) else [], category, term_domains
+    )
 
 
 def _keyword_domains(rows: list[Any]) -> dict[str, str]:
@@ -276,6 +261,23 @@ def build_digest(
         " THEN NULLIF(s.first_published_at,'') END)"
     )
     try:
+        source_meta = conn.execute(
+            "SELECT key,kind,channel_role,content_types FROM sources"
+        ).fetchall()
+        research_source_types: dict[str, tuple[str, ...]] = {}
+        for src in source_meta:
+            types = source_registry.research_types_for_source(src)
+            if types:
+                research_source_types[str(src["key"])] = types
+        research_exclude = ""
+        research_exclude_args: tuple[Any, ...] = ()
+        if research_source_types:
+            marks = ",".join("?" for _ in research_source_types)
+            research_exclude = (
+                f" AND NOT EXISTS (SELECT 1 FROM items ri WHERE ri.story_id=s.id"
+                f" AND ri.source_key IN ({marks}))"
+            )
+            research_exclude_args = tuple(research_source_types.keys())
         rows = conn.execute(
             f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
                 s.category, s.status, s.confidence,
@@ -293,9 +295,10 @@ def build_digest(
               AND {story_rel}<?
               AND (s.status IN {queries.TRUSTED_SQL} OR s.category='开源项目')
               AND {queries.HIDE_PURE_ARXIV}
+              {research_exclude}
             ORDER BY CASE s.status WHEN 'verified' THEN 0 ELSE 1 END,
                      importance DESC, {story_rel} DESC""",
-            (start_iso, end_iso),
+            (start_iso, end_iso, *research_exclude_args),
         ).fetchall()
         now_utc = datetime.now(UTC)
         today_bj = dates.today_shanghai(now_utc)
@@ -306,6 +309,7 @@ def build_digest(
             ).isoformat(timespec="seconds")
             rows = [r for r in rows if str(r["reliable_at"] or "") <= future_limit]
         eligible = len(rows)
+        story_classes = taxonomy.classify_story_rows(conn, rows)
 
         term_domains = _keyword_domains(
             conn.execute("SELECT term,parent FROM keywords").fetchall()
@@ -315,16 +319,14 @@ def build_digest(
             for x in conn.execute("SELECT key,weight FROM sources")
         }
         row_infos: list[dict[str, Any]] = []
-        for r in rows:
+        for idx, r in enumerate(rows):
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
                 keywords = []
             title = str(r["title_zh"] or r["title"] or "")
             summary = str(r["summary_zh"] or r["summary"] or "")
             source_keys = [x for x in str(r["source_keys"] or "").split("|") if x]
-            topic = _domain_for(
-                title, summary, keywords, str(r["category"] or ""), term_domains
-            )
+            topic = str(story_classes[idx].get("domain") or "社会")
             if topic != "AI" and set(source_keys) & AI_OFFICIAL_SOURCES:
                 topic = "AI"
             relevance = {"relevance": "core", "reasons": []}
@@ -450,6 +452,18 @@ def build_digest(
             ).fetchall()
             hot_rows = [dict(r) | {"last_seen": r["captured_at"]} for r in hot_rows]
         hot_term_domains = term_domains
+        hot_classes = taxonomy.classify_entries_cached(
+            conn,
+            [
+                {"title": str(h["title"] or ""), "summary": "", "text": str(h["title"] or ""),
+                 "keywords": [], "category": ""}
+                for h in hot_rows
+            ],
+        )
+        hot_domain_by_title = {
+            str(h["title"] or ""): str(cls.get("domain") or "社会")
+            for h, cls in zip(hot_rows, hot_classes, strict=False)
+        }
         hot_by_platform: dict[str, int] = {}
         hot_entries: list[dict[str, Any]] = []
         for h in hot_rows:
@@ -458,7 +472,7 @@ def build_digest(
                 continue
             hot_by_platform[platform] = hot_by_platform.get(platform, 0) + 1
             title = str(h["title"] or "")
-            domain = _domain_for_title(title, hot_term_domains)
+            domain = hot_domain_by_title.get(title) or taxonomy.fallback_domain(title)
             if domain == "AI":
                 hot_rel = assess_relevance(title, "", [], "", hot_term_domains, "AI")
                 if hot_rel["relevance"] != "core":
@@ -492,105 +506,100 @@ def build_digest(
         selected.extend(hot_entries)
         selected = event_dedupe.dedupe_digest_items(selected)
 
-        # Discovery section: high-confidence GitHub projects and Hugging Face
-        # papers/models that entered the system in this issue's window. These
-        # are dated by first_seen because repository/paper timestamps can be
-        # older than their discovery, and only verified/mostly entries qualify.
-        discovery_cap = 8 if period == "daily" else 15
+        # Research progress collection: papers, projects and models discovered
+        # in this issue window. Source eligibility comes from source metadata
+        # (paper/repository/model) rather than hardcoded source keys. No status
+        # filtering or small cap happens here; the frontend filters and pages it.
+        research_rows: list[Any] = []
+        if research_source_types:
+            marks = ",".join("?" for _ in research_source_types)
+            research_rows = conn.execute(
+                f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
+                    s.category, s.status, s.confidence,
+                    s.verification_kind, s.independent_source_count,
+                    ({db.IMPORTANCE_SQL}) AS importance,
+                    s.source_count, s.first_published_at, s.first_seen,
+                    s.keywords_json, s.primary_url,
+                    {queries.source_names_sql("s")} AS source_names,
+                    {queries.publisher_names_sql("s")} AS publisher_names,
+                    {queries.source_keys_sql("s")} AS source_keys,
+                    {queries.primary_source_sql("s")} AS primary_source_key
+                FROM stories s
+                WHERE s.first_seen>=? AND s.first_seen<?
+                  AND EXISTS (
+                    SELECT 1 FROM items i
+                    WHERE i.story_id=s.id AND i.source_key IN ({marks})
+                  )
+                ORDER BY CASE s.status
+                    WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
+                    WHEN 'disputed' THEN 2 ELSE 3 END,
+                    importance DESC, s.first_seen DESC""",
+                (start_iso, end_iso, *research_source_types.keys()),
+            ).fetchall()
         seen_ids = {int(item["id"]) for item in selected if isinstance(item.get("id"), int)}
-        discovery_rows = conn.execute(
-            f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
-                s.category, s.status, s.confidence,
-                s.verification_kind, s.independent_source_count,
-                ({db.IMPORTANCE_SQL}) AS importance,
-                s.source_count, s.first_published_at, s.first_seen,
-                s.keywords_json, s.primary_url,
-                {queries.source_names_sql("s")} AS source_names,
-                {queries.publisher_names_sql("s")} AS publisher_names,
-                {queries.source_keys_sql("s")} AS source_keys,
-                {queries.primary_source_sql("s")} AS primary_source_key
-            FROM stories s
-            WHERE s.first_seen>=? AND s.first_seen<?
-              AND s.status IN {queries.TRUSTED_SQL}
-              AND (
-                EXISTS (SELECT 1 FROM items i WHERE i.story_id=s.id AND i.source_key='github')
-                OR EXISTS (SELECT 1 FROM items i WHERE i.story_id=s.id
-                           AND i.source_key IN ('hf_daily_papers','hf_models_trending'))
-              )
-            ORDER BY importance DESC, s.first_seen DESC
-            LIMIT 120""",
-            (start_iso, end_iso),
-        ).fetchall()
-        discovery_infos: list[dict[str, Any]] = []
-        for r in discovery_rows:
+        research_ids: set[int] = set()
+        for r in research_rows:
             sid = int(r["id"])
             if sid in seen_ids:
                 continue
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
                 keywords = []
+            source_keys = [x for x in str(r["source_keys"] or "").split("|") if x]
+            types: list[str] = []
+            for key in source_keys:
+                for kind in research_source_types.get(key, ()):
+                    if kind not in types:
+                        types.append(kind)
+            if not types:
+                continue
             title = str(r["title_zh"] or r["title"] or "")
             summary = str(r["summary_zh"] or r["summary"] or "")
-            source_keys = [x for x in str(r["source_keys"] or "").split("|") if x]
             source_names = _source_names(r["source_names"])
             profile = subjects.classify_subject(
                 f"{r['title'] or ''} {r['title_zh'] or ''}".strip(),
                 keywords, source_keys, source_names, [], summary,
             )
-            discovery_infos.append({
-                "row": r,
-                "keywords": keywords,
-                "title": title,
-                "summary": summary,
-                "source_keys": source_keys,
-                "source_names": source_names,
-                "publisher_names": _source_names(r["publisher_names"]),
-                "subject_org_key": profile["subject_org_key"],
-                "product_key": profile["product_key"],
-                "primary_source_key": str(r["primary_source_key"] or ""),
-                "importance": float(r["importance"] or 0),
-            })
-        discovery_infos.sort(
-            key=lambda x: (-x["importance"], -int(x["row"]["source_count"] or 0), str(x["row"]["first_seen"] or "")),
-        )
-        for info in discovery_infos[:discovery_cap]:
-            r = info["row"]
-            sid = int(r["id"])
-            if sid in seen_ids:
-                continue
             seen_ids.add(sid)
+            research_ids.add(sid)
             selected.append({
                 "id": sid,
-                "title": info["title"],
-                "summary": info["summary"],
-                "topic": "开源项目",
-                "domain": "开源项目",
-                "category": str(r["category"] or "开源项目"),
+                "title": title,
+                "summary": summary,
+                "topic": "研究进展",
+                "domain": "研究进展",
+                "category": str(r["category"] or ""),
                 "status": r["status"],
                 "verification_kind": str(r["verification_kind"] or ""),
                 "independent_source_count": int(r["independent_source_count"] or 0),
                 "confidence": r["confidence"],
                 "importance": round(float(r["importance"] or 0), 1),
                 "rank_score": round(float(r["importance"] or 0), 2),
-                "primary_source_weight": 0.8,
+                "primary_source_weight": 0.7,
                 "source_count": r["source_count"],
                 "published_at": r["first_published_at"] or r["first_seen"],
                 "url": f"/story/{sid}",
                 "primary_url": r["primary_url"] or "",
-                "source_names": info["source_names"],
-                "publisher_names": info.get("publisher_names", []),
-                "subject_org_key": info.get("subject_org_key", ""),
-                "product_key": info.get("product_key", ""),
-                "keywords": [str(k) for k in info["keywords"][:8]],
+                "source_names": source_names,
+                "publisher_names": _source_names(r["publisher_names"]),
+                "source_keys": source_keys,
+                "research_types": types,
+                "subject_org_key": profile["subject_org_key"],
+                "product_key": profile["product_key"],
+                "keywords": [str(k) for k in keywords[:8]],
                 "claims": [],
                 "media": [],
+                "media_count": 0,
+                "video_count": 0,
+                "cover_url": "",
+                "cover_kind": "",
             })
 
         final_ids: list[int] = []
         for item in selected:
             raw_sid = item.get("id")
             sid = int(raw_sid) if isinstance(raw_sid, int) else 0
-            if 0 <= sid < 1_000_000_000:
+            if 0 <= sid < 1_000_000_000 and sid not in research_ids:
                 final_ids.append(sid)
             for rid in item.get("related_ids") or []:
                 if isinstance(rid, int) and 0 <= rid < 1_000_000_000:
@@ -610,7 +619,7 @@ def build_digest(
         for item in selected:
             raw_sid = item.get("id")
             sid = int(raw_sid) if isinstance(raw_sid, int) else 0
-            if 0 <= sid < 1_000_000_000:
+            if 0 <= sid < 1_000_000_000 and sid not in research_ids:
                 related = [int(x) for x in (item.get("related_ids") or []) if isinstance(x, int) and x < 1_000_000_000]
                 item["claims"] = [
                     text for k in [sid, *related] for text in claims_by_story.get(k, [])
@@ -619,7 +628,7 @@ def build_digest(
         for item in selected:
             raw_sid = item.get("id")
             sid = int(raw_sid) if isinstance(raw_sid, int) else 0
-            if 0 <= sid < 1_000_000_000:
+            if 0 <= sid < 1_000_000_000 and sid not in research_ids:
                 related = [int(x) for x in (item.get("related_ids") or []) if isinstance(x, int) and x < 1_000_000_000]
                 media_items: list[dict[str, Any]] = []
                 seen_media: set[int] = set()
@@ -631,7 +640,9 @@ def build_digest(
                         seen_media.add(mid)
                         media_items.append(m)
                 item["media"] = media_items
-        media_mod.attach_media_summaries(conn, selected)
+        media_mod.attach_media_summaries(
+            conn, [item for item in selected if item.get("id") not in research_ids]
+        )
     finally:
         conn.close()
 
@@ -647,7 +658,8 @@ def build_digest(
         }
         for topic, stories in grouped.items()
     ]
-    sections.sort(key=lambda s: (-s["importance"], -len(s["stories"]), s["topic"]))
+    order_index = {name: idx for idx, name in enumerate(DOMAIN_ORDER)}
+    sections.sort(key=lambda s: (order_index.get(s["topic"], 99), -s["importance"], s["topic"]))
 
     kw_counts: Counter[str] = Counter()
     for story in selected:

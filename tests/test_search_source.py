@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -83,10 +85,15 @@ def test_search_endpoint_multi_term_and_scopes(fresh_db):
         assert client.get("/api/search", params={"q": "!!!", "limit": 2}).status_code == 200
 
 
-def test_retired_bilibili_source_not_seeded(fresh_db):
+def test_retired_sources_not_seeded(fresh_db):
+    seed_keys = {source["key"] for source in db.SEED_SOURCES}
+    assert not (seed_keys & set(db.RETIRED_SOURCE_KEYS))
     conn = db.connect()
     try:
-        row = conn.execute("SELECT * FROM sources WHERE key='bilibili_chanpinjun'").fetchone()
+        row = conn.execute(
+            "SELECT * FROM sources WHERE key IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(db.RETIRED_SOURCE_KEYS)),),
+        ).fetchone()
         assert row is None
         assert conn.execute("SELECT COUNT(*) FROM sources WHERE key='openai'").fetchone()[0] == 1
     finally:

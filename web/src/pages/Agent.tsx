@@ -9,11 +9,11 @@ const FALLBACK_EXAMPLES: { title: string; request: string }[] = [
   },
   {
     title: "读取事件详情与证据",
-    request: "/api/stories/642",
+    request: "/api/stories/{id}",
   },
   {
     title: "批量读取轻量列表",
-    request: "/api/stories/batch?ids=642,643&view=list",
+    request: "/api/stories/batch?ids={id1},{id2}&view=list",
   },
   {
     title: "读取每日简报",

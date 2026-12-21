@@ -517,6 +517,8 @@ export type DigestStory = {
   primary_url: string;
   source_names: string[];
   publisher_names?: string[];
+  source_keys?: string[];
+  research_types?: string[];
   keywords: string[];
   claims: string[];
   media?: Media[];

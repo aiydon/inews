@@ -33,7 +33,9 @@ ZH_TERMS = [
 FILTER_SOURCES = source_registry.FILTER_SOURCES
 GITHUB_SPAM_RE = re.compile(
     r"(waifu|futa|hentai|nsfw|porn|uncensored|onlyfans|anime[-_ ]?ai[-_ ]?(?:image|video)"
-    r"|image[-_ ]?video[-_ ]?generator|global-ai-api-gateway-rankings)",
+    r"|image[-_ ]?video[-_ ]?generator"
+    r"|(?:api|gateway|relay)[-_ ]?(?:ranking|rankings|list)"
+    r"|(?:ranking|rankings)[-_ ]?(?:api|gateway))",
     re.I,
 )
 

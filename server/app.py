@@ -657,6 +657,20 @@ def search_view(
 @app.get("/api/agent/meta", response_model=api_models.AgentMetaResponse)
 def agent_meta_view(request: Request) -> dict[str, Any]:
     origin = str(request.base_url).rstrip("/")
+    yesterday = (dates.today_shanghai() - timedelta(days=1)).isoformat()
+    conn = db.connect()
+    try:
+        ids = [
+            int(r["id"])
+            for r in conn.execute(
+                """SELECT id FROM stories WHERE status IN ('verified','mostly')
+                   ORDER BY COALESCE(NULLIF(first_published_at,''), first_seen) DESC, id DESC LIMIT 2"""
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    first = ids[0] if ids else 1
+    second = ids[1] if len(ids) > 1 else first
     return {
         "base_url": origin,
         "contract_version": api_models.CONTRACT_VERSION,
@@ -666,23 +680,23 @@ def agent_meta_view(request: Request) -> dict[str, Any]:
         "examples": [
             {
                 "title": "昨日 AI 核心候选（轻量分页）",
-                "request": f"GET {origin}/api/digest/candidates?date=2026-12-18&topic=AI&status=verified,mostly&sort=diverse&view=list&limit=50&offset=0",
+                "request": f"GET {origin}/api/digest/candidates?date={yesterday}&topic=AI&status=verified,mostly&sort=diverse&view=list&limit=50&offset=0",
             },
             {
                 "title": "事件详情与完整证据/媒体",
-                "request": f"GET {origin}/api/stories/40",
+                "request": f"GET {origin}/api/stories/{first}",
             },
             {
                 "title": "批量读取选中事件",
-                "request": f"GET {origin}/api/stories/batch?ids=40,41&view=list",
+                "request": f"GET {origin}/api/stories/batch?ids={first},{second}&view=list",
             },
             {
                 "title": "精简简报",
-                "request": f"GET {origin}/api/digest?period=daily&date=2026-12-18",
+                "request": f"GET {origin}/api/digest?period=daily&date={yesterday}",
             },
             {
                 "title": "语义相关",
-                "request": f"GET {origin}/api/vectors/related/40?limit=5&same_domain=true",
+                "request": f"GET {origin}/api/vectors/related/{first}?limit=5&same_domain=true",
             },
         ],
     }
