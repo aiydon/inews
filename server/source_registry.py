@@ -178,6 +178,9 @@ def research_types_for_source(row: dict[str, Any] | Any) -> tuple[str, ...]:
         types = {str(x).strip().lower() for x in raw_types}
     else:
         types = {x.strip().lower() for x in str(raw_types).split(",") if x.strip()}
+    # Release-note feeds are update logs, not research/project discoveries.
+    if "release_note" in types:
+        return ()
     out: list[str] = []
     if "repository" in types or kind == "github":
         out.append("project")
@@ -186,6 +189,24 @@ def research_types_for_source(row: dict[str, Any] | Any) -> tuple[str, ...]:
     if "model" in types or kind == "hf_models":
         out.append("model")
     return tuple(dict.fromkeys(out))
+
+
+RESEARCH_CURATED_KINDS = frozenset({"github", "hf_daily_papers", "hf_models"})
+
+
+def research_tier_for_source(row: dict[str, Any] | Any) -> str:
+    """Return curated, firehose, or empty for research-progress eligibility."""
+    types = research_types_for_source(row)
+    if not types:
+        return ""
+    get = row.get if hasattr(row, "get") else lambda k, d=None: row[k] if k in row.keys() else d
+    kind = str(get("kind", "") or "").strip().lower()
+    role = str(get("channel_role", "") or "").strip().lower()
+    if kind in RESEARCH_CURATED_KINDS:
+        return "curated"
+    if kind == "arxiv" or role == "preprint":
+        return "firehose"
+    return "curated"
 
 
 def is_official_evidence(scope: str) -> bool:

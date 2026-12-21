@@ -135,8 +135,8 @@ def test_digest_includes_research_progress_section(fresh_db):
     by_id = {s["id"]: s for s in section_found["stories"]}
     assert github_id in by_id
     assert hf_id in by_id
-    # The research collection keeps all statuses and records tracked time.
-    assert untrusted in by_id
+    # Unverified GitHub projects are excluded from the curated research list.
+    assert untrusted not in by_id
     assert "project" in by_id[github_id]["research_types"]
     assert "paper" in by_id[hf_id]["research_types"]
     assert by_id[github_id]["tracked_at"].startswith("2026-12-21")
@@ -150,7 +150,63 @@ def test_github_spam_filter_and_youtube_retirement(fresh_db):
     seed_keys = {source["key"] for source in db.SEED_SOURCES}
     assert "youtube_openai" not in seed_keys
     assert "youtube_pytorch" not in seed_keys
+    assert source_registry.research_types_for_source(
+        {"kind": "github_releases", "channel_role": "repository", "content_types": "release_note,repository"}
+    ) == ()
+    assert ingest.is_bot_version_release({"author": {"login": "github-actions[bot]", "type": "Bot"}}, "v0.40.25")
+    assert not ingest.is_bot_version_release({"author": {"login": "github-actions[bot]", "type": "Bot"}}, "PyTorch 2.16.0 Release")
+    assert not ingest.is_bot_version_release({"author": {"login": "human", "type": "User"}}, "v1.2.3")
     retired = set(db.RETIRED_SOURCE_KEYS)
     for key in ("youtube_openai", "youtube_anthropic", "youtube_nvidia", "youtube_pytorch", "youtube_huggingface"):
         assert key in retired
         assert key not in source_registry.OFFICIAL_SOURCE_KEYS
+
+
+def test_research_progress_ranks_curated_signal_and_filters_bot_releases(fresh_db):
+    conn = db.connect()
+    try:
+        # Trusted GitHub project.
+        project = _story(
+            conn, "GitHub · demo/trusted-project", status="mostly", category="开源项目",
+            sources=[("github", "GitHub · demo/trusted-project")],
+            first_seen="2026-12-21T02:00:00+00:00",
+            first_published="2026-12-10T00:00:00+00:00",
+        )
+        conn.execute("UPDATE items SET raw=? WHERE story_id=?", (json.dumps({"stargazers_count": 500}), project))
+        # Unverified GitHub project must be filtered even with stars.
+        _story(
+            conn, "GitHub · demo/unverified-project", status="unverified", category="开源项目",
+            sources=[("github", "GitHub · demo/unverified-project")],
+            first_seen="2026-12-21T02:05:00+00:00",
+        )
+        # Curated HF papers are ranked by upvotes; zero-signal item is dropped.
+        paper_ids = []
+        for idx, upvotes in enumerate([0, 1, 4, 7, 12, 20, 3]):
+            sid = _story(
+                conn, f"Hugging Face paper {idx}", status="unverified", category="研究论文",
+                sources=[("hf_daily_papers", f"Hugging Face paper {idx}")],
+                first_seen=f"2026-12-21T03:{idx:02d}:00+00:00",
+            )
+            conn.execute("UPDATE items SET raw=? WHERE story_id=?", (json.dumps({"upvotes": upvotes}), sid))
+            paper_ids.append((sid, upvotes))
+        # Release-note source must not enter research progress.
+        release = _story(
+            conn, "v9.9.9", status="unverified", category="其他",
+            sources=[("gh_pytorch", "v9.9.9")],
+            first_seen="2026-12-21T04:00:00+00:00",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    data = digest.build_digest("daily", "2026-12-21")
+    section = next(s for s in data["sections"] if s["domain"] == "研究进展")
+    by_id = {x["id"]: x for x in section["stories"]}
+    assert project in by_id
+    assert release not in by_id
+    assert all(x["id"] != release for s in data["sections"] for x in s["stories"])
+    paper_id_set = {sid for sid, _ in paper_ids}
+    selected_scores = [x["research_signal"] for x in section["stories"] if x["id"] in paper_id_set]
+    # Top positive-signal papers are selected; zero-upvote paper is dropped.
+    assert paper_ids[0][0] not in by_id
+    assert len(selected_scores) >= 4
+    assert selected_scores == sorted(selected_scores, reverse=True)

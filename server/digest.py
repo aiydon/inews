@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import math
 import re
 from collections import Counter
 from datetime import UTC, datetime, time, timedelta
@@ -239,6 +241,34 @@ def assess_relevance(
     if reasons:
         return {"relevance": "edge", "reasons": reasons}
     return {"relevance": "none", "reasons": []}
+
+
+def _safe_float(value: Any) -> float:
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _research_signal(data: dict[str, Any]) -> float:
+    """Public curation signal from GitHub/Hugging Face metadata when present."""
+    signal = 0.0
+    upvotes = _safe_float(data.get("upvotes"))
+    if upvotes:
+        signal = max(signal, upvotes * 3.0)
+    likes = _safe_float(data.get("likes"))
+    if likes:
+        signal = max(signal, math.log1p(likes) * 10.0)
+    downloads = _safe_float(data.get("downloads"))
+    if downloads:
+        signal = max(signal, math.log1p(downloads) * 4.0)
+    stars = _safe_float(data.get("stargazers_count"))
+    if stars:
+        signal = max(signal, math.log1p(stars) * 8.0)
+    forks = _safe_float(data.get("forks_count"))
+    if forks:
+        signal = max(signal, math.log1p(forks) * 4.0)
+    return round(signal, 2)
 
 
 def _source_names(raw: str | None) -> list[str]:
@@ -507,13 +537,35 @@ def build_digest(
         selected.extend(hot_entries)
         selected = event_dedupe.dedupe_digest_items(selected)
 
-        # Research progress collection: papers, projects and models discovered
-        # in this issue window. Source eligibility comes from source metadata
-        # (paper/repository/model) rather than hardcoded source keys. No status
-        # filtering or small cap happens here; the frontend filters and pages it.
+        # Research progress collection: papers, projects and models tracked in
+        # this window. Curated sources are ranked by public signal; raw preprint
+        # firehose items only enter when independently verified; release-note
+        # bots are excluded; each tracked record appears in one issue only.
         research_rows: list[Any] = []
+        research_tiers: dict[str, str] = {}
+        curated_research_keys: list[str] = []
+        for src in source_meta:
+            key = str(src["key"])
+            types = research_source_types.get(key)
+            if not types:
+                continue
+            tier = source_registry.research_tier_for_source(src)
+            if not tier:
+                continue
+            research_tiers[key] = tier
+            if tier == "curated":
+                curated_research_keys.append(key)
         if research_source_types:
             marks = ",".join("?" for _ in research_source_types)
+            curated_clause = ""
+            curated_args: tuple[Any, ...] = ()
+            if curated_research_keys:
+                cmarks = ",".join("?" for _ in curated_research_keys)
+                curated_clause = (
+                    f" OR EXISTS (SELECT 1 FROM items ci WHERE ci.story_id=s.id"
+                    f" AND ci.source_key IN ({cmarks}))"
+                )
+                curated_args = tuple(curated_research_keys)
             research_rows = conn.execute(
                 f"""SELECT s.id, s.title, s.title_zh, s.summary, s.summary_zh,
                     s.category, s.status, s.confidence,
@@ -537,18 +589,52 @@ def build_digest(
                 ) rt ON rt.story_id=s.id
                 WHERE rt.tracked_at>=? AND rt.tracked_at<?
                   AND rt.tracked_at!=''
+                  AND (s.status IN {queries.TRUSTED_SQL}{curated_clause})
                 ORDER BY rt.tracked_at DESC,
                     CASE s.status
                     WHEN 'verified' THEN 0 WHEN 'mostly' THEN 1
                     WHEN 'disputed' THEN 2 ELSE 3 END,
                     importance DESC, s.id DESC""",
-                (*research_source_types.keys(), start_iso, end_iso),
+                (*research_source_types.keys(), start_iso, end_iso, *curated_args),
             ).fetchall()
+        research_signals: dict[int, float] = {}
+        research_ids_candidate = [int(r["id"]) for r in research_rows]
+        for start in range(0, len(research_ids_candidate), 300):
+            chunk = research_ids_candidate[start:start + 300]
+            placeholders = ",".join("?" for _ in chunk)
+            for it in conn.execute(
+                f"SELECT story_id,source_key,raw FROM items WHERE story_id IN ({placeholders})",
+                tuple(chunk),
+            ).fetchall():
+                if str(it["source_key"] or "") not in research_source_types:
+                    continue
+                raw = str(it["raw"] or "")
+                if not raw:
+                    continue
+                try:
+                    data = json.loads(raw)
+                except Exception:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                sig = _research_signal(data)
+                sid = int(it["story_id"])
+                research_signals[sid] = max(research_signals.get(sid, 0.0), sig)
         seen_ids = {int(item["id"]) for item in selected if isinstance(item.get("id"), int)}
-        research_ids: set[int] = set()
+        trusted_statuses = set(queries.TRUSTED_STATUSES)
+        research_limit = 12 if period == "daily" else 30
+        type_quota = (
+            {"paper": 6, "project": 4, "model": 3}
+            if period == "daily"
+            else {"paper": 14, "project": 8, "model": 7}
+        )
+        candidates: list[dict[str, Any]] = []
         for r in research_rows:
             sid = int(r["id"])
             if sid in seen_ids:
+                continue
+            status = str(r["status"] or "")
+            if status == "disputed":
                 continue
             keywords = db.json_load(r["keywords_json"], [])
             if not isinstance(keywords, list):
@@ -561,15 +647,65 @@ def build_digest(
                         types.append(kind)
             if not types:
                 continue
+            curated = any(research_tiers.get(key) == "curated" for key in source_keys)
+            trusted = status in trusted_statuses
+            signal = research_signals.get(sid, 0.0)
+            if not trusted:
+                if not curated:
+                    continue
+                if "project" in types:
+                    continue
+                if signal <= 0:
+                    continue
+            primary_type = next((t for t in ("paper", "project", "model") if t in types), types[0])
+            candidates.append({
+                "row": r, "sid": sid, "keywords": keywords, "source_keys": source_keys,
+                "types": types, "primary_type": primary_type, "trusted": trusted,
+                "signal": signal, "importance": float(r["importance"] or 0),
+            })
+        trusted_candidates = [c for c in candidates if c["trusted"]]
+        untrusted_candidates = sorted(
+            [c for c in candidates if not c["trusted"]],
+            key=lambda c: (-c["signal"], -c["importance"], str(c["row"]["tracked_at"] or "")),
+        )
+        selected_candidates = trusted_candidates[:]
+        remaining = max(0, research_limit - len(selected_candidates))
+        type_counts: dict[str, int] = {}
+        for c in selected_candidates:
+            type_counts[c["primary_type"]] = type_counts.get(c["primary_type"], 0) + 1
+        for c in untrusted_candidates:
+            if remaining <= 0:
+                break
+            tp = c["primary_type"]
+            if type_counts.get(tp, 0) >= type_quota.get(tp, 3):
+                continue
+            selected_candidates.append(c)
+            type_counts[tp] = type_counts.get(tp, 0) + 1
+            remaining -= 1
+        status_order = {"verified": 0, "mostly": 1, "unverified": 2}
+        selected_candidates.sort(
+            key=lambda c: (
+                status_order.get(str(c["row"]["status"] or ""), 3),
+                -c["signal"],
+                -c["importance"],
+                str(c["row"]["tracked_at"] or ""),
+            )
+        )
+        research_ids: set[int] = set()
+        for c in selected_candidates:
+            r = c["row"]
+            sid = c["sid"]
+            if sid in seen_ids:
+                continue
+            seen_ids.add(sid)
+            research_ids.add(sid)
             title = str(r["title_zh"] or r["title"] or "")
             summary = str(r["summary_zh"] or r["summary"] or "")
             source_names = _source_names(r["source_names"])
             profile = subjects.classify_subject(
                 f"{r['title'] or ''} {r['title_zh'] or ''}".strip(),
-                keywords, source_keys, source_names, [], summary,
+                c["keywords"], c["source_keys"], source_names, [], summary,
             )
-            seen_ids.add(sid)
-            research_ids.add(sid)
             selected.append({
                 "id": sid,
                 "title": title,
@@ -581,8 +717,8 @@ def build_digest(
                 "verification_kind": str(r["verification_kind"] or ""),
                 "independent_source_count": int(r["independent_source_count"] or 0),
                 "confidence": r["confidence"],
-                "importance": round(float(r["importance"] or 0), 1),
-                "rank_score": round(float(r["importance"] or 0), 2),
+                "importance": round(c["importance"], 1),
+                "rank_score": round(c["importance"], 2),
                 "primary_source_weight": 0.7,
                 "source_count": r["source_count"],
                 "published_at": r["tracked_at"],
@@ -592,11 +728,12 @@ def build_digest(
                 "primary_url": r["primary_url"] or "",
                 "source_names": source_names,
                 "publisher_names": _source_names(r["publisher_names"]),
-                "source_keys": source_keys,
-                "research_types": types,
+                "source_keys": c["source_keys"],
+                "research_types": c["types"],
+                "research_signal": round(c["signal"], 2),
                 "subject_org_key": profile["subject_org_key"],
                 "product_key": profile["product_key"],
-                "keywords": [str(k) for k in keywords[:8]],
+                "keywords": [str(k) for k in c["keywords"][:8]],
                 "claims": [],
                 "media": [],
                 "media_count": 0,

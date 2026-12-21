@@ -31,6 +31,20 @@ ZH_TERMS = [
 ]
 
 FILTER_SOURCES = source_registry.FILTER_SOURCES
+VERSION_ONLY_RE = re.compile(
+    r"^(?:[\w.-]+\s+)?[vV]?\d+(?:\.\d+){1,3}(?:[-+][\w.]+)?$",
+    re.I,
+)
+
+
+def is_bot_version_release(release: dict[str, Any], title: str) -> bool:
+    """Return True for automated version-only GitHub release notes."""
+    author = release.get("author") or {}
+    login = str(author.get("login") or "")
+    is_bot = str(author.get("type") or "").lower() == "bot" or login.endswith("[bot]")
+    return is_bot and bool(VERSION_ONLY_RE.match(str(title or "").strip()))
+
+
 GITHUB_SPAM_RE = re.compile(
     r"(waifu|futa|hentai|nsfw|porn|uncensored|onlyfans|anime[-_ ]?ai[-_ ]?(?:image|video)"
     r"|image[-_ ]?video[-_ ]?generator"
@@ -950,6 +964,8 @@ async def fetch_github_releases(client: httpx.AsyncClient, source: dict[str, Any
             continue
         tag = str(rel.get("tag_name") or "")
         name = str(rel.get("name") or tag)
+        if is_bot_version_release(rel, name):
+            continue
         html_url = str(rel.get("html_url") or "")
         body = clean_text(str(rel.get("body") or ""), 6000)
         if not html_url or not (tag or name):

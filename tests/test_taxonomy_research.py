@@ -104,7 +104,7 @@ def test_digest_kaoyan_story_goes_to_society_and_research_keeps_all_statuses(fre
             category="其他", status="verified", published="2026-12-20T04:00:00+00:00",
         )
         research = _add_story(
-            conn, "GitHub · demo/research-project", category="开源项目", status="unverified",
+            conn, "GitHub · demo/research-project", category="开源项目", status="mostly",
             published="2026-12-20T05:00:00+00:00", keyword="github",
         )
         conn.commit()

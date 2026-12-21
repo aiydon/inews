@@ -277,7 +277,13 @@ const ResearchItem = memo(function ResearchItem({
   return (
     <article className="research-item">
       <div className="research-item-meta">
-        <StatusBadge status={story.status || "unverified"} small />
+        {story.status === "unverified" ? (
+          <span className="research-status-indexed" title="按研究来源收录，尚未完成声明级独立核查">
+            来源收录
+          </span>
+        ) : (
+          <StatusBadge status={story.status || "unverified"} small />
+        )}
         <VerificationKind kind={story.verification_kind} />
         {types.map((kind) => (
           <span className="research-type" key={kind}>
@@ -608,7 +614,7 @@ export default function Digest() {
                 {isResearch ? (
                   <>
                     <div className="research-list-head">
-                      <span>按首次收录时间排序，每条只记录一次</span>
+                      <span>按可信度与来源信号筛选排序 · 每条只记录一次</span>
                       <span>共 {fmtCount(allStories.length)} 条</span>
                     </div>
                     <div className="research-list">
